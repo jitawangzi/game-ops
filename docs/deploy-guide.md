@@ -124,3 +124,44 @@
 - GM Web 控制台：`http://192.168.109.128:18080/gm-console`
 - Apollo Portal：`http://192.168.109.128:8070`
 - ZKUI：`http://192.168.109.128:9990`
+
+---
+
+## 六、JDK 25 运行时采样 (`profile.sh`) 与压测编排 (`run-loadtest.ps1`)
+
+> **安全边界**：`profile.sh` 与 `run-loadtest.ps1` 默认**硬拦截生产环境（`prod`/`PRODUCTION`）**，仅供 `test` / 独立压测环境使用。
+
+### 6.1 远程独立性能采样
+
+基于目标机 JDK 25 原生 `jcmd` / `jfr view` / `Thread.dump_to_file -format=json`，零第三方 Agent 依赖，自动产出 `summary.json` 与 `SUMMARY.md`（包含 JEP 509 `cpu-time-hot-methods`、`hot-methods`、`allocation-by-class/site`、`contention-by-site`、`pinned-threads` 虚拟线程 Pinning、`gc-pauses`、堆类直方图及虚拟线程堆栈聚合）：
+
+```powershell
+# 采集 30 秒 JFR + 虚拟线程快照 + GC 日志切片并自动拉取摘要到本地
+.\ops\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -Tag baseline
+
+# 启用 JDK 25 JEP 520 精细方法计时过滤
+.\ops\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -MethodTiming "cn.game.games.net.game.module.*" -Tag timing
+
+# 同时拉回原始 recording.jfr 与 vthreads-end.json（便于 JMC 深度分析）
+.\ops\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -PullJfr
+
+# 即时诊断命令
+.\ops\deploy\deploy.ps1 -Env test -Action vthreads -Service gameserver
+.\ops\deploy\deploy.ps1 -Env test -Action heap-histo -Service gameserver
+.\ops\deploy\deploy.ps1 -Env test -Action profile-list -Service gameserver
+```
+
+### 6.2 标准化压测 + 并发采样
+
+`ops/deploy/run-loadtest.ps1` 在隔离运行目录内动态生成 `env.properties` 与（可选过滤后的）`messages.csv`，驱动 `simulationclient`（`ServerTestContext`）向 Linux `test` 发压，同时在稳态窗口并发触发 Linux 端 `profile.sh capture`，最终自动合并生成 `perf-report.json` 与 `PERF_REPORT.md`：
+
+```powershell
+# 1. 基线压测（20 机器人混压 1 分钟，预热 15s 后采样 gameserver 25s）
+.\ops\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
+
+# 2. 定向单协议/模块压测（通过 -ProtocolFilter 筛选 messages.csv，不改源码仓库）
+.\ops\deploy\run-loadtest.ps1 -Env test -Tag shop_only -BotCount 30 -ProtocolFilter "Shop|PlayerHeartbeat" -DurationMinutes 1
+
+# 3. 调优后复测并与基线自动对比
+.\ops\deploy\run-loadtest.ps1 -Env test -Tag iter1 -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25 -BaselineReport "<baseline>/perf-report.json"
+```

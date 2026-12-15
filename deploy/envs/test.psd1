@@ -25,5 +25,9 @@
     SevenZipBin      = 'C:\Program Files\7-Zip\7z.exe'
 
     # 默认全服部署顺序
-    DefaultServices  = @('loginserver', 'crossserver', 'gameserver')
+    DefaultServices     = @('loginserver', 'crossserver', 'gameserver')
+
+    # 压测入口配置（仅供非生产环境 run-loadtest.ps1 使用）
+    LoginServerUrl      = 'http://192.168.109.128:9390'
+    DefaultGameServerId = 'game_test'
 }

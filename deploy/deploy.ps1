@@ -30,6 +30,7 @@ param(
         'doctor', 'sync-ops', 'build', 'deploy',
         'start', 'stop', 'restart', 'status', 'health', 'logs',
         'rollback', 'list-backups', 'deploy-agent',
+        'profile', 'vthreads', 'heap-histo', 'profile-list',
         'mw-start', 'mw-stop', 'mw-restart', 'mw-status', 'mw-doctor'
     )]
     [string]$Action,
@@ -56,6 +57,14 @@ param(
     [int]$Lines = 100,
     [switch]$Follow,
     [string]$BackupFile = '',
+    [int]$Duration = 30,
+    [ValidateSet('profile', 'default')]
+    [string]$ProfileSettings = 'profile',
+    [string]$Tag = '',
+    [string]$MethodTiming = '',
+    [string]$OutDir = '',
+    [switch]$PullJfr,
+    [switch]$NoCpuTime,
     [switch]$DryRun
 )
 
@@ -69,13 +78,18 @@ $profile = Get-DeployProfile -OpsRoot $OpsRoot -EnvName $Env
 $remoteOps = $profile.RemoteOpsRoot
 $remoteBin = "$remoteOps/bin"
 
-# 生产环境安全确认提醒（非 DryRun 变更动作）
-if ($profile.IsProduction -and -not $DryRun -and $Action -in @('deploy', 'stop', 'restart', 'rollback', 'mw-stop', 'mw-restart')) {
-    Write-OpsLog -Level 'WARN' -Message "即将对生产环境 [$Env] 执行 [$Action] (Service=$Service, Component=$Component)"
-    $answer = Read-Host "请输入环境名 '$Env' 确认继续"
-    if ($answer -ne $Env) {
-        Write-OpsLog -Level 'WARN' -Message "已取消操作"
-        exit 1
+# 生产环境安全拦截：禁止对生产执行压测/高开销采样；对变更动作强制人工确认
+if ($profile.IsProduction -and -not $DryRun) {
+    if ($Action -in @('profile', 'vthreads', 'heap-histo')) {
+        throw "安全拦截：禁止通过自动化 deploy.ps1 对生产环境 [$Env] 执行 [$Action] 性能采样"
+    }
+    if ($Action -in @('deploy', 'stop', 'restart', 'rollback', 'mw-stop', 'mw-restart')) {
+        Write-OpsLog -Level 'WARN' -Message "即将对生产环境 [$Env] 执行 [$Action] (Service=$Service, Component=$Component)"
+        $answer = Read-Host "请输入环境名 '$Env' 确认继续"
+        if ($answer -ne $Env) {
+            Write-OpsLog -Level 'WARN' -Message "已取消操作"
+            exit 1
+        }
     }
 }
 
@@ -204,6 +218,70 @@ switch ($Action) {
             $flags += @('--file', "'$BackupFile'")
         }
         Invoke-RemoteSsh -Profile $profile -Command "bash '$remoteBin/restore.sh' $($flags -join ' ')" -DryRun:$DryRun
+    }
+
+    'profile' {
+        $normSvc = Resolve-NormalizedService -Service $Service
+        if ($normSvc -eq 'all') { throw "profile 请指定单个服务名（gameserver|crossserver|loginserver）" }
+
+        $flags = @($normSvc, 'capture', '--env', $Env, '--duration', "$Duration", '--settings', $ProfileSettings)
+        if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', "'$Tag'") }
+        if (-not [string]::IsNullOrWhiteSpace($MethodTiming)) { $flags += @('--method-timing', "'$MethodTiming'") }
+        if ($NoCpuTime) { $flags += '--no-cpu-time' }
+
+        $cmd = "bash '$remoteBin/profile.sh' $($flags -join ' ')"
+        if ($DryRun) {
+            Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun
+            break
+        }
+
+        Write-OpsLog -Level 'STEP' -Message "启动远程性能采样: Service=$normSvc, Env=$Env, Duration=${Duration}s, Settings=$ProfileSettings"
+        $linesOut = Invoke-RemoteSshCapture -Profile $profile -Command $cmd
+        foreach ($ln in $linesOut) { Write-Host $ln }
+
+        $remoteDirLine = $linesOut | Where-Object { $_ -like 'PROFILE_DIR=*' } | Select-Object -Last 1
+        if ($remoteDirLine) {
+            $remoteProfDir = $remoteDirLine.Substring('PROFILE_DIR='.Length).Trim()
+            $localOut = if (-not [string]::IsNullOrWhiteSpace($OutDir)) {
+                $OutDir
+            } else {
+                $leaf = Split-Path -Leaf $remoteProfDir
+                Join-Path $OpsRoot "profiles\$normSvc\$leaf"
+            }
+            New-Item -ItemType Directory -Force -Path $localOut | Out-Null
+            Write-OpsLog -Level 'INFO' -Message "拉取采样摘要 -> $localOut"
+            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/summary.json" -LocalPath (Join-Path $localOut 'summary.json') -AllowFailure
+            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/SUMMARY.md" -LocalPath (Join-Path $localOut 'SUMMARY.md') -AllowFailure
+            if ($PullJfr) {
+                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/recording.jfr" -LocalPath (Join-Path $localOut 'recording.jfr') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/vthreads-mid.json" -LocalPath (Join-Path $localOut 'vthreads-mid.json') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/vthreads-end.json" -LocalPath (Join-Path $localOut 'vthreads-end.json') -AllowFailure
+            }
+            Write-Output "LOCAL_PROFILE_DIR=$localOut"
+        }
+    }
+
+    'vthreads' {
+        $normSvc = Resolve-NormalizedService -Service $Service
+        if ($normSvc -eq 'all') { throw "vthreads 请指定单个服务名（gameserver|crossserver|loginserver）" }
+        $flags = @($normSvc, 'vthreads', '--env', $Env)
+        if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', "'$Tag'") }
+        $cmd = "bash '$remoteBin/profile.sh' $($flags -join ' ')"
+        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun
+    }
+
+    'heap-histo' {
+        $normSvc = Resolve-NormalizedService -Service $Service
+        if ($normSvc -eq 'all') { throw "heap-histo 请指定单个服务名（gameserver|crossserver|loginserver）" }
+        $cmd = "bash '$remoteBin/profile.sh' $normSvc heap-histo --env $Env"
+        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun
+    }
+
+    'profile-list' {
+        $normSvc = Resolve-NormalizedService -Service $Service
+        if ($normSvc -eq 'all') { throw "profile-list 请指定单个服务名（gameserver|crossserver|loginserver）" }
+        $cmd = "bash '$remoteBin/profile.sh' $normSvc list --env $Env"
+        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun
     }
 
     { $_ -like 'mw-*' } {

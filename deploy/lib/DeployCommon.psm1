@@ -145,6 +145,66 @@ function Invoke-RemoteScp {
     }
 }
 
+function Invoke-RemoteScpDownload {
+    param(
+        [Parameter(Mandatory)][hashtable]$Profile,
+        [Parameter(Mandatory)][string]$RemotePath,
+        [Parameter(Mandatory)][string]$LocalPath,
+        [switch]$Recursive,
+        [switch]$DryRun,
+        [switch]$AllowFailure
+    )
+    $target = Get-SshTarget -Profile $Profile
+    $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
+    $scpArgs = @(
+        '-o', 'BatchMode=yes',
+        '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', 'ConnectTimeout=10',
+        '-P', $port
+    )
+    if ($Recursive) { $scpArgs += '-r' }
+    $scpArgs += @("${target}:${RemotePath}", $LocalPath)
+
+    if ($DryRun) {
+        Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] scp $($scpArgs -join ' ')"
+        return
+    }
+
+    $parentDir = Split-Path -Parent $LocalPath
+    if ($parentDir -and -not (Test-Path $parentDir)) {
+        New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+    }
+    & scp @scpArgs
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and -not $AllowFailure) {
+        throw "SCP 下载失败 (ExitCode=$code): ${target}:${RemotePath} -> $LocalPath"
+    }
+}
+
+function Invoke-RemoteSshCapture {
+    param(
+        [Parameter(Mandatory)][hashtable]$Profile,
+        [Parameter(Mandatory)][string]$Command,
+        [switch]$AllowFailure
+    )
+    $target = Get-SshTarget -Profile $Profile
+    $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
+    $sshArgs = @(
+        '-o', 'BatchMode=yes',
+        '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', 'ConnectTimeout=10',
+        '-p', $port,
+        $target,
+        $Command
+    )
+    $output = & ssh @sshArgs 2>&1
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and -not $AllowFailure) {
+        throw "远程 SSH 命令执行失败 (ExitCode=$code): $Command`n$($output -join "`n")"
+    }
+    return @($output | ForEach-Object { [string]$_ })
+}
+
 function Sync-OpsToRemote {
     param(
         [Parameter(Mandatory)][string]$OpsRoot,
@@ -438,7 +498,9 @@ Export-ModuleMember -Function @(
     'Get-DeployProfile',
     'Get-SshTarget',
     'Invoke-RemoteSsh',
+    'Invoke-RemoteSshCapture',
     'Invoke-RemoteScp',
+    'Invoke-RemoteScpDownload',
     'Sync-OpsToRemote',
     'Sync-ConfigTables',
     'Build-GameArtifacts',

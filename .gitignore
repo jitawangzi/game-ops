@@ -11,6 +11,7 @@
 /mysql/
 /jdk*/
 /packages/
+/profiles/
 /dist/
 /tmp/
 
@@ -29,6 +30,7 @@ deploy/envs/*.local.psd1
 *.lock
 *.dump
 *.hprof
+*.jfr
 *.tgz
 *.tar.gz
 *.zip

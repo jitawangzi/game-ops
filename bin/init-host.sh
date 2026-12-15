@@ -108,6 +108,11 @@ EOF
 check_host_tools() {
     log_info "宿主机工具与环境自检:"
     ensure_java && log_info "  java    : $(command -v java) ($("${JAVA_HOME}/bin/java" -version 2>&1 | head -n 1))" || log_warn "  java    : 未就绪"
+    if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/jcmd" && -x "${JAVA_HOME}/bin/jfr" ]]; then
+        log_info "  jcmd/jfr: ${JAVA_HOME}/bin/jcmd, ${JAVA_HOME}/bin/jfr"
+    else
+        log_warn "  jcmd/jfr: MISSING (profile.sh 将无法采样)"
+    fi
 
     local c
     for c in tar rsync ss curl jq python3 git flock; do
@@ -165,6 +170,7 @@ main() {
         "${BACKUP_BASE_DIR}/crossserver"
         "${BACKUP_BASE_DIR}/loginserver"
         "${LOG_BASE_DIR}/locks"
+        "${PROFILE_BASE_DIR:-${LOG_BASE_DIR}/profiles}"
         "${LOG_BASE_DIR}/apollo"
         "${LOG_BASE_DIR}/redis"
         "${LOG_BASE_DIR}/zookeeper"

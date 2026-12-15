@@ -23,6 +23,7 @@ game-ops/
 │   ├── restore.sh                # 安全回滚（保留 logs、原子切换、失败自动回滚）
 │   ├── execute_sql.sh            # 幂等数据库增量 SQL 执行（sql_updates 记录表、MYSQL_PWD、--dry-run）
 │   ├── middleware.sh             # 中间件统一管理（mysql / redis / zookeeper / apollo / zkui / all）
+│   ├── profile.sh                # JDK 25 运行时采样（JFR / CPU-Time / 虚拟线程 JSON / GC 统计）
 │   ├── init-host.sh              # Linux 宿主机初始化（标准目录、软链、权限修复、别名安装、自检）
 │   └── tools/                    # 辅助运维工具（测试清档、Vert.x 内核调优、Redis 诊断）
 ├── config/                       # 分层配置（公共默认 -> 环境配置 -> 本地密钥 -> 服务定义）
@@ -31,8 +32,9 @@ game-ops/
 │   └── envs/
 │       ├── test/                 # 测试环境 (server@test) 配置及单机 redis.conf / zoo.cfg
 │       └── prod.example/         # 生产环境配置模板
-├── deploy/                       # Windows -> Linux 统一部署工具链（基于原生 OpenSSH 免密）
-│   ├── deploy.ps1                # 统一 PowerShell CLI
+├── deploy/                       # Windows -> Linux 统一部署与压测工具链（基于原生 OpenSSH 免密）
+│   ├── deploy.ps1                # 统一 PowerShell CLI（部署 / 启停 / 回滚 / 远程采样）
+│   ├── run-loadtest.ps1          # 标准化压测 + 并发性能采样编排器（输出 perf-report.json + PERF_REPORT.md）
 │   ├── lib/DeployCommon.psm1     # 公共部署模块（SSH/SCP、LF 同步、数表同步、Maven/7z 构建）
 │   ├── envs/                     # 目标主机配置（test.psd1、prod.psd1.example）
 │   └── shortcuts/                # 双击/命令行快捷 .bat 入口
@@ -96,6 +98,23 @@ game-ops/
 .\deploy\deploy.ps1 -Env test -Action logs -Service gameserver -Lines 200 -Follow
 .\deploy\deploy.ps1 -Env test -Action list-backups -Service gameserver
 .\deploy\deploy.ps1 -Env test -Action rollback -Service gameserver
+```
+
+### 6. 运行时性能采样与压测闭环（仅非生产环境）
+
+```powershell
+# 独立抓取 30s JFR + CPU-Time + 虚拟线程快照 + GC 统计，并自动拉取摘要到本地
+.\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -Tag baseline
+
+# 即时查看虚拟线程堆栈聚合 / 堆类直方图
+.\deploy\deploy.ps1 -Env test -Action vthreads -Service gameserver
+.\deploy\deploy.ps1 -Env test -Action heap-histo -Service gameserver
+
+# 标准化压测 + 并发采样（隔离配置，不改动仓库内 env.properties / messages.csv）
+.\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
+
+# 对比基线压测（输出精确 RPS / Avg / P99 / 响应率变化）
+.\deploy\run-loadtest.ps1 -Env test -Tag iter1 -BotCount 20 -DurationMinutes 1 -BaselineReport "<path-to-baseline>/perf-report.json"
 ```
 
 更多细节请参阅 [docs/directory-spec.md](docs/directory-spec.md) 与 [docs/deploy-guide.md](docs/deploy-guide.md)。
