@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# game-ops Linux 宿主机初始化与自检脚本
+# 功能:
+#   1. 创建标准 /server 目录结构（game/packages/backup/log 等）
+#   2. 写入 config/current_env 标记当前宿主机环境
+#   3. 维护 /server/bin -> /server/ops/bin 与 /server/config -> /server/ops/config 软链接
+#   4. 修复从 Windows 拷贝过来的中间件二进制/脚本执行权限 (+x)
+#   5. 幂等安装 ~/.bashrc 常用运维别名
+#   6. 检查常用系统工具并输出环境诊断报告
+#
+# 用法:
+#   init-host.sh [-e|--env <env>] [--no-aliases] [--no-symlinks]
+#
+# @author shuyongqiang
+# ==============================================================================
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -P "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=../lib/common.sh
+source "${SCRIPT_DIR}/../lib/common.sh"
+# shellcheck source=../lib/config.sh
+source "${SCRIPT_DIR}/../lib/config.sh"
+
+usage() {
+    cat <<'EOF'
+用法:
+  init-host.sh [-e|--env <env>] [--no-aliases] [--no-symlinks]
+
+说明:
+  初始化 Linux 宿主机 /server 目录规范、脚本软链、中间件执行权限与常用别名。
+EOF
+}
+
+link_or_backup() {
+    local link_path="$1"
+    local target_path="$2"
+
+    # 若 OPS_ROOT 就是 /server，无需自指软链
+    if [[ "$(readlink -f "$link_path" 2>/dev/null || echo "")" == "$(readlink -f "$target_path" 2>/dev/null || echo "")" ]]; then
+        log_debug "路径已指向目标: ${link_path} -> ${target_path}"
+        return 0
+    fi
+
+    if [[ -L "$link_path" ]]; then
+        ln -sfn "$target_path" "$link_path"
+        log_info "更新软链接: ${link_path} -> ${target_path}"
+    elif [[ -e "$link_path" ]]; then
+        local bak="${BACKUP_BASE_DIR}/legacy_ops_$(date '+%Y%m%d_%H%M%S')"
+        ensure_dir "$bak"
+        mv "$link_path" "${bak}/$(basename "$link_path")"
+        ln -s "$target_path" "$link_path"
+        log_warn "已将旧目录备份至 ${bak}/$(basename "$link_path")，并建立软链 ${link_path} -> ${target_path}"
+    else
+        ln -s "$target_path" "$link_path"
+        log_info "创建软链接: ${link_path} -> ${target_path}"
+    fi
+}
+
+fix_middleware_permissions() {
+    log_info "检查并修复中间件脚本与二进制执行权限..."
+
+    # game-ops 自身脚本
+    find "${OPS_ROOT}/bin" "${OPS_ROOT}/lib" -type f -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+
+    # Redis（从 Windows 拷贝后常丢失 +x）
+    if [[ -d "${REDIS_HOME}/bin" ]]; then
+        chmod +x "${REDIS_HOME}/bin/"redis-* 2>/dev/null || true
+    fi
+
+    # ZooKeeper
+    if [[ -d "${ZK_HOME}" ]]; then
+        find "${ZK_HOME}" -maxdepth 3 -path '*/bin/*.sh' -type f -exec chmod +x {} + 2>/dev/null || true
+    fi
+
+    # MySQL
+    if [[ -d "${MYSQL_HOME}" ]]; then
+        chmod +x "${MYSQL_HOME}/"*.sh "${MYSQL_HOME}/bin/"* 2>/dev/null || true
+    fi
+
+    # Apollo
+    if [[ -d "${APOLLO_HOME}" ]]; then
+        find "${APOLLO_HOME}" -maxdepth 3 -path '*/scripts/*.sh' -type f -exec chmod +x {} + 2>/dev/null || true
+    fi
+}
+
+install_aliases() {
+    local bashrc="${HOME}/.bashrc"
+    local alias_file="${OPS_ROOT}/config/common/aliases.sh"
+    [[ -f "$alias_file" ]] || return 0
+    touch "$bashrc"
+
+    local marker="# >>> game-ops aliases >>>"
+    if ! grep -Fq "$marker" "$bashrc"; then
+        cat >> "$bashrc" <<EOF
+
+${marker}
+[ -f "${alias_file}" ] && source "${alias_file}"
+# <<< game-ops aliases <<<
+EOF
+        log_info "已将运维别名写入 ${bashrc}（重新登录或执行 source ~/.bashrc 生效）"
+    else
+        log_debug "运维别名已存在于 ${bashrc}"
+    fi
+}
+
+check_host_tools() {
+    log_info "宿主机工具与环境自检:"
+    ensure_java && log_info "  java    : $(command -v java) ($("${JAVA_HOME}/bin/java" -version 2>&1 | head -n 1))" || log_warn "  java    : 未就绪"
+
+    local c
+    for c in tar rsync ss curl jq python3 git flock; do
+        if has_cmd "$c"; then
+            log_info "  $(printf '%-8s' "$c"): $(command -v "$c")"
+        else
+            log_warn "  $(printf '%-8s' "$c"): MISSING"
+        fi
+    done
+
+    if has_cmd unzip; then
+        log_info "  unzip   : $(command -v unzip)"
+    elif has_cmd python3; then
+        log_info "  unzip   : MISSING（将自动使用 python3 zipfile 模块解压，无需额外安装）"
+    else
+        log_warn "  unzip   : MISSING 且无 python3，建议安装 unzip"
+    fi
+
+    if [[ ! -f "${ENV_CONFIG_DIR}/secrets.conf" && -f "${ENV_CONFIG_DIR}/secrets.conf.example" ]]; then
+        log_warn "未检测到 ${ENV_CONFIG_DIR}/secrets.conf，如需使用 execute_sql.sh / clear_data.sh 请从 secrets.conf.example 复制并填写真实密码"
+    fi
+}
+
+main() {
+    local env_name=""
+    local do_aliases="1"
+    local do_symlinks="1"
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -e|--env)      env_name="$2"; shift 2 ;;
+            --no-aliases)  do_aliases="0"; shift ;;
+            --no-symlinks) do_symlinks="0"; shift ;;
+            -h|--help)     usage; exit 0 ;;
+            *)             die "未知选项: $1" ;;
+        esac
+    done
+
+    load_ops_config "" "$env_name"
+    log_info "开始初始化宿主机 (env=${OPS_ENV}, OPS_ROOT=${OPS_ROOT})..."
+
+    # 1. 记录当前默认环境
+    printf '%s\n' "${OPS_ENV}" > "${OPS_ROOT}/config/current_env"
+
+    # 2. 创建标准目录结构
+    local dirs=(
+        "${APP_BASE_DIR}/gameserver"
+        "${APP_BASE_DIR}/crossserver"
+        "${APP_BASE_DIR}/loginserver"
+        "${APP_BASE_DIR}/agent"
+        "${PACKAGE_BASE_DIR}/gameserver"
+        "${PACKAGE_BASE_DIR}/crossserver"
+        "${PACKAGE_BASE_DIR}/loginserver"
+        "${BACKUP_BASE_DIR}/gameserver"
+        "${BACKUP_BASE_DIR}/crossserver"
+        "${BACKUP_BASE_DIR}/loginserver"
+        "${LOG_BASE_DIR}/locks"
+        "${LOG_BASE_DIR}/apollo"
+        "${LOG_BASE_DIR}/redis"
+        "${LOG_BASE_DIR}/zookeeper"
+        "${LOG_BASE_DIR}/zkui"
+    )
+    local d
+    for d in "${dirs[@]}"; do
+        ensure_dir "$d"
+    done
+    log_info "标准目录结构已就绪 (${APP_BASE_DIR}, ${PACKAGE_BASE_DIR}, ${BACKUP_BASE_DIR}, ${LOG_BASE_DIR})"
+
+    # 3. 兼容软链 /server/bin 与 /server/config
+    if [[ "$do_symlinks" == "1" ]]; then
+        link_or_backup "${BASE_DIR}/bin" "${OPS_ROOT}/bin"
+        link_or_backup "${BASE_DIR}/config" "${OPS_ROOT}/config"
+    fi
+
+    # 4. 修复执行权限
+    fix_middleware_permissions
+
+    # 5. 安装运维别名
+    if [[ "$do_aliases" == "1" ]]; then
+        install_aliases
+    fi
+
+    # 6. 自检
+    check_host_tools
+
+    log_info "宿主机初始化完成！"
+}
+
+main "$@"

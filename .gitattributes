@@ -1,0 +1,25 @@
+# ==============================================================================
+# game-ops .gitattributes
+# 强制 Linux 脚本与配置统一使用 LF 换行，避免 Windows 编辑导致 Bash 报 $'\r' 错误
+# ==============================================================================
+
+* text=auto
+
+# Linux 脚本与配置文件强制 LF
+*.sh         text eol=lf
+*.conf       text eol=lf
+*.cfg        text eol=lf
+*.properties text eol=lf
+*.sql        text eol=lf
+*.example    text eol=lf
+*.yml        text eol=lf
+*.yaml       text eol=lf
+*.json       text eol=lf
+*.md         text eol=lf
+
+# Windows 批处理强制 CRLF（PowerShell 支持 LF/CRLF，保持自动或 CRLF）
+*.bat        text eol=crlf
+*.cmd        text eol=crlf
+*.ps1        text eol=crlf
+*.psm1       text eol=crlf
+*.psd1       text eol=crlf

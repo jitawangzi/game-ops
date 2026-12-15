@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# game-ops 公共函数库
+# @author shuyongqiang
+# ==============================================================================
+
+if [[ -n "${__GAME_OPS_COMMON_LOADED:-}" ]]; then
+    return 0
+fi
+readonly __GAME_OPS_COMMON_LOADED=1
+
+# 自动推导 game-ops 根目录（兼容 /server/ops 与软链 /server/bin）
+resolve_ops_root() {
+    local src="${BASH_SOURCE[0]}"
+    while [[ -L "$src" ]]; do
+        local dir
+        dir="$(cd -P "$(dirname "$src")" && pwd)"
+        src="$(readlink "$src")"
+        [[ "$src" != /* ]] && src="$dir/$src"
+    done
+    cd -P "$(dirname "$src")/.." && pwd
+}
+
+OPS_ROOT="${OPS_ROOT:-$(resolve_ops_root)}"
+export OPS_ROOT
+
+# 终端颜色（仅在交互 TTY 启用，避免日志文件混入 ANSI 转义符）
+if [[ -t 1 ]]; then
+    readonly _CLR_RED='\033[0;31m'
+    readonly _CLR_GREEN='\033[0;32m'
+    readonly _CLR_YELLOW='\033[1;33m'
+    readonly _CLR_BLUE='\033[0;34m'
+    readonly _CLR_NC='\033[0m'
+else
+    readonly _CLR_RED=''
+    readonly _CLR_GREEN=''
+    readonly _CLR_YELLOW=''
+    readonly _CLR_BLUE=''
+    readonly _CLR_NC=''
+fi
+
+# 日志级别: 0=DEBUG 1=INFO 2=WARN 3=ERROR
+OPS_LOG_LEVEL="${OPS_LOG_LEVEL:-1}"
+OPS_LOG_FILE="${OPS_LOG_FILE:-}"
+
+_log_emit() {
+    local level_num="$1"
+    local level_name="$2"
+    local color="$3"
+    shift 3
+    local msg="$*"
+
+    [[ "$level_num" -lt "$OPS_LOG_LEVEL" ]] && return 0
+
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    local plain="[${ts}] [${level_name}] ${msg}"
+
+    if [[ "$level_num" -ge 3 ]]; then
+        printf '%b[%s] [%s] %s%b\n' "$color" "$ts" "$level_name" "$msg" "$_CLR_NC" >&2
+    else
+        printf '%b[%s] [%s] %s%b\n' "$color" "$ts" "$level_name" "$msg" "$_CLR_NC"
+    fi
+
+    if [[ -n "$OPS_LOG_FILE" ]]; then
+        mkdir -p "$(dirname "$OPS_LOG_FILE")" 2>/dev/null || true
+        printf '%s\n' "$plain" >> "$OPS_LOG_FILE" 2>/dev/null || true
+    fi
+}
+
+log_debug() { _log_emit 0 "DEBUG" "$_CLR_BLUE"   "$@"; }
+log_info()  { _log_emit 1 "INFO"  "$_CLR_GREEN"  "$@"; }
+log_warn()  { _log_emit 2 "WARN"  "$_CLR_YELLOW" "$@"; }
+log_error() { _log_emit 3 "ERROR" "$_CLR_RED"    "$@"; }
+
+die() {
+    log_error "$@"
+    exit 1
+}
+
+has_cmd() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+require_cmd() {
+    local cmd="$1"
+    has_cmd "$cmd" || die "缺少必需命令: ${cmd}"
+}
+
+ensure_dir() {
+    local dir="$1"
+    if [[ ! -d "$dir" ]]; then
+        mkdir -p "$dir" || die "无法创建目录: ${dir}"
+    fi
+}
+
+# 检查磁盘剩余空间（单位 GB）
+check_disk_space() {
+    local path="${1:-/server}"
+    local min_gb="${2:-2}"
+    [[ -e "$path" ]] || path="/"
+
+    local free_gb
+    free_gb="$(df -BG --output=avail "$path" 2>/dev/null | tail -n 1 | tr -dc '0-9')"
+    if [[ -z "$free_gb" ]]; then
+        free_gb="$(df -Pk "$path" | awk 'NR==2 {print int($4/1024/1024)}')"
+    fi
+
+    if [[ -n "$free_gb" && "$free_gb" -lt "$min_gb" ]]; then
+        log_error "磁盘空间不足: ${path} 可用 ${free_gb}G，最低要求 ${min_gb}G"
+        return 1
+    fi
+    return 0
+}
+
+# 检查本地 TCP 端口是否处于监听状态（优先 ss，回退 netstat / python3）
+is_port_listening() {
+    local port="$1"
+    [[ -n "$port" ]] || return 1
+
+    if has_cmd ss; then
+        ss -tlnH 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${port}$"
+        return $?
+    elif has_cmd netstat; then
+        netstat -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${port}$"
+        return $?
+    elif has_cmd python3; then
+        python3 - "$port" <<'PY'
+import socket, sys
+port = int(sys.argv[1])
+for host in ("127.0.0.1", "::1"):
+    try:
+        fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(fam, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            if s.connect_ex((host, port)) == 0:
+                sys.exit(0)
+    except OSError:
+        pass
+sys.exit(1)
+PY
+        return $?
+    fi
+    log_warn "未找到 ss/netstat/python3，无法检测端口 ${port}"
+    return 1
+}
+
+# 校验压缩包完整性
+verify_archive() {
+    local archive="$1"
+    [[ -f "$archive" ]] || { log_error "归档文件不存在: ${archive}"; return 1; }
+    [[ -s "$archive" ]] || { log_error "归档文件为空: ${archive}"; return 1; }
+
+    case "$archive" in
+        *.zip)
+            if has_cmd unzip; then
+                unzip -tq "$archive" >/dev/null 2>&1
+            elif has_cmd python3; then
+                python3 - "$archive" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'r') as zf:
+    bad = zf.testzip()
+    if bad is not None:
+        sys.stderr.write(f"Corrupt entry: {bad}\n")
+        sys.exit(1)
+PY
+            elif [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/jar" ]]; then
+                "${JAVA_HOME}/bin/jar" tf "$archive" >/dev/null 2>&1
+            else
+                log_error "缺少 zip 校验工具 (unzip / python3 / jar)"
+                return 1
+            fi
+            ;;
+        *.tar.gz|*.tgz)
+            tar -tzf "$archive" >/dev/null 2>&1
+            ;;
+        *)
+            log_error "不支持的归档格式: ${archive}"
+            return 1
+            ;;
+    esac
+}
+
+# 解压归档（支持 zip / tar.gz，且兼容无 unzip 的 Ubuntu/精简 Linux）
+extract_archive() {
+    local archive="$1"
+    local target_dir="$2"
+
+    ensure_dir "$target_dir"
+    case "$archive" in
+        *.zip)
+            if has_cmd unzip; then
+                unzip -oq "$archive" -d "$target_dir"
+            elif has_cmd python3; then
+                python3 - "$archive" "$target_dir" <<'PY'
+import os, sys, zipfile
+archive_path, target_dir = sys.argv[1], os.path.abspath(sys.argv[2])
+with zipfile.ZipFile(archive_path, 'r') as zf:
+    for member in zf.infolist():
+        dest = os.path.abspath(os.path.join(target_dir, member.filename))
+        if not (dest == target_dir or dest.startswith(target_dir + os.sep)):
+            raise RuntimeError(f"ZipSlip blocked: {member.filename}")
+    zf.extractall(target_dir)
+PY
+            elif [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/jar" ]]; then
+                (cd "$target_dir" && "${JAVA_HOME}/bin/jar" xf "$archive")
+            else
+                log_error "缺少 zip 解压工具 (unzip / python3 / jar)"
+                return 1
+            fi
+            ;;
+        *.tar.gz|*.tgz)
+            tar -xzf "$archive" -C "$target_dir"
+            ;;
+        *)
+            log_error "不支持的归档格式: ${archive}"
+            return 1
+            ;;
+    esac
+}
+
+# 检查指定 PID 是否存活且命令行匹配模式（防止 PID 复用误判）
+is_pid_matching() {
+    local pid="$1"
+    local pattern="${2:-}"
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+
+    if [[ -n "$pattern" && -r "/proc/${pid}/cmdline" ]]; then
+        tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -Fq -- "$pattern"
+        return $?
+    fi
+    return 0
+}
+
+# 按主类与可选节点 ID 查找 Java 进程 PID（精确过滤 /proc/*/cmdline）
+find_java_pids() {
+    local main_class="$1"
+    local app_arg="${2:-}"
+    local pid cmdline
+    for proc_dir in /proc/[0-9]*; do
+        pid="${proc_dir#/proc/}"
+        [[ "$pid" == "$$" ]] && continue
+        [[ -r "${proc_dir}/cmdline" ]] || continue
+        cmdline="$(tr '\0' ' ' < "${proc_dir}/cmdline" 2>/dev/null || true)"
+        [[ "$cmdline" == *java* ]] || continue
+        [[ "$cmdline" == *"${main_class}"* ]] || continue
+        if [[ -n "$app_arg" ]]; then
+            # 边界匹配 serverId（避免 game_1 误匹配 game_10）
+            [[ " ${cmdline} " == *" ${app_arg} "* ]] || continue
+        fi
+        printf '%s\n' "$pid"
+    done
+}
+
+# 获取文件锁（使用 flock，退出自动释放）
+# 用法: acquire_service_lock "/server/log/locks/gameserver.lock" 30
+acquire_service_lock() {
+    local lock_file="$1"
+    local timeout="${2:-30}"
+    ensure_dir "$(dirname "$lock_file")"
+
+    if has_cmd flock; then
+        exec 9>"$lock_file"
+        if ! flock -w "$timeout" 9; then
+            log_error "获取锁超时 (${timeout}s): ${lock_file}（可能有另一个发布/启停任务正在执行）"
+            return 1
+        fi
+        printf '%s\n' "$$" >&9
+        return 0
+    fi
+
+    # 回退到基于目录原子创建的锁
+    local lock_dir="${lock_file}.d"
+    local waited=0
+    while ! mkdir "$lock_dir" 2>/dev/null; do
+        waited=$((waited + 1))
+        if [[ "$waited" -ge "$timeout" ]]; then
+            log_error "获取锁超时 (${timeout}s): ${lock_dir}"
+            return 1
+        fi
+        sleep 1
+    done
+    trap 'rmdir "'"$lock_dir"'" 2>/dev/null || true' EXIT
+    return 0
+}
+
+# 确保 Java 环境已就绪
+ensure_java() {
+    if [[ -n "${JAVA_ENV_SCRIPT:-}" && -f "${JAVA_ENV_SCRIPT}" ]]; then
+        # shellcheck disable=SC1090
+        source "${JAVA_ENV_SCRIPT}"
+    fi
+
+    if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
+        case ":${PATH}:" in
+            *":${JAVA_HOME}/bin:"*) ;;
+            *) export PATH="${JAVA_HOME}/bin:${PATH}" ;;
+        esac
+        return 0
+    fi
+
+    if has_cmd java; then
+        local java_bin
+        java_bin="$(readlink -f "$(command -v java)" 2>/dev/null || command -v java)"
+        JAVA_HOME="$(dirname "$(dirname "$java_bin")")"
+        export JAVA_HOME
+        return 0
+    fi
+
+    log_error "未找到可用的 Java 环境（JAVA_HOME=${JAVA_HOME:-<unset>}）"
+    return 1
+}

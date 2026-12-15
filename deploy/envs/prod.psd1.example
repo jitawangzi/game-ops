@@ -1,0 +1,24 @@
+@{
+    # ==========================================================================
+    # 生产环境部署目标模板（复制为 deploy/envs/prod.psd1 或 prod.local.psd1 使用）
+    # ==========================================================================
+    EnvName          = 'prod'
+    IsProduction     = $true
+
+    SshUser          = 'server'
+    SshHost          = 'REPLACE_WITH_PROD_HOST_OR_ALIAS'
+    SshPort          = 22
+
+    RemoteBaseDir    = '/server'
+    RemoteOpsRoot    = '/server/ops'
+    RemotePackageDir = '/server/packages'
+    RemoteAgentDir   = '/server/game/agent'
+
+    GameRepoPath     = 'D:\work-all\game\server'
+    MetaFolderPath   = 'D:\work-all\game\configs\Server'
+    JavaHome         = 'D:\Java\jdk-21'
+    MavenBin         = 'D:\maven\bin\mvn.cmd'
+    SevenZipBin      = 'C:\Program Files\7-Zip\7z.exe'
+
+    DefaultServices  = @('loginserver', 'crossserver', 'gameserver')
+}

@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# game-ops Redis 运维诊断工具（替代旧版带硬编码密码的多个零散 Redis 脚本）
+#
+# 用法:
+#   redis_ops.sh <info|clients|slowlog|cleanup-idle> [-e|--env <env>] [--idle-sec <N>]
+#
+# @author shuyongqiang
+# ==============================================================================
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -P "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=../../lib/common.sh
+source "${SCRIPT_DIR}/../../lib/common.sh"
+# shellcheck source=../../lib/config.sh
+source "${SCRIPT_DIR}/../../lib/config.sh"
+
+usage() {
+    cat <<'EOF'
+用法:
+  redis_ops.sh <action> [-e|--env <env>] [--idle-sec <N>]
+
+动作:
+  info          查看 Redis 关键运行指标（内存、连接数、命中率）
+  clients       汇总当前连接数与最长空闲时间
+  slowlog       查看最近 20 条慢查询
+  cleanup-idle  清理空闲超过 --idle-sec（默认 600 秒）的客户端连接
+EOF
+}
+
+redis_exec() {
+    local host="$1"
+    local port="$2"
+    shift 2
+    local -a cmd=("${REDIS_BIN}" "-h" "$host" "-p" "$port")
+    if [[ -n "${REDIS_PASSWORD:-}" ]]; then
+        REDISCLI_AUTH="${REDIS_PASSWORD}" "${cmd[@]}" "$@"
+    else
+        "${cmd[@]}" "$@"
+    fi
+}
+
+get_target_endpoints() {
+    if [[ "${REDIS_MODE:-single}" == "cluster" && -n "${REDIS_CLUSTER_NODES:-}" ]]; then
+        printf '%s\n' ${REDIS_CLUSTER_NODES}
+    else
+        printf '%s:%s\n' "${REDIS_HOST}" "${REDIS_PORT}"
+    fi
+}
+
+main() {
+    if [[ $# -lt 1 ]]; then
+        usage
+        exit 1
+    fi
+
+    local action="$1"
+    shift
+
+    local env_name=""
+    local idle_sec="600"
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -e|--env)    env_name="$2"; shift 2 ;;
+            --idle-sec)  idle_sec="$2"; shift 2 ;;
+            -h|--help)   usage; exit 0 ;;
+            *)           die "未知选项: $1" ;;
+        esac
+    done
+
+    load_ops_config "" "$env_name"
+    [[ -x "${REDIS_BIN}" ]] || has_cmd "${REDIS_BIN}" || die "未找到 redis-cli: ${REDIS_BIN}"
+
+    local ep host port
+    while IFS= read -r ep; do
+        [[ -n "$ep" ]] || continue
+        host="${ep%:*}"
+        port="${ep##*:}"
+        log_info "=== Redis ${host}:${port} ==="
+        case "$action" in
+            info)
+                redis_exec "$host" "$port" INFO server clients memory stats | grep -E '^(redis_version|connected_clients|used_memory_human|used_memory_rss_human|keyspace_hits|keyspace_misses|instantaneous_ops_per_sec):' || true
+                ;;
+            clients)
+                local list total max_idle
+                list="$(redis_exec "$host" "$port" CLIENT LIST 2>/dev/null || true)"
+                total="$(printf '%s\n' "$list" | sed '/^$/d' | wc -l)"
+                max_idle="$(printf '%s\n' "$list" | grep -oE 'idle=[0-9]+' | cut -d= -f2 | sort -rn | head -n 1 || echo 0)"
+                log_info "Total connections: ${total}, Max idle: ${max_idle:-0}s"
+                ;;
+            slowlog)
+                redis_exec "$host" "$port" SLOWLOG GET 20
+                ;;
+            cleanup-idle)
+                local addr idle
+                redis_exec "$host" "$port" CLIENT LIST | while IFS= read -r line; do
+                    idle="$(printf '%s' "$line" | grep -oE 'idle=[0-9]+' | cut -d= -f2 || echo 0)"
+                    addr="$(printf '%s' "$line" | grep -oE 'addr=[^ ]+' | cut -d= -f2 || true)"
+                    if [[ -n "$addr" && "${idle:-0}" -ge "$idle_sec" ]]; then
+                        log_warn "Killing idle client ${addr} (idle=${idle}s)"
+                        redis_exec "$host" "$port" CLIENT KILL "$addr" >/dev/null || true
+                    fi
+                done
+                ;;
+            *)
+                die "未知动作: ${action}"
+                ;;
+        esac
+    done < <(get_target_endpoints)
+}
+
+main "$@"

@@ -1,0 +1,29 @@
+﻿@{
+    # ==========================================================================
+    # test 环境部署目标配置 (Windows -> Linux server@test)
+    # 个人本机路径差异可新建 test.local.psd1 覆盖（已被 .gitignore 忽略）
+    # ==========================================================================
+    EnvName          = 'test'
+    IsProduction     = $false
+
+    # SSH 连接配置（基于 OpenSSH 免密登录，严禁写入明文密码）
+    SshUser          = 'server'
+    SshHost          = 'test'
+    SshPort          = 22
+
+    # Linux 端目录规范
+    RemoteBaseDir    = '/server'
+    RemoteOpsRoot    = '/server/ops'
+    RemotePackageDir = '/server/packages'
+    RemoteAgentDir   = '/server/game/agent'
+
+    # Windows 本机构建环境（GameRepoPath 留空时自动识别上级 server 仓库或 workspace 环境变量）
+    GameRepoPath     = ''
+    MetaFolderPath   = 'D:\work-all\game\configs\Server'
+    JavaHome         = 'D:\Java\jdk-21'
+    MavenBin         = 'D:\maven\bin\mvn.cmd'
+    SevenZipBin      = 'C:\Program Files\7-Zip\7z.exe'
+
+    # 默认全服部署顺序
+    DefaultServices  = @('loginserver', 'crossserver', 'gameserver')
+}

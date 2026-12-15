@@ -1,0 +1,38 @@
+所有脚本都放在/server/bin下。 
+
+1、设置默认的服务器类型，在一个linux中只运行一个服务器的时候使用。 
+
+echo 'export SYSTEM_SERVER_TYPE="gameserver"' > /etc/profile.d/server_env.sh
+source /etc/profile.d/server_env.sh
+
+
+2、注意设置权限： 
+
+服务器的进程是使用server用户启动的，这个用户如果执行脚本会有权限先关的问题，给server用户增加某些sh文件的sudo 权限。 
+
+sudo visudo
+
+# 在文件末尾添加以下内容（根据实际路径调整）
+server ALL=(ALL) NOPASSWD: /server/bin/restart.sh
+server ALL=(ALL) NOPASSWD: /server/bin/backup.sh
+server ALL=(ALL) NOPASSWD: /server/bin/execute_sql.sh
+
+
+可以简单点： 
+
+server ALL=(ALL) NOPASSWD: /server/bin/*.sh
+
+
+3、config  中保存了所有的配置文件。 脚本中需要的变量。 
+
+
+
+直接运行时使用系统默认值：./restart.sh
+临时指定不同类型：SERVER_TYPE=loginserver ./restart.sh
+通过包装器运行：/server/bin/gameserver/restart.sh
+
+
+手动执行可以执行restart.sh，如果在程序中调用重启脚本，需要调用restart_background.sh 。 
+注意restart_background.sh  只能用server用户调用，root用户直接调用会出错。 
+
+
