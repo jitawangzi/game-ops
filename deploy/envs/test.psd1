@@ -27,7 +27,16 @@
     # 默认全服部署顺序
     DefaultServices     = @('loginserver', 'crossserver', 'gameserver')
 
-    # 压测入口配置（仅供非生产环境 run-loadtest.ps1 使用）
+    # 压测入口配置（仅供非生产环境 run-loadtest.ps1 / run-stepload.ps1 使用）
     LoginServerUrl      = 'http://192.168.109.128:9390'
     DefaultGameServerId = 'game_test'
+    GmConsoleUrl        = 'http://192.168.109.128:18080'
+
+    # 独立 Linux 压测客户端配置 (192.168.109.129 / loadgen)
+    LoadGenSshUser      = 'server'
+    LoadGenSshHost      = '192.168.109.129'
+    LoadGenSshPort      = 22
+    LoadGenRemoteDir    = '/server/stress'
+    LoadGenJavaHome     = '/server/jdk25'
+    LoadGenMaxHeapMb    = 1280
 }

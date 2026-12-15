@@ -1,20 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    game-ops 标准化压测 + Linux 并发性能采样编排器 (Windows -> Linux test)
+    game-ops 标准化压测 + Linux 并发性能采样编排器 (支持独立压测机 loadgen 远端发压 & Windows 本地发压)
 
 .DESCRIPTION
     在不修改源码仓库中 env.properties / messages.csv 的前提下：
     1. 硬拦截生产环境 (IsProduction = $true)
-    2. 校检目标 Linux 环境各服务健康状态
-    3. 在隔离目录中生成压测配置，启动 simulationclient (ServerTestContext)
-    4. 预热结束后并发触发 Linux 端 profile.sh capture（JDK 25 JFR + CPU-Time + 虚拟线程 JSON + GC）
-    5. 等待压测自然收尾、拉取远程采样摘要，合并客户端延迟 CSV 与服务端画像为：
+    2. 校验目标 Linux 游戏服健康状态
+    3. 按需编译 simulationclient，并支持两种发压模式 (-RunnerMode)：
+       - remote（推荐，test 环境默认自动选中）：增量指纹同步依赖 JAR 与各模块 classes 至独立 Linux 压测机 (192.168.109.129 /server/stress)，远端启动压测
+       - local：在 Windows 本机隔离目录启动压测
+    4. 预热结束后自动重置服务端 /gm-console/api/ops/perf 计时窗口（若已部署探针），并并发触发 Linux 游戏服 profile.sh capture（JDK 25 JFR + CPU-Time + 虚拟线程 JSON + GC）
+    5. 等待压测主循环收尾并落盘 CSV，拉回压测 CSV + 服务端采样摘要 + 服务端 I/O 放大探针快照，合并生成：
        - perf-report.json（机器可读，供 AI 闭环对比）
        - PERF_REPORT.md（人类/AI 可直接阅读的汇总与基线对比报告）
 
 .EXAMPLE
-    .\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
-    .\deploy\run-loadtest.ps1 -Env test -Tag iter1 -BotCount 20 -DurationMinutes 1 -BaselineReport "..\.ai-workspace\.runtime\perf\...\perf-report.json"
+    .\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 30 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
+    .\deploy\run-loadtest.ps1 -Env test -Tag iter1 -RunnerMode remote -BotCount 30 -DurationMinutes 1 -BaselineReport "<baseline>\perf-report.json"
 
 .NOTES
     @author shuyongqiang
@@ -24,6 +26,9 @@
 param(
     [string]$Env = 'test',
     [string]$Tag = 'loadtest',
+
+    [ValidateSet('auto', 'remote', 'local')]
+    [string]$RunnerMode = 'auto',
 
     [ValidateSet('gameserver', 'crossserver', 'loginserver', 'none')]
     [string]$ProfileService = 'gameserver',
@@ -71,6 +76,9 @@ param(
     [string]$BaselineReport = '',
     [string]$OutDir = '',
 
+    [int]$ClientXmxMb = 0,
+    [switch]$VerboseNetLog,
+    [switch]$ForceSyncRuntime,
     [switch]$SkipBuild,
     [switch]$SkipHealthCheck,
     [switch]$PullJfr,
@@ -95,6 +103,28 @@ if ([string]::IsNullOrWhiteSpace($repo) -or -not (Test-Path (Join-Path $repo 'po
     throw "未找到游戏服务端代码仓库 (GameRepoPath=$repo)"
 }
 
+$hasLoadGenHost = $profile.ContainsKey('LoadGenSshHost') -and -not [string]::IsNullOrWhiteSpace($profile.LoadGenSshHost)
+$effectiveRunnerMode = if ($RunnerMode -eq 'auto') {
+    if ($hasLoadGenHost) { 'remote' } else { 'local' }
+} else {
+    $RunnerMode
+}
+if ($effectiveRunnerMode -eq 'remote' -and -not $hasLoadGenHost) {
+    throw "当前环境配置 ($Env.psd1) 未配置 LoadGenSshHost，无法使用 -RunnerMode remote"
+}
+
+$loadGenProfile = $null
+if ($effectiveRunnerMode -eq 'remote') {
+    $loadGenProfile = @{
+        SshUser       = if ($profile.ContainsKey('LoadGenSshUser') -and $profile.LoadGenSshUser) { $profile.LoadGenSshUser } else { 'server' }
+        SshHost       = $profile.LoadGenSshHost
+        SshPort       = if ($profile.ContainsKey('LoadGenSshPort') -and $profile.LoadGenSshPort) { $profile.LoadGenSshPort } else { 22 }
+        RemoteBaseDir = if ($profile.ContainsKey('LoadGenRemoteDir') -and $profile.LoadGenRemoteDir) { $profile.LoadGenRemoteDir } else { '/server/stress' }
+        JavaHome      = if ($profile.ContainsKey('LoadGenJavaHome') -and $profile.LoadGenJavaHome) { $profile.LoadGenJavaHome } else { '/server/jdk25' }
+        MaxHeapMb     = if ($ClientXmxMb -gt 0) { $ClientXmxMb } elseif ($profile.ContainsKey('LoadGenMaxHeapMb') -and $profile.LoadGenMaxHeapMb) { [int]$profile.LoadGenMaxHeapMb } else { 1280 }
+    }
+}
+
 $effectiveLoginUrl = if (-not [string]::IsNullOrWhiteSpace($LoginServerUrl)) {
     $LoginServerUrl.TrimEnd('/')
 } elseif ($profile.ContainsKey('LoginServerUrl') -and -not [string]::IsNullOrWhiteSpace($profile.LoginServerUrl)) {
@@ -111,8 +141,13 @@ $effectiveGameId = if (-not [string]::IsNullOrWhiteSpace($GameServerId)) {
     'game_test'
 }
 
+$gmConsoleUrl = if ($profile.ContainsKey('GmConsoleUrl') -and -not [string]::IsNullOrWhiteSpace($profile.GmConsoleUrl)) {
+    $profile.GmConsoleUrl.TrimEnd('/')
+} else {
+    ''
+}
+
 if ($BotIdStart -le 0) {
-    # 使用时间戳生成默认无冲突机器人起始号（避开正式测试号段）
     $BotIdStart = 80000000 + [int](Get-Date -Format 'HHmmss')
 }
 
@@ -130,7 +165,121 @@ $runDir = if (-not [string]::IsNullOrWhiteSpace($OutDir)) {
 
 $remoteBin = "$($profile.RemoteOpsRoot)/bin"
 
-Write-OpsLog -Level 'STEP' -Message "========== 压测编排启动 (Env=$Env, Tag=$safeTag) =========="
+function Get-DirectoryFingerprint {
+    param([string[]]$Paths, [string[]]$ExcludeNames = @())
+    $sb = [System.Text.StringBuilder]::new()
+    foreach ($p in $Paths) {
+        if (-not (Test-Path $p)) { continue }
+        Get-ChildItem -LiteralPath $p -Recurse -File | Sort-Object FullName | ForEach-Object {
+            if ($ExcludeNames -contains $_.Name) { return }
+            $rel = $_.FullName.Substring($p.Length).TrimStart('\', '/')
+            [void]$sb.AppendLine("$rel|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)")
+        }
+    }
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($sb.ToString())
+    $hash = [System.Security.Cryptography.SHA256]::HashData($bytes)
+    return ([System.BitConverter]::ToString($hash)).Replace('-', '').ToLowerInvariant()
+}
+
+function Sync-LoadGenRuntime {
+    param(
+        [hashtable]$LgProfile,
+        [string]$RepoPath,
+        [switch]$ForceSync
+    )
+    $remoteRuntime = "$($LgProfile.RemoteBaseDir)/runtime"
+    Invoke-RemoteSsh -Profile $LgProfile -Command "mkdir -p '$remoteRuntime/deps' '$remoteRuntime/classes' '$($LgProfile.RemoteBaseDir)/runs'"
+
+    # 1. 第三方依赖 JAR（去重：只取 simulationclient/target/dependency 或 lib，排除兄弟模块内部 JAR）
+    $depSrc = Join-Path $RepoPath 'simulationclient\target\dependency'
+    if (-not (Test-Path $depSrc)) {
+        $depSrc = Join-Path $RepoPath 'simulationclient\target\lib'
+    }
+    if (-not (Test-Path $depSrc)) {
+        throw "未找到 simulationclient 依赖目录: $depSrc（请去掉 -SkipBuild 先编译一次）"
+    }
+    $internalJars = @('util-1.0.jar', 'core-1.0.jar', 'game-1.0.jar', 'protocol-1.0.jar', 'simulationclient-1.0.jar', 'login-1.0.jar')
+    $depsHash = Get-DirectoryFingerprint -Paths @($depSrc) -ExcludeNames $internalJars
+    $remoteDepsHash = ((Invoke-RemoteSshCapture -Profile $LgProfile -Command "cat '$remoteRuntime/.deps.sha256' 2>/dev/null || true" -AllowFailure) -join '').Trim()
+
+    if ($ForceSync -or $depsHash -ne $remoteDepsHash) {
+        Write-OpsLog -Level 'STEP' -Message "同步第三方依赖 JAR 至压测机 $(Get-SshTarget -Profile $LgProfile):$remoteRuntime/deps ..."
+        $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ("lg_deps_" + [Guid]::NewGuid().ToString('N'))
+        $tmpTar = "$tmpStage.tar.gz"
+        try {
+            New-Item -ItemType Directory -Force -Path $tmpStage | Out-Null
+            Get-ChildItem -LiteralPath $depSrc -Filter '*.jar' -File | Where-Object { $internalJars -notcontains $_.Name } | ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $tmpStage $_.Name) -Force
+            }
+            & tar -czf $tmpTar -C $tmpStage .
+            if ($LASTEXITCODE -ne 0) { throw "打包第三方依赖 JAR 失败" }
+            $remoteTmp = "/tmp/lg_deps_$ts.tar.gz"
+            Invoke-RemoteScp -Profile $LgProfile -LocalPath $tmpTar -RemotePath $remoteTmp
+            Invoke-RemoteSsh -Profile $LgProfile -Command "rm -rf '$remoteRuntime/deps' && mkdir -p '$remoteRuntime/deps' && tar -xzf '$remoteTmp' -C '$remoteRuntime/deps' && rm -f '$remoteTmp' && printf '%s\n' '$depsHash' > '$remoteRuntime/.deps.sha256'"
+        } finally {
+            if (Test-Path $tmpStage) { Remove-Item -Recurse -Force $tmpStage -ErrorAction SilentlyContinue }
+            if (Test-Path $tmpTar) { Remove-Item -Force $tmpTar -ErrorAction SilentlyContinue }
+        }
+    } else {
+        Write-OpsLog -Level 'INFO' -Message "压测机第三方依赖 JAR 指纹一致 ($($depsHash.Substring(0, 12)))，跳过上传"
+    }
+
+    # 2. 五个模块的编译 classes（增量指纹校验，Step-Load 连续跑时 0 上传）
+    $modules = @('simulationclient', 'util', 'core', 'game', 'protocol')
+    $classDirs = @($modules | ForEach-Object { Join-Path $RepoPath "$_\target\classes" })
+    $classesHash = Get-DirectoryFingerprint -Paths $classDirs
+    $remoteClassesHash = ((Invoke-RemoteSshCapture -Profile $LgProfile -Command "cat '$remoteRuntime/.classes.sha256' 2>/dev/null || true" -AllowFailure) -join '').Trim()
+
+    if ($ForceSync -or $classesHash -ne $remoteClassesHash) {
+        Write-OpsLog -Level 'STEP' -Message "同步最新模块 classes 至压测机 $(Get-SshTarget -Profile $LgProfile):$remoteRuntime/classes ..."
+        $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ("lg_cls_" + [Guid]::NewGuid().ToString('N'))
+        $tmpTar = "$tmpStage.tar.gz"
+        try {
+            New-Item -ItemType Directory -Force -Path $tmpStage | Out-Null
+            foreach ($m in $modules) {
+                $srcCls = Join-Path $RepoPath "$m\target\classes"
+                if (Test-Path $srcCls) {
+                    $dstCls = Join-Path $tmpStage $m
+                    Copy-Item -LiteralPath $srcCls -Destination $dstCls -Recurse -Force
+                }
+            }
+            & tar -czf $tmpTar -C $tmpStage .
+            if ($LASTEXITCODE -ne 0) { throw "打包模块 classes 失败" }
+            $remoteTmp = "/tmp/lg_cls_$ts.tar.gz"
+            Invoke-RemoteScp -Profile $LgProfile -LocalPath $tmpTar -RemotePath $remoteTmp
+            Invoke-RemoteSsh -Profile $LgProfile -Command "rm -rf '$remoteRuntime/classes' && mkdir -p '$remoteRuntime/classes' && tar -xzf '$remoteTmp' -C '$remoteRuntime/classes' && rm -f '$remoteTmp' && printf '%s\n' '$classesHash' > '$remoteRuntime/.classes.sha256'"
+        } finally {
+            if (Test-Path $tmpStage) { Remove-Item -Recurse -Force $tmpStage -ErrorAction SilentlyContinue }
+            if (Test-Path $tmpTar) { Remove-Item -Force $tmpTar -ErrorAction SilentlyContinue }
+        }
+    } else {
+        Write-OpsLog -Level 'INFO' -Message "压测机模块 classes 指纹一致 ($($classesHash.Substring(0, 12)))，跳过上传"
+    }
+}
+
+function Invoke-GmPerfApi {
+    param([string]$BaseUrl, [string]$Method, [string]$Path, [string]$BodyJson = '')
+    if ([string]::IsNullOrWhiteSpace($BaseUrl)) { return $null }
+    try {
+        $uri = "$BaseUrl$Path"
+        $params = @{
+            Uri         = $uri
+            Method      = $Method
+            TimeoutSec  = 5
+            ErrorAction = 'Stop'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($BodyJson)) {
+            $params['ContentType'] = 'application/json; charset=utf-8'
+            $params['Body'] = $BodyJson
+        }
+        return Invoke-RestMethod @params
+    } catch {
+        return $null
+    }
+}
+
+$runnerLabel = if ($effectiveRunnerMode -eq 'remote') { "remote ($(Get-SshTarget -Profile $loadGenProfile))" } else { 'local (Windows)' }
+Write-OpsLog -Level 'STEP' -Message "========== 压测编排启动 (Env=$Env, Tag=$safeTag, Runner=$runnerLabel) =========="
 Write-OpsLog -Level 'INFO' -Message "Target Login : $effectiveLoginUrl (GameId=$effectiveGameId)"
 Write-OpsLog -Level 'INFO' -Message "Load Config  : Bots=$BotCount (StartId=$BotIdStart), Concurrency=$LoginConcurrency, BotSendInterval=${BotSendIntervalMs}ms, Duration=${DurationMinutes}m"
 Write-OpsLog -Level 'INFO' -Message "Profiling    : Service=$ProfileService, Warmup=${WarmupSeconds}s, ProfileDuration=${ProfileDurationSeconds}s, Settings=$ProfileSettings"
@@ -169,37 +318,56 @@ if (-not $SkipBuild) {
     }
 }
 
-# 3. 准备隔离运行目录（不污染仓库内 env.properties / messages.csv）
+# 3. 准备隔离运行配置（不污染仓库内 env.properties / messages.csv / log4j2.xml）
 Write-OpsLog -Level 'STEP' -Message "[3/6] 生成隔离压测配置目录..."
 $cfgDir = Join-Path $runDir 'config'
 $profDir = Join-Path $runDir 'profile'
-New-Item -ItemType Directory -Force -Path $cfgDir, $profDir | Out-Null
+$statsDir = Join-Path $runDir 'statistics'
+New-Item -ItemType Directory -Force -Path $cfgDir, $profDir, $statsDir | Out-Null
 
-$envPropsContent = @"
-logbackFile=logback.xml
-initLogback=false
-argsFile=applicationContext-gameserver.xml
-game.server.id=$effectiveGameId
-login.server.url=$effectiveLoginUrl
-user.name=
-user.pwd=
-wechat.token=token
-game.server.version=1.0.1
-dev=true
-login=true
-msgGroup=$MsgGroup
-singleMessage=$SingleMessage
-botIdStart=$BotIdStart
-botCount=$BotCount
-loginConcurrency=$LoginConcurrency
-loginInterval=$LoginIntervalMs
-sendInterval=$SendIntervalMs
-botSendInterval=$BotSendIntervalMs
-messageStatisticsInterval=$DurationMinutes
-botRunTimeMax=$DurationMinutes
-"@
+$envPropsContent = (@(
+    "logbackFile=logback.xml",
+    "initLogback=false",
+    "argsFile=applicationContext-gameserver.xml",
+    "game.server.id=$effectiveGameId",
+    "login.server.url=$effectiveLoginUrl",
+    "user.name=",
+    "user.pwd=",
+    "wechat.token=token",
+    "game.server.version=1.0.1",
+    "dev=true",
+    "login=true",
+    "msgGroup=$MsgGroup",
+    "singleMessage=$SingleMessage",
+    "botIdStart=$BotIdStart",
+    "botCount=$BotCount",
+    "loginConcurrency=$LoginConcurrency",
+    "loginInterval=$LoginIntervalMs",
+    "sendInterval=$SendIntervalMs",
+    "botSendInterval=$BotSendIntervalMs",
+    "messageStatisticsInterval=$DurationMinutes",
+    "botRunTimeMax=$DurationMinutes"
+) -join "`n") + "`n"
+
+$netLogLevel = if ($VerboseNetLog) { 'INFO' } else { 'WARN' }
+$log4jContent = (@(
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<Configuration status="ERROR" shutdownHook="disable">',
+    '  <Appenders>',
+    '    <Console name="Console"><PatternLayout charset="UTF-8" pattern="%-5p|%d{yyyy-MM-dd HH:mm:ss,SSS}|%-6c|%m%n"/></Console>',
+    '  </Appenders>',
+    '  <Loggers>',
+    '    <Logger name="cn.game.core.net.socket.handler" level="FATAL"/>',
+    '    <Logger name="cn.game.simulation.client" level="WARN"/>',
+    "    <Logger name=`"Net`" level=`"$netLogLevel`" additivity=`"false`"><AppenderRef ref=`"Console`"/></Logger>",
+    '    <Root level="WARN"><AppenderRef ref="Console"/></Root>',
+    '  </Loggers>',
+    '</Configuration>'
+) -join "`n") + "`n"
+
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $cfgDir 'env.properties'), $envPropsContent, $utf8NoBom)
+[System.IO.File]::WriteAllText((Join-Path $cfgDir 'log4j2.xml'), $log4jContent, $utf8NoBom)
 
 $srcMessagesCsv = Join-Path $repo 'simulationclient\messages.csv'
 if (-not (Test-Path $srcMessagesCsv)) {
@@ -207,7 +375,8 @@ if (-not (Test-Path $srcMessagesCsv)) {
 }
 $dstMessagesCsv = Join-Path $runDir 'messages.csv'
 if ([string]::IsNullOrWhiteSpace($ProtocolFilter)) {
-    Copy-Item -LiteralPath $srcMessagesCsv -Destination $dstMessagesCsv -Force
+    $csvLines = [System.IO.File]::ReadAllLines($srcMessagesCsv, [System.Text.Encoding]::UTF8)
+    [System.IO.File]::WriteAllText($dstMessagesCsv, (($csvLines -join "`n") + "`n"), $utf8NoBom)
 } else {
     $allLines = [System.IO.File]::ReadAllLines($srcMessagesCsv, [System.Text.Encoding]::UTF8)
     $filtered = [System.Collections.Generic.List[string]]::new()
@@ -224,148 +393,227 @@ if ([string]::IsNullOrWhiteSpace($ProtocolFilter)) {
     Write-OpsLog -Level 'INFO' -Message "ProtocolFilter 已筛选 $($filtered.Count - 1) 条协议写入 $dstMessagesCsv"
 }
 
-# 复制 log4j2.xml（如存在）
-$srcLog4j = Join-Path $repo 'simulationclient\log4j2.xml'
-if (Test-Path $srcLog4j) {
-    Copy-Item -LiteralPath $srcLog4j -Destination (Join-Path $runDir 'log4j2.xml') -Force
-}
-
-# 4. 构造 classpath 并异步启动 ServerTestContext
-Write-OpsLog -Level 'STEP' -Message "[4/6] 启动压测客户端 (ServerTestContext)..."
-$javaExe = if ($profile.JavaHome -and (Test-Path (Join-Path $profile.JavaHome 'bin\java.exe'))) {
-    Join-Path $profile.JavaHome 'bin\java.exe'
-} else {
-    'java'
-}
-
-$cpParts = @(
-    $cfgDir,
-    (Join-Path $repo 'simulationclient\target\classes'),
-    (Join-Path $repo 'util\target\classes'),
-    (Join-Path $repo 'core\target\classes'),
-    (Join-Path $repo 'game\target\classes'),
-    (Join-Path $repo 'protocol\target\classes'),
-    (Join-Path $repo 'simulationclient\target\lib\*'),
-    (Join-Path $repo 'simulationclient\target\dependency\*')
-)
-$classPath = $cpParts -join ';'
-
-$javaArgs = @(
-    '--add-opens', 'java.base/java.lang=ALL-UNNAMED',
-    '--add-opens', 'java.base/java.util=ALL-UNNAMED',
-    '-Djdk.xml.elementAttributeLimit=0',
-    '-Djdk.xml.entityExpansionLimit=0',
-    '-Djdk.xml.totalEntitySizeLimit=0',
-    '-DpressureDev=true',
-    '-Dfile.encoding=UTF-8',
-    '-Xmx2048m',
-    '-cp', $classPath,
-    'cn.game.simulation.client.ServerTestContext'
-)
-
 $clientStdout = Join-Path $runDir 'client-stdout.log'
 $clientStderr = Join-Path $runDir 'client-stderr.log'
-$startWall = Get-Date
-
-$proc = Start-Process -FilePath $javaExe `
-    -ArgumentList $javaArgs `
-    -WorkingDirectory $runDir `
-    -RedirectStandardOutput $clientStdout `
-    -RedirectStandardError $clientStderr `
-    -NoNewWindow `
-    -PassThru
-
 $profileRan = $false
 $profileError = $null
 $remoteProfileDir = $null
+$remoteLoadGenRunDir = $null
+$serverTelemetry = $null
+$clientExitCode = 0
+$startWall = Get-Date
 
-try {
-    # 等待预热窗口（同时监控客户端进程是否提前崩溃）
-    if ($WarmupSeconds -gt 0) {
-        Write-OpsLog -Level 'INFO' -Message "客户端已启动 (PID=$($proc.Id))，预热等待 ${WarmupSeconds}s..."
-        for ($s = 0; $s -lt $WarmupSeconds; $s++) {
-            if ($proc.HasExited) {
-                throw "压测客户端在预热阶段提前退出 (ExitCode=$($proc.ExitCode))，请检查 $clientStdout 与 $clientStderr"
-            }
-            Start-Sleep -Seconds 1
+# 辅助函数：稳态窗口内执行服务端计时重置 + 远程 JFR 采样
+function Invoke-SteadyStateProfiling {
+    if (-not [string]::IsNullOrWhiteSpace($gmConsoleUrl)) {
+        $resetRes = Invoke-GmPerfApi -BaseUrl $gmConsoleUrl -Method 'POST' -Path '/gm-console/api/ops/perf/reset' -BodyJson '{"enabled":true}'
+        if ($null -ne $resetRes) {
+            Write-OpsLog -Level 'INFO' -Message "已重置并开启服务端进程内 I/O 遥测窗口 ($gmConsoleUrl/gm-console/api/ops/perf/reset)"
         }
     }
 
-    # 5. 稳态负载下触发远程 Linux 性能采样
-    if ($ProfileService -ne 'none') {
-        Write-OpsLog -Level 'STEP' -Message "[5/6] 并发触发 Linux 端性能采样 (Service=$ProfileService, Duration=${ProfileDurationSeconds}s)..."
-        $profFlags = @($ProfileService, 'capture', '--env', $Env, '--duration', "$ProfileDurationSeconds", '--settings', $ProfileSettings, '--tag', "'$safeTag'")
-        if (-not [string]::IsNullOrWhiteSpace($MethodTiming)) {
-            $profFlags += @('--method-timing', "'$MethodTiming'")
-        }
-        $profCmd = "bash '$remoteBin/profile.sh' $($profFlags -join ' ')"
-        try {
-            $profOut = Invoke-RemoteSshCapture -Profile $profile -Command $profCmd
-            foreach ($ln in $profOut) { Write-Host $ln }
-            $dirLine = $profOut | Where-Object { $_ -like 'PROFILE_DIR=*' } | Select-Object -Last 1
-            if ($dirLine) {
-                $remoteProfileDir = $dirLine.Substring('PROFILE_DIR='.Length).Trim()
-                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfileDir/summary.json" -LocalPath (Join-Path $profDir 'summary.json') -AllowFailure
-                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfileDir/SUMMARY.md" -LocalPath (Join-Path $profDir 'SUMMARY.md') -AllowFailure
-                if ($PullJfr) {
-                    Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfileDir/recording.jfr" -LocalPath (Join-Path $profDir 'recording.jfr') -AllowFailure
-                    Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfileDir/vthreads-mid.json" -LocalPath (Join-Path $profDir 'vthreads-mid.json') -AllowFailure
-                    Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfileDir/vthreads-end.json" -LocalPath (Join-Path $profDir 'vthreads-end.json') -AllowFailure
-                }
-            }
-            $profileRan = $true
-        } catch {
-            $profileError = $_.Exception.Message
-            Write-OpsLog -Level 'WARN' -Message "远程采样失败（继续等待压测客户端收尾）: $profileError"
-        }
-    }
+    if ($ProfileService -eq 'none') { return }
 
-    # 等待压测客户端主循环结束并导出 statistics/*.csv
-    # 注：ServerTestContext 退出 main() 后 Netty 非守护线程不会自动终止 JVM，因此检测到 "Main loop exited. run=false" 且 CSV 落盘后即可收尾
-    $maxWaitSec = ($DurationMinutes * 60) + 120
-    Write-OpsLog -Level 'INFO' -Message "等待压测客户端主循环结束并导出统计 CSV (最长等待 ${maxWaitSec}s)..."
-    $mainLoopExitedAt = $null
-    $statsDirCheck = Join-Path $runDir 'statistics'
-    while (-not $proc.HasExited) {
-        $elapsed = ((Get-Date) - $startWall).TotalSeconds
-        if ($null -eq $mainLoopExitedAt -and (Test-Path $clientStdout)) {
-            $tailLines = Get-Content -LiteralPath $clientStdout -Tail 25 -Encoding UTF8 -ErrorAction SilentlyContinue
-            if ($tailLines -and ($tailLines -match 'Main loop exited\. run=false')) {
-                $mainLoopExitedAt = Get-Date
-                Write-OpsLog -Level 'INFO' -Message "检测到压测主循环已结束，等待统计 CSV 落盘..."
+    Write-OpsLog -Level 'STEP' -Message "[5/6] 并发触发 Linux 端性能采样 (Service=$ProfileService, Duration=${ProfileDurationSeconds}s)..."
+    $profFlags = @($ProfileService, 'capture', '--env', $Env, '--duration', "$ProfileDurationSeconds", '--settings', $ProfileSettings, '--tag', "'$safeTag'")
+    if (-not [string]::IsNullOrWhiteSpace($MethodTiming)) {
+        $profFlags += @('--method-timing', "'$MethodTiming'")
+    }
+    $profCmd = "bash '$remoteBin/profile.sh' $($profFlags -join ' ')"
+    try {
+        $profOut = Invoke-RemoteSshCapture -Profile $profile -Command $profCmd
+        foreach ($ln in $profOut) { Write-Host $ln }
+        $dirLine = $profOut | Where-Object { $_ -like 'PROFILE_DIR=*' } | Select-Object -Last 1
+        if ($dirLine) {
+            $script:remoteProfileDir = $dirLine.Substring('PROFILE_DIR='.Length).Trim()
+            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/summary.json" -LocalPath (Join-Path $profDir 'summary.json') -AllowFailure
+            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/SUMMARY.md" -LocalPath (Join-Path $profDir 'SUMMARY.md') -AllowFailure
+            if ($PullJfr) {
+                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/recording.jfr" -LocalPath (Join-Path $profDir 'recording.jfr') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/vthreads-end.json" -LocalPath (Join-Path $profDir 'vthreads-end.json') -AllowFailure
             }
         }
-        if ($null -ne $mainLoopExitedAt) {
-            $hasCsv = (Test-Path $statsDirCheck) -and (@(Get-ChildItem -LiteralPath $statsDirCheck -Filter '*.csv' -File -ErrorAction SilentlyContinue).Count -gt 0)
-            $sinceExit = ((Get-Date) - $mainLoopExitedAt).TotalSeconds
-            if (($hasCsv -and $sinceExit -ge 3) -or $sinceExit -ge 15) {
-                Write-OpsLog -Level 'INFO' -Message "统计 CSV 已落盘，结束压测客户端进程 (PID=$($proc.Id))"
-                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Milliseconds 500
+        $script:profileRan = $true
+    } catch {
+        $script:profileError = $_.Exception.Message
+        Write-OpsLog -Level 'WARN' -Message "远程采样失败（继续等待压测客户端收尾）: $($script:profileError)"
+    }
+}
+
+if ($effectiveRunnerMode -eq 'remote') {
+    # ================= 4A. 独立 Linux 压测机 (192.168.109.129) 远端执行 =================
+    Sync-LoadGenRuntime -LgProfile $loadGenProfile -RepoPath $repo -ForceSync:$ForceSyncRuntime
+
+    $remoteLoadGenRunDir = "$($loadGenProfile.RemoteBaseDir)/runs/${ts}_${safeTag}"
+    $remoteRuntime = "$($loadGenProfile.RemoteBaseDir)/runtime"
+    Invoke-RemoteSsh -Profile $loadGenProfile -Command "mkdir -p '$remoteLoadGenRunDir/config' '$remoteLoadGenRunDir/statistics'"
+    Invoke-RemoteScp -Profile $loadGenProfile -LocalPath (Join-Path $cfgDir 'env.properties') -RemotePath "$remoteLoadGenRunDir/config/env.properties"
+    Invoke-RemoteScp -Profile $loadGenProfile -LocalPath (Join-Path $cfgDir 'log4j2.xml') -RemotePath "$remoteLoadGenRunDir/config/log4j2.xml"
+    Invoke-RemoteScp -Profile $loadGenProfile -LocalPath $dstMessagesCsv -RemotePath "$remoteLoadGenRunDir/messages.csv"
+
+    $remoteCp = "$remoteLoadGenRunDir/config:$remoteRuntime/classes/simulationclient:$remoteRuntime/classes/util:$remoteRuntime/classes/core:$remoteRuntime/classes/game:$remoteRuntime/classes/protocol:$remoteRuntime/deps/*"
+    $remoteLaunch = @(
+        "set -euo pipefail;",
+        "cd '$remoteLoadGenRunDir';",
+        "ulimit -n 65535 2>/dev/null || true;",
+        "nohup '$($loadGenProfile.JavaHome)/bin/java' --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Djdk.xml.elementAttributeLimit=0 -Djdk.xml.entityExpansionLimit=0 -Djdk.xml.totalEntitySizeLimit=0 -Dlog4j.configurationFile='$remoteLoadGenRunDir/config/log4j2.xml' -DpressureDev=true -Dfile.encoding=UTF-8 -Xmx$($loadGenProfile.MaxHeapMb)m -cp '$remoteCp' cn.game.simulation.client.ServerTestContext > '$remoteLoadGenRunDir/client-stdout.log' 2> '$remoteLoadGenRunDir/client-stderr.log' < /dev/null &",
+        "echo `$! > '$remoteLoadGenRunDir/client.pid';",
+        "cat '$remoteLoadGenRunDir/client.pid'"
+    ) -join ' '
+
+    Write-OpsLog -Level 'STEP' -Message "[4/6] 在远程压测机 $(Get-SshTarget -Profile $loadGenProfile) 启动 ServerTestContext (Xmx=$($loadGenProfile.MaxHeapMb)m)..."
+    $startWall = Get-Date
+    $remotePid = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $remoteLaunch) | Select-Object -Last 1).Trim()
+    Write-OpsLog -Level 'INFO' -Message "远程压测客户端已启动: Host=$($loadGenProfile.SshHost), PID=$remotePid, Dir=$remoteLoadGenRunDir"
+
+    try {
+        if ($WarmupSeconds -gt 0) {
+            Write-OpsLog -Level 'INFO' -Message "预热等待 ${WarmupSeconds}s..."
+            Start-Sleep -Seconds $WarmupSeconds
+            $aliveCheck = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command "kill -0 '$remotePid' 2>/dev/null && echo ALIVE || echo EXITED" -AllowFailure) | Select-Object -Last 1).Trim()
+            if ($aliveCheck -ne 'ALIVE') {
+                Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stdout.log" -LocalPath $clientStdout -AllowFailure
+                Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stderr.log" -LocalPath $clientStderr -AllowFailure
+                throw "远程压测客户端在预热阶段提前退出 (PID=$remotePid)，请检查 $clientStdout 与 $clientStderr"
+            }
+        }
+
+        Invoke-SteadyStateProfiling
+
+        $maxWaitSec = ($DurationMinutes * 60) + 120
+        Write-OpsLog -Level 'INFO' -Message "等待远程压测客户端主循环结束并导出统计 CSV (最长等待 ${maxWaitSec}s)..."
+        while ($true) {
+            $elapsed = ((Get-Date) - $startWall).TotalSeconds
+            $probeCmd = "if ! kill -0 '$remotePid' 2>/dev/null; then echo STATE=EXITED; elif grep -Fq 'Main loop exited. run=false' '$remoteLoadGenRunDir/client-stdout.log' 2>/dev/null; then ls '$remoteLoadGenRunDir/statistics/'*.csv >/dev/null 2>&1 && echo STATE=DONE_WITH_CSV || echo STATE=EXITING; else echo STATE=RUNNING; fi"
+            $stateLine = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $probeCmd -AllowFailure) | Select-Object -Last 1).Trim()
+            if ($stateLine -eq 'STATE=EXITED' -or $stateLine -eq 'STATE=DONE_WITH_CSV') {
+                Start-Sleep -Seconds 2
+                Write-OpsLog -Level 'INFO' -Message "远程压测完成 ($stateLine)，终止残留非守护线程并拉回结果..."
+                Invoke-RemoteSsh -Profile $loadGenProfile -Command "kill -TERM '$remotePid' 2>/dev/null || true; sleep 1; kill -KILL '$remotePid' 2>/dev/null || true" -AllowFailure
                 break
             }
+            if ($elapsed -gt $maxWaitSec) {
+                Write-OpsLog -Level 'WARN' -Message "远程压测客户端超时 (${maxWaitSec}s)，强制停止 PID=$remotePid"
+                Invoke-RemoteSsh -Profile $loadGenProfile -Command "kill -TERM '$remotePid' 2>/dev/null || true; sleep 2; kill -KILL '$remotePid' 2>/dev/null || true" -AllowFailure
+                $clientExitCode = -1
+                break
+            }
+            Start-Sleep -Seconds 3
         }
-        if ($elapsed -gt $maxWaitSec) {
-            Write-OpsLog -Level 'WARN' -Message "压测客户端超时 (${maxWaitSec}s)，强制终止 PID=$($proc.Id)"
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-            break
-        }
-        Start-Sleep -Seconds 2
+    } finally {
+        Invoke-RemoteSsh -Profile $loadGenProfile -Command "if [ -f '$remoteLoadGenRunDir/client.pid' ]; then p=`$(cat '$remoteLoadGenRunDir/client.pid'); kill -KILL `"`$p`" 2>/dev/null || true; fi" -AllowFailure
+        Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stdout.log" -LocalPath $clientStdout -AllowFailure
+        Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stderr.log" -LocalPath $clientStderr -AllowFailure
+        Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/statistics/*" -LocalPath $statsDir -AllowFailure
+        # 自动保留最近 10 次远程运行目录，防止压测机磁盘膨胀
+        Invoke-RemoteSsh -Profile $loadGenProfile -Command "find '$($loadGenProfile.RemoteBaseDir)/runs' -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +11 | xargs -r rm -rf" -AllowFailure
     }
-} finally {
-    if (-not $proc.HasExited) {
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+} else {
+    # ================= 4B. Windows 本机发压回退模式 =================
+    Write-OpsLog -Level 'STEP' -Message "[4/6] 在本机启动压测客户端 (ServerTestContext)..."
+    $javaExe = if ($profile.JavaHome -and (Test-Path (Join-Path $profile.JavaHome 'bin\java.exe'))) {
+        Join-Path $profile.JavaHome 'bin\java.exe'
+    } else {
+        'java'
+    }
+    $localHeap = if ($ClientXmxMb -gt 0) { $ClientXmxMb } else { 2048 }
+    $cpParts = @(
+        $cfgDir,
+        (Join-Path $repo 'simulationclient\target\classes'),
+        (Join-Path $repo 'util\target\classes'),
+        (Join-Path $repo 'core\target\classes'),
+        (Join-Path $repo 'game\target\classes'),
+        (Join-Path $repo 'protocol\target\classes'),
+        (Join-Path $repo 'simulationclient\target\dependency\*')
+    )
+    $javaArgs = @(
+        '--add-opens', 'java.base/java.lang=ALL-UNNAMED',
+        '--add-opens', 'java.base/java.util=ALL-UNNAMED',
+        '-Djdk.xml.elementAttributeLimit=0',
+        '-Djdk.xml.entityExpansionLimit=0',
+        '-Djdk.xml.totalEntitySizeLimit=0',
+        "-Dlog4j.configurationFile=$(Join-Path $cfgDir 'log4j2.xml')",
+        '-DpressureDev=true',
+        '-Dfile.encoding=UTF-8',
+        "-Xmx${localHeap}m",
+        '-cp', ($cpParts -join ';'),
+        'cn.game.simulation.client.ServerTestContext'
+    )
+
+    $startWall = Get-Date
+    $proc = Start-Process -FilePath $javaExe `
+        -ArgumentList $javaArgs `
+        -WorkingDirectory $runDir `
+        -RedirectStandardOutput $clientStdout `
+        -RedirectStandardError $clientStderr `
+        -NoNewWindow `
+        -PassThru
+
+    try {
+        if ($WarmupSeconds -gt 0) {
+            Write-OpsLog -Level 'INFO' -Message "客户端已启动 (PID=$($proc.Id))，预热等待 ${WarmupSeconds}s..."
+            for ($s = 0; $s -lt $WarmupSeconds; $s++) {
+                if ($proc.HasExited) {
+                    throw "压测客户端在预热阶段提前退出 (ExitCode=$($proc.ExitCode))，请检查 $clientStdout 与 $clientStderr"
+                }
+                Start-Sleep -Seconds 1
+            }
+        }
+
+        Invoke-SteadyStateProfiling
+
+        $maxWaitSec = ($DurationMinutes * 60) + 120
+        Write-OpsLog -Level 'INFO' -Message "等待压测客户端主循环结束并导出统计 CSV (最长等待 ${maxWaitSec}s)..."
+        $mainLoopExitedAt = $null
+        while (-not $proc.HasExited) {
+            $elapsed = ((Get-Date) - $startWall).TotalSeconds
+            if ($null -eq $mainLoopExitedAt -and (Test-Path $clientStdout)) {
+                $tailLines = Get-Content -LiteralPath $clientStdout -Tail 25 -Encoding UTF8 -ErrorAction SilentlyContinue
+                if ($tailLines -and ($tailLines -match 'Main loop exited\. run=false')) {
+                    $mainLoopExitedAt = Get-Date
+                }
+            }
+            if ($null -ne $mainLoopExitedAt) {
+                $hasCsv = (Test-Path $statsDir) -and (@(Get-ChildItem -LiteralPath $statsDir -Filter '*.csv' -File -ErrorAction SilentlyContinue).Count -gt 0)
+                $sinceExit = ((Get-Date) - $mainLoopExitedAt).TotalSeconds
+                if (($hasCsv -and $sinceExit -ge 3) -or $sinceExit -ge 15) {
+                    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Milliseconds 500
+                    break
+                }
+            }
+            if ($elapsed -gt $maxWaitSec) {
+                Write-OpsLog -Level 'WARN' -Message "压测客户端超时 (${maxWaitSec}s)，强制终止 PID=$($proc.Id)"
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                $clientExitCode = -1
+                break
+            }
+            Start-Sleep -Seconds 2
+        }
+    } finally {
+        if (-not $proc.HasExited) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
 $endWall = Get-Date
 $elapsedTotalSec = [math]::Round(($endWall - $startWall).TotalSeconds, 2)
-$clientExitCode = if ($proc.HasExited) { $proc.ExitCode } else { -1 }
 
-# 6. 汇总客户端 CSV + 服务端 profile/summary.json + 基线对比 -> perf-report.json & PERF_REPORT.md
+# 拉取服务端进程内 I/O 遥测快照（云 DB/Redis 放大系数、HikariCP、邮箱积压等，若已部署），拉取后自动关闭窗口恢复零开销常态
+if (-not [string]::IsNullOrWhiteSpace($gmConsoleUrl)) {
+    $perfRes = Invoke-GmPerfApi -BaseUrl $gmConsoleUrl -Method 'GET' -Path '/gm-console/api/ops/perf'
+    if ($null -ne $perfRes -and $null -ne $perfRes.PSObject.Properties['data']) {
+        $serverTelemetry = $perfRes.data
+        [System.IO.File]::WriteAllText((Join-Path $profDir 'server-telemetry.json'), ($serverTelemetry | ConvertTo-Json -Depth 10), $utf8NoBom)
+        Write-OpsLog -Level 'INFO' -Message "已采集服务端进程内 I/O 遥测快照 -> $(Join-Path $profDir 'server-telemetry.json')"
+        $null = Invoke-GmPerfApi -BaseUrl $gmConsoleUrl -Method 'POST' -Path '/gm-console/api/ops/perf/reset' -BodyJson '{"enabled":false}'
+    }
+}
+
+# 6. 汇总客户端 CSV + 服务端 profile/summary.json + 服务端遥测 + 基线对比 -> perf-report.json & PERF_REPORT.md
 Write-OpsLog -Level 'STEP' -Message "[6/6] 聚合压测与服务端采样报告..."
 
-$statsDir = Join-Path $runDir 'statistics'
 $csvFiles = @()
 if (Test-Path $statsDir) {
     $csvFiles = @(Get-ChildItem -LiteralPath $statsDir -Filter '*.csv' -File | Where-Object { $_.Name -notlike '*-slowMessage.csv' } | Sort-Object LastWriteTime -Descending)
@@ -378,6 +626,7 @@ $weightedAvgSum = 0.0
 $maxP99 = 0.0
 $maxP90 = 0.0
 $maxP50 = 0.0
+$bizMaxP99 = 0.0
 
 if ($csvFiles.Count -gt 0) {
     $latestCsv = $csvFiles[0].FullName
@@ -403,6 +652,7 @@ if ($csvFiles.Count -gt 0) {
         if ($p99 -gt $maxP99) { $maxP99 = $p99 }
         if ($p90 -gt $maxP90) { $maxP90 = $p90 }
         if ($p50 -gt $maxP50) { $maxP50 = $p50 }
+        if ($msgName -ne 'PlayerLoginRequest_01000001' -and $p99 -gt $bizMaxP99) { $bizMaxP99 = $p99 }
 
         $protocolStats += [ordered]@{
             message      = $msgName
@@ -425,7 +675,6 @@ $overallAvgMs = if ($totalResponses -gt 0) { [math]::Round($weightedAvgSum / [do
 $effectiveDurationSec = [math]::Max(($DurationMinutes * 60.0), 1.0)
 $overallRps = [math]::Round($totalResponses / $effectiveDurationSec, 2)
 
-# 提取登录成功/失败计数
 $loginSuccess = $null
 $loginFail = $null
 if (Test-Path $clientStdout) {
@@ -437,14 +686,12 @@ if (Test-Path $clientStdout) {
     }
 }
 
-# 读取远程采样 summary.json
 $serverProfile = $null
 $localSummaryJson = Join-Path $profDir 'summary.json'
 if (Test-Path $localSummaryJson) {
     $serverProfile = Get-Content -LiteralPath $localSummaryJson -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
-# 基线对比
 $comparison = $null
 if (-not [string]::IsNullOrWhiteSpace($BaselineReport) -and (Test-Path $BaselineReport)) {
     $base = Get-Content -LiteralPath $BaselineReport -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -453,25 +700,27 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineReport) -and (Test-Path $Baseline
     $baseMaxP99 = [double]$base.client.maxProtocolP99Ms
     $baseRespRate = [double]$base.client.responseRatePercent
     $comparison = [ordered]@{
-        baselinePath        = (Resolve-Path -LiteralPath $BaselineReport).Path
-        baselineTag         = $base.config.tag
-        rpsDelta            = [math]::Round($overallRps - $baseRps, 2)
-        rpsChangePercent    = if ($baseRps -gt 0) { [math]::Round((($overallRps - $baseRps) / $baseRps) * 100.0, 2) } else { $null }
-        avgMsDelta          = [math]::Round($overallAvgMs - $baseAvg, 2)
-        avgMsChangePercent  = if ($baseAvg -gt 0) { [math]::Round((($overallAvgMs - $baseAvg) / $baseAvg) * 100.0, 2) } else { $null }
-        maxP99DeltaMs       = [math]::Round($maxP99 - $baseMaxP99, 2)
-        respRateDeltaPct    = [math]::Round($overallRespRate - $baseRespRate, 2)
+        baselinePath       = (Resolve-Path -LiteralPath $BaselineReport).Path
+        baselineTag        = $base.config.tag
+        rpsDelta           = [math]::Round($overallRps - $baseRps, 2)
+        rpsChangePercent   = if ($baseRps -gt 0) { [math]::Round((($overallRps - $baseRps) / $baseRps) * 100.0, 2) } else { $null }
+        avgMsDelta         = [math]::Round($overallAvgMs - $baseAvg, 2)
+        avgMsChangePercent = if ($baseAvg -gt 0) { [math]::Round((($overallAvgMs - $baseAvg) / $baseAvg) * 100.0, 2) } else { $null }
+        maxP99DeltaMs      = [math]::Round($maxP99 - $baseMaxP99, 2)
+        respRateDeltaPct   = [math]::Round($overallRespRate - $baseRespRate, 2)
     }
 }
 
 $topSlowProtocols = @($protocolStats | Sort-Object -Property p99Ms -Descending | Select-Object -First 15)
 
 $report = [ordered]@{
-    schemaVersion = '1.0'
-    generatedAt   = (Get-Date).ToString('o')
-    config        = [ordered]@{
+    schemaVersion   = '1.1'
+    generatedAt     = (Get-Date).ToString('o')
+    config          = [ordered]@{
         env                    = $Env
         tag                    = $safeTag
+        runnerMode             = $effectiveRunnerMode
+        loadGenHost            = if ($loadGenProfile) { $loadGenProfile.SshHost } else { 'localhost' }
         loginServerUrl         = $effectiveLoginUrl
         gameServerId           = $effectiveGameId
         profileService         = $ProfileService
@@ -488,15 +737,16 @@ $report = [ordered]@{
         msgGroup               = $MsgGroup
         protocolFilter         = $ProtocolFilter
     }
-    execution     = [ordered]@{
-        elapsedWallSec   = $elapsedTotalSec
-        clientExitCode   = $clientExitCode
-        profileCaptured  = $profileRan
-        profileError     = $profileError
-        remoteProfileDir = $remoteProfileDir
-        outputDir        = $runDir
+    execution       = [ordered]@{
+        elapsedWallSec      = $elapsedTotalSec
+        clientExitCode      = $clientExitCode
+        profileCaptured     = $profileRan
+        profileError        = $profileError
+        remoteProfileDir    = $remoteProfileDir
+        remoteLoadGenRunDir = $remoteLoadGenRunDir
+        outputDir           = $runDir
     }
-    client        = [ordered]@{
+    client          = [ordered]@{
         loginSuccess        = $loginSuccess
         loginFail           = $loginFail
         totalRequests       = $totalRequests
@@ -507,25 +757,26 @@ $report = [ordered]@{
         maxProtocolP50Ms    = $maxP50
         maxProtocolP90Ms    = $maxP90
         maxProtocolP99Ms    = $maxP99
+        bizMaxProtocolP99Ms = $bizMaxP99
         protocolCount       = $protocolStats.Count
         csvFiles            = @($csvFiles | ForEach-Object { $_.FullName })
         topSlowProtocols    = $topSlowProtocols
         protocols           = $protocolStats
     }
-    serverProfile = $serverProfile
-    comparison    = $comparison
+    serverTelemetry = $serverTelemetry
+    serverProfile   = $serverProfile
+    comparison      = $comparison
 }
 
 $reportJsonPath = Join-Path $runDir 'perf-report.json'
 [System.IO.File]::WriteAllText($reportJsonPath, ($report | ConvertTo-Json -Depth 12), $utf8NoBom)
 
-# 生成 PERF_REPORT.md
 $md = [System.Collections.Generic.List[string]]::new()
 $md.Add("# Load Test & Profile Report: ``$safeTag``")
 $md.Add("")
-$md.Add("- **Env / Target**: ``$Env`` | Login: ``$effectiveLoginUrl`` | GameId: ``$effectiveGameId`` | Profiled: ``$ProfileService``")
+$md.Add("- **Runner / Env**: ``$runnerLabel`` -> ``$Env`` | Login: ``$effectiveLoginUrl`` | GameId: ``$effectiveGameId`` | Profiled: ``$ProfileService``")
 $md.Add("- **Workload**: Bots=``$BotCount`` (StartId=``$BotIdStart``), Concurrency=``$LoginConcurrency``, BotSendInterval=``${BotSendIntervalMs}ms``, Duration=``${DurationMinutes}m`` (Wall=``${elapsedTotalSec}s``)")
-$md.Add("- **Client Summary**: TotalReq=``$totalRequests``, TotalResp=``$totalResponses``, RespRate=``${overallRespRate}%``, Throughput=``${overallRps} RPS``, WeightedAvg=``${overallAvgMs} ms``, MaxProtocolP90=``${maxP90} ms``, MaxProtocolP99=``${maxP99} ms``")
+$md.Add("- **Client Summary**: TotalReq=``$totalRequests``, TotalResp=``$totalResponses``, RespRate=``${overallRespRate}%``, Throughput=``${overallRps} RPS``, WeightedAvg=``${overallAvgMs} ms``, BizMaxP99=``${bizMaxP99} ms``, OverallMaxP99=``${maxP99} ms``")
 if ($null -ne $loginSuccess) {
     $md.Add("- **Login Summary**: Success=``$loginSuccess``, Fail=``$loginFail``")
 }
@@ -548,6 +799,29 @@ if ($topSlowProtocols.Count -gt 0) {
     $md.Add("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     foreach ($p in $topSlowProtocols) {
         $md.Add("| ``$($p.message)`` | $($p.requests) | $($p.responses) | $($p.responseRate)% | $($p.avgMs) | $($p.p50Ms) | $($p.p90Ms) | $($p.p99Ms) | $($p.maxMs) |")
+    }
+    $md.Add("")
+}
+
+if ($serverTelemetry) {
+    $md.Add("## Server In-Process Telemetry (Cloud DB / Redis / Mailbox / RPC)")
+    if ($serverTelemetry.PSObject.Properties['amplification']) {
+        $amp = $serverTelemetry.amplification
+        $md.Add("- **I/O Amplification (per request)**: Requests=``$($amp.windowRequests)``, SQL/Req=``$($amp.sqlPerRequest)``, Redis/Req=``$($amp.redisPerRequest)``, CrossRPC/Req=``$($amp.rpcPerRequest)``")
+    }
+    if ($serverTelemetry.PSObject.Properties['hikariPool'] -and $null -ne $serverTelemetry.hikariPool) {
+        $hp = $serverTelemetry.hikariPool
+        $md.Add("- **MySQL HikariCP Pool**: active=``$($hp.activeConnections)``, idle=``$($hp.idleConnections)``, total=``$($hp.totalConnections)``, awaiting=``$($hp.threadsAwaitingConnection)``")
+    }
+    if ($serverTelemetry.PSObject.Properties['ioStats']) {
+        $io = $serverTelemetry.ioStats
+        $md.Add("- **SQL Window**: count=``$($io.sql.count)``, errors=``$($io.sql.errors)``, avgMs=``$($io.sql.avgMs)``, maxMs=``$($io.sql.maxMs)``, over10ms=``$($io.sql.over10ms)``")
+        $md.Add("- **Redis Window**: count=``$($io.redis.count)``, errors=``$($io.redis.errors)``, avgMs=``$($io.redis.avgMs)``, maxMs=``$($io.redis.maxMs)``, over10ms=``$($io.redis.over10ms)``")
+        $md.Add("- **Cross/Login RPC Window**: count=``$($io.rpc.count)``, errors=``$($io.rpc.errors)``, avgMs=``$($io.rpc.avgMs)``, maxMs=``$($io.rpc.maxMs)``, over10ms=``$($io.rpc.over10ms)``")
+    }
+    if ($serverTelemetry.PSObject.Properties['mailboxes'] -and $null -ne $serverTelemetry.mailboxes) {
+        $mb = $serverTelemetry.mailboxes
+        $md.Add("- **Actor Mailboxes**: active=``$($mb.activeMailboxes)``, totalQueued=``$($mb.totalQueuedTasks)``, maxQueueDepth=``$($mb.maxQueueDepth)``, timeoutTasks=``$($mb.totalTimeoutTasks)``")
     }
     $md.Add("")
 }

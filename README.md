@@ -34,7 +34,8 @@ game-ops/
 │       └── prod.example/         # 生产环境配置模板
 ├── deploy/                       # Windows -> Linux 统一部署与压测工具链（基于原生 OpenSSH 免密）
 │   ├── deploy.ps1                # 统一 PowerShell CLI（部署 / 启停 / 回滚 / 远程采样）
-│   ├── run-loadtest.ps1          # 标准化压测 + 并发性能采样编排器（输出 perf-report.json + PERF_REPORT.md）
+│   ├── run-loadtest.ps1          # 标准化压测 + 并发采样编排器（默认 129 远端发压，融合 /gm-console/api/ops/perf 遥测）
+│   ├── run-stepload.ps1          # 自动化阶梯探顶器（自动识别容量拐点 Knee Point）
 │   ├── lib/DeployCommon.psm1     # 公共部署模块（SSH/SCP、LF 同步、数表同步、Maven/7z 构建）
 │   ├── envs/                     # 目标主机配置（test.psd1、prod.psd1.example）
 │   └── shortcuts/                # 双击/命令行快捷 .bat 入口
@@ -110,7 +111,10 @@ game-ops/
 .\deploy\deploy.ps1 -Env test -Action vthreads -Service gameserver
 .\deploy\deploy.ps1 -Env test -Action heap-histo -Service gameserver
 
-# 标准化压测 + 并发采样（隔离配置，不改动仓库内 env.properties / messages.csv）
+# 自动化阶梯探顶（由独立压测机 192.168.109.129 递增施压，寻找吞吐/P99 拐点）
+.\deploy\run-stepload.ps1 -Env test -Tag mix_knee -BotSteps @(20, 50, 100) -DurationMinutes 1 -WarmupSeconds 12 -ProfileDurationSeconds 20
+
+# 标准化压测 + 并发采样（默认自动在 129 远端发压并采集 128 JFR + I/O 放大系数）
 .\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
 
 # 对比基线压测（输出精确 RPS / Avg / P99 / 响应率变化）

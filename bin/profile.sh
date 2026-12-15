@@ -231,6 +231,11 @@ export_jfr_views() {
         "$jfr_bin" view --width 180 --cell-height 25 "$v" "$jfr_file" > "${views_dir}/${v}.txt" 2>&1 || true
     done
 
+    # 导出本服内置自定义 JFR 遥测事件（cn.game.perf.SqlOp / RedisOp / RpcOp）
+    for custom_ev in "cn.game.perf.SqlOp" "cn.game.perf.RedisOp" "cn.game.perf.RpcOp"; do
+        "$jfr_bin" view --width 180 "$custom_ev" "$jfr_file" > "${views_dir}/${custom_ev}.txt" 2>&1 || true
+    done
+
     "$jfr_bin" summary "$jfr_file" > "${views_dir}/jfr-summary.txt" 2>&1 || true
 }
 

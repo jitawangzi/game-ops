@@ -151,12 +151,15 @@
 .\ops\deploy\deploy.ps1 -Env test -Action profile-list -Service gameserver
 ```
 
-### 6.2 标准化压测 + 并发采样
+### 6.2 标准化远端压测 (`run-loadtest.ps1`) 与阶梯探顶 (`run-stepload.ps1`)
 
-`ops/deploy/run-loadtest.ps1` 在隔离运行目录内动态生成 `env.properties` 与（可选过滤后的）`messages.csv`，驱动 `simulationclient`（`ServerTestContext`）向 Linux `test` 发压，同时在稳态窗口并发触发 Linux 端 `profile.sh capture`，最终自动合并生成 `perf-report.json` 与 `PERF_REPORT.md`：
+`ops/deploy/run-loadtest.ps1` 在 `test` 环境下默认选用 `-RunnerMode remote`：通过 SHA256 指纹增量同步第三方依赖 JAR 与编译 `classes` 至独立压测机 `192.168.109.129:/server/stress/runtime` 发起压测（如需 Windows 本机发压可显式传 `-RunnerMode local`）。预热完成后自动重置 `192.168.109.128:18080/gm-console/api/ops/perf/reset` 遥测窗口并并发执行 `profile.sh capture`，结束后自动汇总客户端 CSV、服务端 JFR 与云 DB/Redis 客户端侧 I/O 放大指标为 `perf-report.json` 与 `PERF_REPORT.md`：
 
 ```powershell
-# 1. 基线压测（20 机器人混压 1 分钟，预热 15s 后采样 gameserver 25s）
+# 0. 自动化阶梯探顶（寻找容量拐点 Knee Point，输出 STEPLOAD_REPORT.md）
+.\ops\deploy\run-stepload.ps1 -Env test -Tag mix_knee -BotSteps @(20, 50, 100) -DurationMinutes 1 -WarmupSeconds 12 -ProfileDurationSeconds 20
+
+# 1. 基线压测（默认 129 远端发压，20 机器人混压 1 分钟，预热 15s 后采样 gameserver 25s）
 .\ops\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
 
 # 2. 定向单协议/模块压测（通过 -ProtocolFilter 筛选 messages.csv，不改源码仓库）

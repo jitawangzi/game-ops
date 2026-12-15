@@ -90,9 +90,12 @@ function Invoke-RemoteSsh {
     $target = Get-SshTarget -Profile $Profile
     $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
     $sshArgs = @(
+        '-n',
         '-o', 'BatchMode=yes',
         '-o', 'StrictHostKeyChecking=accept-new',
         '-o', 'ConnectTimeout=10',
+        '-o', 'ServerAliveInterval=10',
+        '-o', 'ServerAliveCountMax=3',
         '-p', $port,
         $target,
         $Command
@@ -190,9 +193,12 @@ function Invoke-RemoteSshCapture {
     $target = Get-SshTarget -Profile $Profile
     $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
     $sshArgs = @(
+        '-n',
         '-o', 'BatchMode=yes',
         '-o', 'StrictHostKeyChecking=accept-new',
         '-o', 'ConnectTimeout=10',
+        '-o', 'ServerAliveInterval=10',
+        '-o', 'ServerAliveCountMax=3',
         '-p', $port,
         $target,
         $Command
