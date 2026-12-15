@@ -167,6 +167,20 @@ main() {
 
     extract_archive "$pkg_path" "$GAME_DIR" || die "解压失败: ${pkg_path}"
 
+    # 补齐环境级/服务级托管配置（如 game.zip 有意排除了 log4j2.xml，首次部署自动从 ops 模板落盘，已有则不覆盖）
+    if [[ ! -f "${GAME_DIR}/log4j2.xml" ]]; then
+        local log4j_tpl=""
+        if [[ -f "${ENV_CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml" ]]; then
+            log4j_tpl="${ENV_CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml"
+        elif [[ -f "${CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml" ]]; then
+            log4j_tpl="${CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml"
+        fi
+        if [[ -n "$log4j_tpl" ]]; then
+            cp "$log4j_tpl" "${GAME_DIR}/log4j2.xml"
+            log_info "已从运维模板初始化日志配置: ${log4j_tpl} -> ${GAME_DIR}/log4j2.xml"
+        fi
+    fi
+
     # 6. 可选：执行增量 SQL
     if [[ "$run_sql" == "1" ]]; then
         log_info "[Step 4/5] 检查并执行数据库增量 SQL..."

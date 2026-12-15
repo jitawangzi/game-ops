@@ -176,6 +176,15 @@ main() {
     done
     log_info "标准目录结构已就绪 (${APP_BASE_DIR}, ${PACKAGE_BASE_DIR}, ${BACKUP_BASE_DIR}, ${LOG_BASE_DIR})"
 
+    # 2.5 确保 Apollo 客户端缓存目录 /opt/data 对当前运行用户可写（源码 ApolloLoader 硬编码读取 /opt/data/<appId>/config-cache/）
+    if [[ ! -d "/opt/data" || ! -w "/opt/data" ]]; then
+        if has_cmd sudo && sudo -n bash -c "mkdir -p /opt/data && chown -R $(id -un):$(id -gn) /opt/data" 2>/dev/null; then
+            log_info "已初始化 Apollo 客户端缓存目录 /opt/data (owner=$(id -un):$(id -gn))"
+        else
+            log_warn "/opt/data 不存在或不可写，请以 root 执行: mkdir -p /opt/data && chown -R $(id -un):$(id -gn) /opt/data"
+        fi
+    fi
+
     # 3. 兼容软链 /server/bin 与 /server/config
     if [[ "$do_symlinks" == "1" ]]; then
         link_or_backup "${BASE_DIR}/bin" "${OPS_ROOT}/bin"

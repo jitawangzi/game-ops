@@ -84,7 +84,7 @@ redis_action() {
             fi
 
             log_info "启动 Redis (${conf}, Port: ${REDIS_PORT})..."
-            "${REDIS_SERVER_BIN}" "$conf"
+            "${REDIS_SERVER_BIN}" "$conf" || die "Redis 进程启动失败，请检查二进制依赖与配置: ${conf}"
 
             local i
             for i in $(seq 1 20); do
@@ -280,7 +280,7 @@ apollo_start_one() {
     local pid
     pid="$(cat "$pid_file")"
     local i
-    for i in $(seq 1 45); do
+    for i in $(seq 1 90); do
         if ! kill -0 "$pid" 2>/dev/null; then
             log_error "Apollo ${sub} 启动失败，最近日志:"
             tail -n 30 "$out_log" >&2 || true

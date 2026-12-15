@@ -135,6 +135,7 @@ build_java_cmd() {
     # 运行模式与网络绑定
     JAVA_CMD_ARR+=("-Dserver.run.mode=${SERVER_RUN_MODE}")
     JAVA_CMD_ARR+=("-DSEVER_PATH=.")
+    JAVA_CMD_ARR+=("-DSEVER_PATH_CYLOG=./logs/cylog/${APP_SERVER_ID}")
     if [[ -n "${DEFAULT_NETWORK_IP:-}" ]]; then
         JAVA_CMD_ARR+=("-DdefaultNetworkIp=${DEFAULT_NETWORK_IP}")
     fi
@@ -179,8 +180,15 @@ wait_for_service_ready() {
     local elapsed=0
 
     while [[ "$elapsed" -lt "$timeout" ]]; do
-        # 1. 快速检测进程是否提前退出
-        if ! is_pid_matching "$pid" "$MAIN_CLASS"; then
+        # 1. 快速检测进程是否提前退出（首秒仅校验 PID 存活，避免 nohup 尚未完成 execve 时的 cmdline 竞态）
+        if [[ "$elapsed" -lt 2 ]]; then
+            if ! kill -0 "$pid" 2>/dev/null; then
+                log_error "${PROCESS_NAME} (PID: ${pid}) 启动过程中意外退出！最近日志："
+                [[ -f "$STDOUT_LOG" ]] && tail -n 40 "$STDOUT_LOG" >&2 || true
+                rm -f "$PID_FILE"
+                return 1
+            fi
+        elif ! is_pid_matching "$pid" "$MAIN_CLASS"; then
             log_error "${PROCESS_NAME} (PID: ${pid}) 启动过程中意外退出！最近日志："
             if [[ -f "$STDOUT_LOG" ]]; then
                 tail -n 40 "$STDOUT_LOG" >&2 || true
@@ -240,13 +248,13 @@ do_start() {
     [[ -d "$GAME_DIR" ]] || die "服务目录不存在: ${GAME_DIR}（请先执行 deploy 或 init-host.sh）"
     check_disk_space "$GAME_DIR" "${MIN_FREE_DISK_GB:-2}" || return 1
 
-    local existing_pid=""
-    if existing_pid="$(get_service_pid)"; then
+    local existing_pid="" rc=0
+    existing_pid="$(get_service_pid)" || rc=$?
+    if [[ "$rc" -eq 0 ]]; then
         log_warn "${PROCESS_NAME} (${APP_SERVER_ID}) 已在运行中 (PID: ${existing_pid})"
         return 0
-    else
-        local rc=$?
-        [[ "$rc" -eq 2 ]] && return 1
+    elif [[ "$rc" -eq 2 ]]; then
+        return 1
     fi
 
     # 检查端口是否被其他进程占用
@@ -285,14 +293,13 @@ do_start() {
 do_stop() {
     local force="${1:-0}"
 
-    local pid=""
-    if ! pid="$(get_service_pid)"; then
-        local rc=$?
-        if [[ "$rc" -eq 1 ]]; then
-            log_info "${PROCESS_NAME} (${APP_SERVER_ID}) 未运行"
-            rm -f "$PID_FILE"
-            return 0
-        fi
+    local pid="" rc=0
+    pid="$(get_service_pid)" || rc=$?
+    if [[ "$rc" -eq 1 ]]; then
+        log_info "${PROCESS_NAME} (${APP_SERVER_ID}) 未运行"
+        rm -f "$PID_FILE"
+        return 0
+    elif [[ "$rc" -ne 0 ]]; then
         return 1
     fi
 
@@ -327,8 +334,9 @@ do_stop() {
 }
 
 do_status() {
-    local pid=""
-    if pid="$(get_service_pid)"; then
+    local pid="" rc=0
+    pid="$(get_service_pid)" || rc=$?
+    if [[ "$rc" -eq 0 ]]; then
         local port_info="N/A"
         if [[ -n "${SERVER_PORT:-}" ]]; then
             if is_port_listening "$SERVER_PORT"; then
@@ -340,12 +348,10 @@ do_status() {
         log_info "${PROCESS_NAME} (${APP_SERVER_ID}) RUNNING | PID=${pid} | Port=${port_info} | Dir=${GAME_DIR}"
         ps -p "$pid" -o pid,ppid,user,%cpu,%mem,rss,stat,lstart,etime --no-headers 2>/dev/null || true
         return 0
+    elif [[ "$rc" -eq 1 ]]; then
+        log_info "${PROCESS_NAME} (${APP_SERVER_ID}) STOPPED | Dir=${GAME_DIR}"
+        return 3
     else
-        local rc=$?
-        if [[ "$rc" -eq 1 ]]; then
-            log_info "${PROCESS_NAME} (${APP_SERVER_ID}) STOPPED | Dir=${GAME_DIR}"
-            return 3
-        fi
         return 1
     fi
 }

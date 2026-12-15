@@ -48,3 +48,5 @@
    - Redis / ZooKeeper / Apollo 不再写入 `/root/...` 或 `/opt/logs/...`，彻底消除非 `root` 用户运行时的权限报错。
 4. **无 `unzip` / `netstat` 环境兼容**：
    - `lib/common.sh` 优先使用 `ss`（回退 `netstat` / `python3`）检测端口，优先使用 `unzip`（回退 `python3 zipfile` / `jar`）校验与解压，适配精简版 Ubuntu 服务器。
+5. **Apollo 客户端缓存目录 `/opt/data`**：
+   - 源码 `ApolloLoader` 在 Linux 固定读取 `/opt/data/<appId>/config-cache/`，由 `init-host.sh` 自动确保该目录存在且归属 `server:server`。

@@ -1,6 +1,6 @@
 # game-ops — Java 游戏服务器 Linux 运维与部署工程
 
-独立于游戏业务源码仓库（`D:\work-all\game\server`）之外的**运维与部署 Git 工程**，统一管理：
+独立于游戏业务源码仓库（`D:\work-all\game\server`）之外的**运维与部署 Git 工程**（推荐嵌套挂载在 `D:\work-all\game\server\ops`，并在宿主 `.gitignore` 中忽略 `/ops/`），统一管理：
 - Linux 服务器分层配置与密钥隔离（`config/`）
 - Linux 游戏服生命周期管理、原子发布、备份回滚、增量 SQL 迁移与中间件启停（`bin/`、`lib/`）
 - Windows 开发机到 Linux 目标机的一键构建、同步与部署工具链（`deploy/`）

@@ -84,3 +84,43 @@
 
 1. 业务代码仓库内的 `D:\work-all\game\server\game\tool\copy.bat`、`protocol.bat` 等属于**研发期代码/协议生成工具**，继续留在源码仓库合理。
 2. 面向 Linux 部署的 `upload*.bat`、`deploy_*.bat`、`全量部署game.bat`、`快速部署game.bat` 以及明文密码 `plink/pscp` 脚本，后续可逐步淘汰，统一使用本仓库的 `deploy\deploy.ps1` 与 `deploy\shortcuts\*.bat`。
+
+---
+
+## 五、Linux 新机首次部署避坑与实测校准清单
+
+以下均为 `server@test`（Ubuntu 24.04 + JDK 25 + MySQL 8.0）实机联调验证过的必检项，均已固化到脚本或文档中：
+
+1. **MySQL 大小写敏感 (`lower_case_table_names=1`)**：
+   - 若从 Windows MySQL 导出 `apolloconfigdb` / `apolloportaldb` / `game` / `passport` 导入 Linux，表名均为小写，而 Apollo 2.0.1 JPA 按驼峰名（如 `ServerConfig`）查询。
+   - Linux MySQL 8.0 **必须在 `--initialize` 初始化前**在 `/server/mysql/my.cnf` 中配置 `lower_case_table_names = 1` 与 `bind-address = 0.0.0.0`，并为 `root@'%'` 授权。
+2. **Apollo 客户端本地缓存目录 `/opt/data`**：
+   - 游戏服源码 `ApolloLoader` 在 Linux 下读取 `/opt/data/<appId>/config-cache/`，非 `root` 用户必须拥有 `/opt/data` 写权限（`init-host.sh` 已自动处理）。
+3. **JDK 25 XML 属性数量限制 (`JAXP00010002`)**：
+   - JDK 25 将 `jdk.xml.elementAttributeLimit` 默认阈值收紧至 200，导致加载 `GlobalConst.xml` 报错；`config/common/jvm.conf` 已内置 `-Djdk.xml.elementAttributeLimit=0 -Djdk.xml.entityExpansionLimit=0 -Djdk.xml.totalEntitySizeLimit=0 --enable-native-access=ALL-UNNAMED`。
+4. **`game.zip` 排除 `log4j2.xml`**：
+   - `game/package*.xml` 有意排除 `log4j2.xml` 以防止覆盖各环境日志配置；`config/servers/gameserver-log4j2.xml` 作为运维默认模板，`release.sh` 在首次部署时自动补齐，已有则不覆盖。
+5. **Ubuntu 24.04 原生 Redis**：
+   - 从 CentOS 7 拷贝的旧 `redis-server` 依赖 `libssl.so.10`，在 Ubuntu 24.04 上无法启动；测试环境直接安装系统原生 `redis-server`（停用 systemd 自启）并在 `config/envs/test/env.conf` 指向 `/usr/bin/redis-server`。
+6. **ZooKeeper `game_test` 节点 IP 与 Apollo ZK 地址**：
+   - Windows 客户端通过 `LoginServer` 获取 `GameServer` 地址，需确保 Linux ZooKeeper `/io.vertx/server/login/game/nodes/game_test` 中的 `ip` 字段为 Linux 局域网 IP（如 `192.168.109.128`），而非 `127.0.0.1`。
+   - 单机测试环境仅运行 `zookeeper1 (2181)` 时，请确认 Apollo `common/default/zookeeper` 中的 `zookeeperHosts` 为 `test:2181`（不要残留未启动的 `2182/2183` 端口），避免 Vert.x 集群重连抖动。
+
+---
+
+## 六、Windows 联调验证（新玩家创角 + 登录 Linux 服务器）
+
+在 `D:\work-all\game\server` 根目录下执行：
+
+```powershell
+# 创建新测试账号并完整走通 LoginServer(9390) -> GameServer(7011) 创角、登录与心跳
+.\run_client.ps1 cn.game.simulation.test.ai.ClientRuntimeIdentityTest `
+    -LoginUrl http://192.168.109.128:9390 `
+    -GameId game_test `
+    -TestAccount linux_smoke_001
+```
+
+同时可在浏览器直接访问：
+- GM Web 控制台：`http://192.168.109.128:18080/gm-console`
+- Apollo Portal：`http://192.168.109.128:8070`
+- ZKUI：`http://192.168.109.128:9990`
