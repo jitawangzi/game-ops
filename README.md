@@ -114,11 +114,12 @@ game-ops/
 # 自动化阶梯探顶（由独立压测机 192.168.109.129 递增施压，寻找吞吐/P99 拐点）
 .\deploy\run-stepload.ps1 -Env test -Tag mix_knee -BotSteps @(20, 50, 100) -DurationMinutes 1 -WarmupSeconds 12 -ProfileDurationSeconds 20
 
-# 标准化压测 + 并发采样（默认自动在 129 远端发压并采集 128 JFR + I/O 放大系数）
-.\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
+# 标准化压测 + 并发采样（默认 -SendIntervalMs 0 无全局限速、固定 -BotIdStart 与 -Seed、自动剔除预热期并计算 cpuMsPerRequest）
+.\deploy\run-loadtest.ps1 -Env test -Tag baseline_aa1 -BotCount 30 -BotIdStart 90000000 -Seed 20261217 -DurationMinutes 2 -WarmupSeconds 45 -ProfileDurationSeconds 45
 
-# 对比基线压测（输出精确 RPS / Avg / P99 / 响应率变化）
-.\deploy\run-loadtest.ps1 -Env test -Tag iter1 -BotCount 20 -DurationMinutes 1 -BaselineReport "<path-to-baseline>/perf-report.json"
+# A/A 噪声标定与基线 vs 复测规则化对比裁决（自动输出 KEEP / NEED_STAGE2_CONFIRM / NEUTRAL / REVERT / INVALID）
+.\deploy\compare-perf.ps1 -Mode calibrate -Reports @("<aa1>/perf-report.json", "<aa2>/perf-report.json") -PrimaryMetric cpuMsPerRequest -OutJson "<loop>/noise.json"
+.\deploy\compare-perf.ps1 -Mode verdict -BaselineReport "<aa1>/perf-report.json" -CandidateReports @("<iter1>/perf-report.json") -NoiseFile "<loop>/noise.json" -PrimaryMetric cpuMsPerRequest -OutJson "<loop>/verdict.json"
 ```
 
 更多细节请参阅 [docs/directory-spec.md](docs/directory-spec.md) 与 [docs/deploy-guide.md](docs/deploy-guide.md)。

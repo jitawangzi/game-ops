@@ -16,7 +16,7 @@
     @author shuyongqiang
 #>
 
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Env = 'test',
     [string]$Tag = 'stepload',
@@ -31,8 +31,10 @@ param(
 
     [int]$LoginConcurrency = 10,
     [int]$LoginIntervalMs = 20,
-    [int]$SendIntervalMs = 5,
+    [int]$SendIntervalMs = 0,
     [int]$BotSendIntervalMs = 500,
+    [int]$BotIdStart = 91000000,
+    [long]$Seed = 20261217,
     [int]$DurationMinutes = 1,
     [int]$WarmupSeconds = 12,
     [int]$ProfileDurationSeconds = 20,
@@ -99,6 +101,8 @@ for ($idx = 0; $idx -lt $parsedSteps.Count; $idx++) {
         RunnerMode             = $RunnerMode
         ProfileService         = $ProfileService
         BotCount               = $bots
+        BotIdStart             = $BotIdStart
+        Seed                   = $Seed
         LoginConcurrency       = $LoginConcurrency
         LoginIntervalMs        = $LoginIntervalMs
         SendIntervalMs         = $SendIntervalMs
@@ -123,7 +127,9 @@ for ($idx = 0; $idx -lt $parsedSteps.Count; $idx++) {
         throw "未找到阶梯压测报告: $repPath"
     }
     $rep = Get-Content -LiteralPath $repPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $cpuPost = if ($rep.serverProfile -and $rep.serverProfile.os -and $rep.serverProfile.os.post) { $rep.serverProfile.os.post.cpuPercent } else { $null }
+    $cpuPost = if ($rep.PSObject.Properties['efficiency'] -and $null -ne $rep.efficiency.windowCpuPercent) { $rep.efficiency.windowCpuPercent } elseif ($rep.serverProfile -and $rep.serverProfile.os -and $rep.serverProfile.os.post) { $rep.serverProfile.os.post.cpuPercent } else { $null }
+    $cpuMsPerReq = if ($rep.PSObject.Properties['efficiency']) { $rep.efficiency.cpuMsPerRequest } else { $null }
+    $saturated = if ($rep.client.PSObject.Properties['loadGenSaturated']) { [bool]$rep.client.loadGenSaturated } else { $false }
     $gcRatio = if ($rep.serverProfile -and $rep.serverProfile.gc) { $rep.serverProfile.gc.gcPauseRatioPercent } else { $null }
     $sqlPerReq = if ($rep.serverTelemetry -and $rep.serverTelemetry.PSObject.Properties['amplification']) { $rep.serverTelemetry.amplification.sqlPerRequest } else { $null }
     $redisPerReq = if ($rep.serverTelemetry -and $rep.serverTelemetry.PSObject.Properties['amplification']) { $rep.serverTelemetry.amplification.redisPerRequest } else { $null }
@@ -141,6 +147,8 @@ for ($idx = 0; $idx -lt $parsedSteps.Count; $idx++) {
         bizMaxP99Ms    = [double]$rep.client.bizMaxProtocolP99Ms
         maxP99Ms       = [double]$rep.client.maxProtocolP99Ms
         cpuPercent     = $cpuPost
+        cpuMsPerReq    = $cpuMsPerReq
+        loadGenSat     = $saturated
         gcPauseRatio   = $gcRatio
         sqlPerReq      = $sqlPerReq
         redisPerReq    = $redisPerReq
@@ -148,7 +156,12 @@ for ($idx = 0; $idx -lt $parsedSteps.Count; $idx++) {
     }
     $stepResults += $row
 
-    if (($null -ne $row.loginFail -and $row.loginFail -gt 0) -or $row.respRatePct -lt $MinResponseRatePercent -or $row.bizMaxP99Ms -gt $KneeBizP99ThresholdMs) {
+    if ($row.loadGenSat) {
+        $kneeDetected = $true
+        $kneeReason = "Step $($idx + 1) (Bots=$bots) 压测发压端已饱和 (LOADGEN_SATURATED)，当前 RPS 已不代表服务端容量上限"
+        Write-OpsLog -Level 'WARN' -Message "$kneeReason — 停止递增阶梯"
+        break
+    } elseif (($null -ne $row.loginFail -and $row.loginFail -gt 0) -or $row.respRatePct -lt $MinResponseRatePercent -or $row.bizMaxP99Ms -gt $KneeBizP99ThresholdMs) {
         $kneeDetected = $true
         $kneeReason = "Step $($idx + 1) (Bots=$bots) 触发拐点阈值: loginFail=$($row.loginFail), respRate=$($row.respRatePct)%, bizMaxP99=$($row.bizMaxP99Ms)ms"
         Write-OpsLog -Level 'WARN' -Message "$kneeReason — 提前停止后续更高负载阶梯"
@@ -189,10 +202,10 @@ $md.Add("- **Knee Detected**: ``$kneeDetected`` $(if ($kneeReason) { "($kneeReas
 $md.Add("- **Recommended Baseline BotCount**: ``$recommendedBaselineBots``")
 $md.Add("")
 $md.Add("## Step Progression Table")
-$md.Add("| Step | Bots | Login(OK/Fail) | RespRate% | RPS | Avg(ms) | BizMaxP99(ms) | Login/MaxP99(ms) | CPU% | GC% | SQL/Req | Redis/Req |")
-$md.Add("|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+$md.Add("| Step | Bots | Login(OK/Fail) | RespRate% | RPS | Saturated | CPU(ms/req) | Avg(ms) | BizMaxP99(ms) | WinCPU% | GC% | SQL/Req | Redis/Req |")
+$md.Add("|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|")
 foreach ($s in $stepResults) {
-    $md.Add("| $($s.step) | $($s.bots) | $($s.loginSuccess)/$($s.loginFail) | $($s.respRatePct)% | $($s.rps) | $($s.weightedAvgMs) | $($s.bizMaxP99Ms) | $($s.maxP99Ms) | $($s.cpuPercent) | $($s.gcPauseRatio)% | $($s.sqlPerReq) | $($s.redisPerReq) |")
+    $md.Add("| $($s.step) | $($s.bots) | $($s.loginSuccess)/$($s.loginFail) | $($s.respRatePct)% | $($s.rps) | $($s.loadGenSat) | $($s.cpuMsPerReq) | $($s.weightedAvgMs) | $($s.bizMaxP99Ms) | $($s.cpuPercent)% | $($s.gcPauseRatio)% | $($s.sqlPerReq) | $($s.redisPerReq) |")
 }
 
 $suiteMdPath = Join-Path $suiteDir 'STEPLOAD_REPORT.md'

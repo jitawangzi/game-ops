@@ -44,11 +44,13 @@ param(
     [ValidateRange(1, 10000)]
     [int]$LoginIntervalMs = 20,
 
-    [ValidateRange(1, 10000)]
-    [int]$SendIntervalMs = 10,
+    [ValidateRange(0, 10000)]
+    [int]$SendIntervalMs = 0,
 
     [ValidateRange(200, 60000)]
     [int]$BotSendIntervalMs = 500,
+
+    [long]$Seed = 20261217,
 
     [ValidateRange(1, 60)]
     [int]$DurationMinutes = 1,
@@ -77,6 +79,7 @@ param(
     [string]$OutDir = '',
 
     [int]$ClientXmxMb = 0,
+    [switch]$RestartBeforeRun,
     [switch]$VerboseNetLog,
     [switch]$ForceSyncRuntime,
     [switch]$SkipBuild,
@@ -290,7 +293,25 @@ if ($DryRun) {
     exit 0
 }
 
-# 1. 健康检查
+# 采集当前构建代码指纹（gitHead + 工作区未提交差异哈希）
+$gitHead = ((git -C $repo rev-parse HEAD 2>$null) -join '').Trim()
+$gitShortHead = ((git -C $repo rev-parse --short HEAD 2>$null) -join '').Trim()
+$gitStatusPorcelain = @((git -C $repo status --porcelain 2>$null) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+$gitDirty = ($gitStatusPorcelain.Count -gt 0)
+$gitDiffSha256 = 'clean'
+if ($gitDirty) {
+    $rawDiff = ((git -C $repo diff HEAD 2>$null) -join "`n")
+    $diffBytes = [System.Text.Encoding]::UTF8.GetBytes($rawDiff)
+    $diffHash = [System.Security.Cryptography.SHA256]::HashData($diffBytes)
+    $gitDiffSha256 = ([System.BitConverter]::ToString($diffHash)).Replace('-', '').ToLowerInvariant()
+}
+$buildFingerprint = "${gitShortHead}+$(if ($gitDiffSha256 -eq 'clean') { 'clean' } else { $gitDiffSha256.Substring(0, 12) })"
+
+# 1. 可选重启与健康检查
+if ($RestartBeforeRun -and $ProfileService -ne 'none') {
+    Write-OpsLog -Level 'STEP' -Message "[1/6] 按对等预热契约重启目标服务 ($ProfileService) 并等待健康检查..."
+    Invoke-RemoteSsh -Profile $profile -Command "bash '$remoteBin/serverctl.sh' '$ProfileService' restart --env '$Env'"
+}
 if (-not $SkipHealthCheck) {
     Write-OpsLog -Level 'STEP' -Message "[1/6] 校验 Linux 目标环境服务健康状态..."
     Invoke-RemoteSsh -Profile $profile -Command "bash '$remoteBin/serverctl.sh' all health --env '$Env'"
@@ -345,6 +366,8 @@ $envPropsContent = (@(
     "loginInterval=$LoginIntervalMs",
     "sendInterval=$SendIntervalMs",
     "botSendInterval=$BotSendIntervalMs",
+    "warmupSeconds=$WarmupSeconds",
+    "randomSeed=$Seed",
     "messageStatisticsInterval=$DurationMinutes",
     "botRunTimeMax=$DurationMinutes"
 ) -join "`n") + "`n"
@@ -456,7 +479,7 @@ if ($effectiveRunnerMode -eq 'remote') {
         "set -euo pipefail;",
         "cd '$remoteLoadGenRunDir';",
         "ulimit -n 65535 2>/dev/null || true;",
-        "nohup '$($loadGenProfile.JavaHome)/bin/java' --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Djdk.xml.elementAttributeLimit=0 -Djdk.xml.entityExpansionLimit=0 -Djdk.xml.totalEntitySizeLimit=0 -Dlog4j.configurationFile='$remoteLoadGenRunDir/config/log4j2.xml' -DpressureDev=true -Dfile.encoding=UTF-8 -Xmx$($loadGenProfile.MaxHeapMb)m -cp '$remoteCp' cn.game.simulation.client.ServerTestContext > '$remoteLoadGenRunDir/client-stdout.log' 2> '$remoteLoadGenRunDir/client-stderr.log' < /dev/null &",
+        "nohup '$($loadGenProfile.JavaHome)/bin/java' --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Djdk.xml.elementAttributeLimit=0 -Djdk.xml.entityExpansionLimit=0 -Djdk.xml.totalEntitySizeLimit=0 -Dlog4j.configurationFile='$remoteLoadGenRunDir/config/log4j2.xml' -DpressureDev=true -Dpressure.warmupSeconds=$WarmupSeconds -Dpressure.seed=$Seed -Dpressure.sendInterval=$SendIntervalMs -Dfile.encoding=UTF-8 -Xmx$($loadGenProfile.MaxHeapMb)m -cp '$remoteCp' cn.game.simulation.client.ServerTestContext > '$remoteLoadGenRunDir/client-stdout.log' 2> '$remoteLoadGenRunDir/client-stderr.log' < /dev/null &",
         "echo `$! > '$remoteLoadGenRunDir/client.pid';",
         "cat '$remoteLoadGenRunDir/client.pid'"
     ) -join ' '
@@ -534,6 +557,9 @@ if ($effectiveRunnerMode -eq 'remote') {
         '-Djdk.xml.totalEntitySizeLimit=0',
         "-Dlog4j.configurationFile=$(Join-Path $cfgDir 'log4j2.xml')",
         '-DpressureDev=true',
+        "-Dpressure.warmupSeconds=$WarmupSeconds",
+        "-Dpressure.seed=$Seed",
+        "-Dpressure.sendInterval=$SendIntervalMs",
         '-Dfile.encoding=UTF-8',
         "-Xmx${localHeap}m",
         '-cp', ($cpParts -join ';'),
@@ -672,11 +698,13 @@ if ($csvFiles.Count -gt 0) {
 
 $overallRespRate = if ($totalRequests -gt 0) { [math]::Round(($totalResponses / [double]$totalRequests) * 100.0, 2) } else { 0.0 }
 $overallAvgMs = if ($totalResponses -gt 0) { [math]::Round($weightedAvgSum / [double]$totalResponses, 2) } else { 0.0 }
-$effectiveDurationSec = [math]::Max(($DurationMinutes * 60.0), 1.0)
-$overallRps = [math]::Round($totalResponses / $effectiveDurationSec, 2)
 
 $loginSuccess = $null
 $loginFail = $null
+$steadyWindowSec = $null
+$warmupExcluded = [long]0
+$totalResends = [long]0
+$readyBots = $null
 if (Test-Path $clientStdout) {
     $stdoutLines = Get-Content -LiteralPath $clientStdout -ErrorAction SilentlyContinue
     $monLine = $stdoutLines | Where-Object { $_ -match '\[Login Monitor\].*Success:\s*(\d+),\s*Fail:\s*(\d+)' } | Select-Object -Last 1
@@ -684,7 +712,37 @@ if (Test-Path $clientStdout) {
         $loginSuccess = [int]$Matches[1]
         $loginFail = [int]$Matches[2]
     }
+    $sumLine = $stdoutLines | Where-Object { $_ -like '*[LoadGen Summary]*' } | Select-Object -Last 1
+    if ($sumLine -and $sumLine -match 'steadyWindowSec=([0-9.]+),\s*steadyRequests=(\d+),\s*steadyResponses=(\d+),\s*warmupExcluded=(\d+),\s*totalResends=(\d+),\s*readyBots=(\d+)') {
+        $steadyWindowSec = [double]$Matches[1]
+        $warmupExcluded = [long]$Matches[4]
+        $totalResends = [long]$Matches[5]
+        $readyBots = [int]$Matches[6]
+    }
 }
+
+$effectiveDurationSec = if ($null -ne $steadyWindowSec -and $steadyWindowSec -ge 1.0) {
+    $steadyWindowSec
+} else {
+    [math]::Max(($DurationMinutes * 60.0) - [double]$WarmupSeconds, 1.0)
+}
+$actualSendRps = [math]::Round($totalRequests / $effectiveDurationSec, 2)
+$overallRps = [math]::Round($totalResponses / $effectiveDurationSec, 2)
+
+# 计算理论稳态发包速率上限（业务包 + 3s 一次心跳包）与发压端饱和检测
+$botBizCapRps = [double]$BotCount * (1000.0 / [double]$BotSendIntervalMs)
+$botHeartbeatRps = [double]$BotCount * (1.0 / 3.0)
+$expectedSendRps = if ($SendIntervalMs -gt 0) {
+    [math]::Round([math]::Min($botBizCapRps, (1000.0 / [double]$SendIntervalMs)) + $botHeartbeatRps, 2)
+} else {
+    [math]::Round($botBizCapRps + $botHeartbeatRps, 2)
+}
+$sendAchieveRatioPct = if ($expectedSendRps -gt 0) {
+    [math]::Round(($actualSendRps / $expectedSendRps) * 100.0, 2)
+} else {
+    100.0
+}
+$loadGenSaturated = ($overallAvgMs -lt ($BotSendIntervalMs * 0.25)) -and ($expectedSendRps -gt 0) -and ($sendAchieveRatioPct -lt 85.0)
 
 $serverProfile = $null
 $localSummaryJson = Join-Path $profDir 'summary.json'
@@ -713,9 +771,57 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineReport) -and (Test-Path $Baseline
 
 $topSlowProtocols = @($protocolStats | Sort-Object -Property p99Ms -Descending | Select-Object -First 15)
 
+# 计算单请求资源成本（效率核心标尺：cpuMsPerRequest / sqlPerRequest / redisPerRequest / rpcPerRequest）与服务端异常增量
+$windowCpuMs = $null
+$windowWallMs = $null
+$windowCpuPct = $null
+$errorLogDelta = 0
+$warnLogDelta = 0
+$timeoutLogDelta = 0
+if ($serverProfile -and $serverProfile.PSObject.Properties['os'] -and $serverProfile.os.PSObject.Properties['window'] -and $null -ne $serverProfile.os.window) {
+    $osWin = $serverProfile.os.window
+    $windowCpuMs = $osWin.cpuMs
+    $windowWallMs = $osWin.wallMs
+    $windowCpuPct = $osWin.windowCpuPercent
+    if ($null -ne $osWin.errorLogDelta) { $errorLogDelta = [int]$osWin.errorLogDelta }
+    if ($null -ne $osWin.warnLogDelta) { $warnLogDelta = [int]$osWin.warnLogDelta }
+    if ($null -ne $osWin.timeoutLogDelta) { $timeoutLogDelta = [int]$osWin.timeoutLogDelta }
+}
+
+$telemetryWindowReqs = $null
+$sqlPerReq = $null
+$redisPerReq = $null
+$rpcPerReq = $null
+if ($serverTelemetry -and $serverTelemetry.PSObject.Properties['amplification'] -and $null -ne $serverTelemetry.amplification) {
+    $amp = $serverTelemetry.amplification
+    $telemetryWindowReqs = [long]$amp.windowRequests
+    $sqlPerReq = [double]$amp.sqlPerRequest
+    $redisPerReq = [double]$amp.redisPerRequest
+    $rpcPerReq = [double]$amp.rpcPerRequest
+}
+
+$estimatedProfileWindowReqs = if ($windowWallMs -and $windowWallMs -gt 0) {
+    [math]::Round($actualSendRps * ($windowWallMs / 1000.0), 2)
+} else {
+    [math]::Round($actualSendRps * [double]$ProfileDurationSeconds, 2)
+}
+# 注意：profile.sh JFR 窗口时长为 ProfileDurationSeconds，而 serverTelemetry 覆盖 [预热结束 -> 压测结束]；计算 cpuMsPerRequest 按 JFR 窗口内实际请求数对齐
+$cpuMsPerRequest = if ($null -ne $windowCpuMs -and $estimatedProfileWindowReqs -gt 0) {
+    [math]::Round(([double]$windowCpuMs / [double]$estimatedProfileWindowReqs), 4)
+} else {
+    $null
+}
+
 $report = [ordered]@{
-    schemaVersion   = '1.1'
+    schemaVersion   = '1.2'
     generatedAt     = (Get-Date).ToString('o')
+    build           = [ordered]@{
+        gitHead          = $gitHead
+        gitShortHead     = $gitShortHead
+        gitDirty         = $gitDirty
+        gitDiffSha256    = $gitDiffSha256
+        buildFingerprint = $buildFingerprint
+    }
     config          = [ordered]@{
         env                    = $Env
         tag                    = $safeTag
@@ -724,8 +830,12 @@ $report = [ordered]@{
         loginServerUrl         = $effectiveLoginUrl
         gameServerId           = $effectiveGameId
         profileService         = $ProfileService
+        profileSettings        = $ProfileSettings
+        methodTiming           = $MethodTiming
+        restartBeforeRun       = [bool]$RestartBeforeRun
         botCount               = $BotCount
         botIdStart             = $BotIdStart
+        seed                   = $Seed
         loginConcurrency       = $LoginConcurrency
         loginIntervalMs        = $LoginIntervalMs
         sendIntervalMs         = $SendIntervalMs
@@ -739,6 +849,7 @@ $report = [ordered]@{
     }
     execution       = [ordered]@{
         elapsedWallSec      = $elapsedTotalSec
+        steadyWindowSec     = [math]::Round($effectiveDurationSec, 2)
         clientExitCode      = $clientExitCode
         profileCaptured     = $profileRan
         profileError        = $profileError
@@ -746,12 +857,32 @@ $report = [ordered]@{
         remoteLoadGenRunDir = $remoteLoadGenRunDir
         outputDir           = $runDir
     }
+    efficiency      = [ordered]@{
+        cpuMsPerRequest            = $cpuMsPerRequest
+        windowCpuMs                = $windowCpuMs
+        windowCpuPercent           = $windowCpuPct
+        estimatedProfileWindowReqs = $estimatedProfileWindowReqs
+        telemetryWindowRequests    = $telemetryWindowReqs
+        sqlPerRequest              = $sqlPerReq
+        redisPerRequest            = $redisPerReq
+        rpcPerRequest              = $rpcPerReq
+        serverErrorLogDelta        = $errorLogDelta
+        serverWarnLogDelta         = $warnLogDelta
+        serverTimeoutLogDelta      = $timeoutLogDelta
+    }
     client          = [ordered]@{
         loginSuccess        = $loginSuccess
         loginFail           = $loginFail
+        readyBots           = $readyBots
+        warmupExcluded      = $warmupExcluded
+        totalResends        = $totalResends
         totalRequests       = $totalRequests
         totalResponses      = $totalResponses
         responseRatePercent = $overallRespRate
+        expectedSendRps     = $expectedSendRps
+        actualSendRps       = $actualSendRps
+        sendAchieveRatioPct = $sendAchieveRatioPct
+        loadGenSaturated    = $loadGenSaturated
         overallRps          = $overallRps
         weightedAvgMs       = $overallAvgMs
         maxProtocolP50Ms    = $maxP50
@@ -775,8 +906,10 @@ $md = [System.Collections.Generic.List[string]]::new()
 $md.Add("# Load Test & Profile Report: ``$safeTag``")
 $md.Add("")
 $md.Add("- **Runner / Env**: ``$runnerLabel`` -> ``$Env`` | Login: ``$effectiveLoginUrl`` | GameId: ``$effectiveGameId`` | Profiled: ``$ProfileService``")
+$md.Add("- **Build / Config**: Fingerprint=``$buildFingerprint``, Seed=``$Seed``, SendInterval=``${SendIntervalMs}ms``, Warmup=``${WarmupSeconds}s`` (Steady=``$([math]::Round($effectiveDurationSec, 2))s``, WarmupExcluded=``$warmupExcluded``)")
 $md.Add("- **Workload**: Bots=``$BotCount`` (StartId=``$BotIdStart``), Concurrency=``$LoginConcurrency``, BotSendInterval=``${BotSendIntervalMs}ms``, Duration=``${DurationMinutes}m`` (Wall=``${elapsedTotalSec}s``)")
-$md.Add("- **Client Summary**: TotalReq=``$totalRequests``, TotalResp=``$totalResponses``, RespRate=``${overallRespRate}%``, Throughput=``${overallRps} RPS``, WeightedAvg=``${overallAvgMs} ms``, BizMaxP99=``${bizMaxP99} ms``, OverallMaxP99=``${maxP99} ms``")
+$md.Add("- **Client Summary (Steady Window)**: TotalReq=``$totalRequests``, TotalResp=``$totalResponses``, RespRate=``${overallRespRate}%``, SendRps=``$actualSendRps / $expectedSendRps ($sendAchieveRatioPct%)``, Saturated=``$loadGenSaturated``, Resends=``$totalResends``, Throughput=``${overallRps} RPS``, WeightedAvg=``${overallAvgMs} ms``, BizMaxP99=``${bizMaxP99} ms``")
+$md.Add("- **Per-Request Efficiency & Guardrails**: CPU=``$cpuMsPerRequest ms/req`` (WindowCPU=``$windowCpuPct%``), SQL/Req=``$sqlPerReq``, Redis/Req=``$redisPerReq``, RPC/Req=``$rpcPerReq``, ServerLogΔ(ERR/WARN/Timeout)=``$errorLogDelta/$warnLogDelta/$timeoutLogDelta``")
 if ($null -ne $loginSuccess) {
     $md.Add("- **Login Summary**: Success=``$loginSuccess``, Fail=``$loginFail``")
 }

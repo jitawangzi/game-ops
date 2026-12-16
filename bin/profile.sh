@@ -141,11 +141,33 @@ capture_os_snapshot() {
     local out_file="$2"
     {
         echo "timestamp=$(date '+%Y-%m-%dT%H:%M:%S%z')"
+        echo "epoch_ms=$(date +%s%3N 2>/dev/null || echo 0)"
+        echo "clk_tck=$(getconf CLK_TCK 2>/dev/null || echo 100)"
         echo "hostname=$(hostname 2>/dev/null || true)"
         echo "pid=${pid}"
         echo "loadavg=$(cat /proc/loadavg 2>/dev/null || true)"
         echo "cpus=$(nproc 2>/dev/null || echo 1)"
         echo "ps=$(ps -p "$pid" -o pid=,pcpu=,pmem=,rss=,vsz=,nlwp=,etime= 2>/dev/null | xargs || true)"
+        if [[ -r "/proc/${pid}/stat" ]]; then
+            awk '{s=$0; sub(/^.*\)[ ]+/, "", s); split(s, a, " "); printf "proc_ticks=%s\n", (a[12]+a[13])}' "/proc/${pid}/stat" 2>/dev/null || true
+        fi
+        local err_lines=0 warn_lines=0 timeout_lines=0 ef wf
+        for ef in "${SERVER_DIR:-}/logs/system/error.log" "${LOG_BASE_DIR:-}/${SERVER_NAME:-}/error.log"; do
+            if [[ -n "$ef" && -r "$ef" ]]; then
+                err_lines="$(wc -l < "$ef" 2>/dev/null | tr -d ' ' || echo 0)"
+                break
+            fi
+        done
+        for wf in "${SERVER_DIR:-}/logs/system/warn.log" "${LOG_BASE_DIR:-}/${SERVER_NAME:-}/warn.log"; do
+            if [[ -n "$wf" && -r "$wf" ]]; then
+                warn_lines="$(wc -l < "$wf" 2>/dev/null | tr -d ' ' || echo 0)"
+                timeout_lines="$(grep -Fc 'ExecutionMonitor' "$wf" 2>/dev/null || true)"
+                break
+            fi
+        done
+        echo "error_log_lines=${err_lines:-0}"
+        echo "warn_log_lines=${warn_lines:-0}"
+        echo "timeout_log_lines=${timeout_lines:-0}"
         if [[ -r "/proc/${pid}/status" ]]; then
             grep -E '^(VmRSS|VmSize|Threads|voluntary_ctxt_switches|nonvoluntary_ctxt_switches):' "/proc/${pid}/status" 2>/dev/null || true
         fi
@@ -285,8 +307,17 @@ def parse_os_snapshot(path):
             k, v = line.split(":", 1)
             info[k.strip()] = v.strip()
     ps_parts = info.get("ps", "").split()
+    def to_int(key, default=None):
+        v = info.get(key, "")
+        return int(v) if v.isdigit() else default
     parsed = {
         "timestamp": info.get("timestamp", ""),
+        "epochMs": to_int("epoch_ms", 0),
+        "clkTck": to_int("clk_tck", 100) or 100,
+        "procTicks": to_int("proc_ticks", None),
+        "errorLogLines": to_int("error_log_lines", 0) or 0,
+        "warnLogLines": to_int("warn_log_lines", 0) or 0,
+        "timeoutLogLines": to_int("timeout_log_lines", 0) or 0,
         "hostname": info.get("hostname", ""),
         "cpus": int(info.get("cpus", "1") or 1),
         "loadavg": info.get("loadavg", ""),
@@ -446,6 +477,33 @@ def parse_histo(path, top_n=25):
 duration_sec = int(duration_str) if duration_str.isdigit() else 0
 os_pre = parse_os_snapshot(os.path.join(out_dir, "os-pre.txt"))
 os_post = parse_os_snapshot(os.path.join(out_dir, "os-post.txt"))
+
+wall_ms = (os_post.get("epochMs", 0) - os_pre.get("epochMs", 0)) if (os_post.get("epochMs", 0) > os_pre.get("epochMs", 0) > 0) else (duration_sec * 1000)
+cpu_ms = None
+win_cpu_pct = None
+norm_cpu_pct = None
+if os_pre.get("procTicks") is not None and os_post.get("procTicks") is not None:
+    clk = os_post.get("clkTck") or 100
+    cpu_ms = round(max(0, os_post["procTicks"] - os_pre["procTicks"]) * 1000.0 / clk, 2)
+    if wall_ms > 0:
+        win_cpu_pct = round((cpu_ms / wall_ms) * 100.0, 2)
+        cpus_cnt = max(1, int(os_post.get("cpus") or 1))
+        norm_cpu_pct = round(win_cpu_pct / cpus_cnt, 2)
+
+rss_delta_mb = None
+if os_pre.get("rssMB") is not None and os_post.get("rssMB") is not None:
+    rss_delta_mb = round(os_post["rssMB"] - os_pre["rssMB"], 2)
+
+os_window = {
+    "wallMs": wall_ms,
+    "cpuMs": cpu_ms,
+    "windowCpuPercent": win_cpu_pct,
+    "normalizedHostCpuPercent": norm_cpu_pct,
+    "rssDeltaMB": rss_delta_mb,
+    "errorLogDelta": max(0, (os_post.get("errorLogLines") or 0) - (os_pre.get("errorLogLines") or 0)),
+    "warnLogDelta": max(0, (os_post.get("warnLogLines") or 0) - (os_pre.get("warnLogLines") or 0)),
+    "timeoutLogDelta": max(0, (os_post.get("timeoutLogLines") or 0) - (os_pre.get("timeoutLogLines") or 0)),
+}
 vt_mid = analyze_vthreads(os.path.join(out_dir, "vthreads-mid.json"))
 vt_end = analyze_vthreads(os.path.join(out_dir, "vthreads-end.json"))
 vt_single = analyze_vthreads(os.path.join(out_dir, "vthreads.json"))
@@ -497,6 +555,7 @@ summary = {
     "os": {
         "pre": os_pre,
         "post": os_post,
+        "window": os_window,
     },
     "gc": gc_stats,
     "heap": {
@@ -522,7 +581,7 @@ md.append(f"# Profile Summary: `{service}` (`{app_id}`) [{tag or 'capture'}]")
 md.append("")
 md.append(f"- **Env / PID**: `{env_name}` / `{pid_str}` | **Duration**: `{duration_sec}s` | **JFR**: `{settings}` ({jfr_size_kb} KB)")
 md.append(f"- **Generated**: `{summary['generatedAt']}`")
-md.append(f"- **OS Pre -> Post**: CPU `{os_pre.get('cpuPercent')}% -> {os_post.get('cpuPercent')}%`, RSS `{os_pre.get('rssMB')} MB -> {os_post.get('rssMB')} MB`, Threads `{os_pre.get('osThreads')} -> {os_post.get('osThreads')}`, Load `{os_post.get('loadavg')}`")
+md.append(f"- **OS Pre -> Post**: CPU `{os_pre.get('cpuPercent')}% -> {os_post.get('cpuPercent')}%` (Window CPU `{os_window.get('cpuMs')} ms` / `{os_window.get('windowCpuPercent')}%`), RSS `{os_pre.get('rssMB')} MB -> {os_post.get('rssMB')} MB` (Δ `{os_window.get('rssDeltaMB')} MB`), LogΔ `ERR={os_window.get('errorLogDelta')}, WARN={os_window.get('warnLogDelta')}, Timeout={os_window.get('timeoutLogDelta')}`")
 md.append(f"- **GC Window**: pauses=`{gc_stats['gcPauseCount']}`, total=`{gc_stats['gcTotalPauseMs']} ms`, avg=`{gc_stats['gcAvgPauseMs']} ms`, p95=`{gc_stats['gcP95PauseMs']} ms`, max=`{gc_stats['gcMaxPauseMs']} ms`, pauseRatio=`{gc_stats['gcPauseRatioPercent']}%`")
 md.append("")
 
