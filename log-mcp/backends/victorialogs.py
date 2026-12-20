@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import io
 import json
 import re
 import urllib.error
@@ -13,13 +15,21 @@ from typing import Any
 from .base import LogBackend
 
 _SECRET_KV_PATTERN = re.compile(
-    r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}]+)'
+    r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}]+)'
 )
 _SECRET_BRACKET_PATTERN = re.compile(
-    r"(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id)\[)([^\]]+)"
+    r"(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)([^\]]+)"
 )
+_RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
 _MAX_STACK_CHARS = 1500
 _MAX_MSG_CHARS = 1000
+_MAX_SAMPLE_MSG_CHARS = 400
+_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+def escape_re2_literal(value: str) -> str:
+    """将输入按 RE2 字面量规则转义（等价 Go regexp.QuoteMeta），避免 $ / [] / () 破坏 LogsQL 正则。"""
+    return _RE2_META_PATTERN.sub(r"\\\1", value)
 
 
 def quote_logsql(value: str) -> str:
@@ -93,7 +103,10 @@ class VictoriaLogsBackend(LogBackend):
         self.timeout_sec = timeout_sec
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Accept": "application/json"}
+        headers = {
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+        }
         if self.auth_header:
             if ":" in self.auth_header:
                 k, v = self.auth_header.split(":", 1)
@@ -101,6 +114,21 @@ class VictoriaLogsBackend(LogBackend):
             else:
                 headers["Authorization"] = f"Bearer {self.auth_header}"
         return headers
+
+    def _read_bounded_response(self, resp: Any) -> str:
+        """按上限读取 HTTP 响应体，支持 gzip 压缩并防止超大载荷撑爆 MCP 进程内存。"""
+        limit = _MAX_RESPONSE_BYTES
+        raw_bytes = resp.read(limit + 1)
+        if len(raw_bytes) > limit:
+            raise RuntimeError(f"VictoriaLogs 响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
+        encoding = (resp.headers.get("Content-Encoding") or "").lower()
+        if "gzip" in encoding:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
+                decoded_bytes = gz.read(limit + 1)
+            if len(decoded_bytes) > limit:
+                raise RuntimeError(f"VictoriaLogs 解压后响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
+            raw_bytes = decoded_bytes
+        return raw_bytes.decode("utf-8", errors="replace")
 
     def _http_get(self, path: str, params: dict[str, Any] | None = None) -> str:
         url = f"{self.base_url}{path}"
@@ -111,9 +139,9 @@ class VictoriaLogsBackend(LogBackend):
         req = urllib.request.Request(url, headers=self._headers(), method="GET")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                return resp.read().decode("utf-8", errors="replace")
+                return self._read_bounded_response(resp)
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:400]
+            body = exc.read(4096).decode("utf-8", errors="replace")[:400]
             raise RuntimeError(f"VictoriaLogs HTTP {exc.code}: {body}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"VictoriaLogs 连接失败 ({self.base_url}): {exc.reason}") from exc
@@ -287,7 +315,7 @@ class VictoriaLogsBackend(LogBackend):
         if env_clause:
             clauses.append(env_clause)
         if has_logger:
-            clauses.append(f"logger:~{quote_logsql(str(logger_or_class).strip())}")
+            clauses.append(f"logger:~{quote_logsql(escape_re2_literal(str(logger_or_class).strip()))}")
         if has_keyword:
             kw = quote_logsql(str(keyword).strip())
             if search_stack:
@@ -333,14 +361,29 @@ class VictoriaLogsBackend(LogBackend):
         safe_limit = max(1, min(limit, 100))
         query = (
             f"{' AND '.join(clauses)} "
-            f"| stats by (service, node_id, level, logger, err_class) count() as cnt, max(_time) as last_seen "
+            f"| stats by (service, node_id, level, logger, err_class) "
+            f"count() as cnt, max(_time) as last_seen, any(_msg) as sample_msg, any(trace_id) as sample_trace_id "
             f"| sort by (cnt) desc limit {safe_limit}"
         )
         rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
+        groups: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            sample_msg = item.get("sample_msg")
+            if sample_msg is None or sample_msg == "":
+                item.pop("sample_msg", None)
+            else:
+                masked = mask_sensitive(str(sample_msg))
+                if len(masked) > _MAX_SAMPLE_MSG_CHARS:
+                    masked = masked[:_MAX_SAMPLE_MSG_CHARS] + "...(truncated)"
+                item["sample_msg"] = masked
+            if not item.get("sample_trace_id"):
+                item.pop("sample_trace_id", None)
+            groups.append(item)
         return {
             "query": query,
-            "count": len(rows),
-            "groups": rows,
+            "count": len(groups),
+            "groups": groups,
         }
 
     def locate_player_nodes(

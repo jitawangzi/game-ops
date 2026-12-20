@@ -105,6 +105,38 @@ EOF
     fi
 }
 
+install_logging_logrotate() {
+    local tmpl="${OPS_ROOT}/config/common/logrotate-logging.conf.tmpl"
+    [[ -f "$tmpl" ]] || return 0
+
+    local vec_log="${VECTOR_HOME:-/server/vector}/logs/vector.log"
+    local vlogs_log="${VICTORIALOGS_HOME:-/server/victorialogs}/logs/victorialogs.log"
+    local target="/etc/logrotate.d/game-ops-logging"
+
+    local rendered
+    rendered="$(sed \
+        -e "s|__VECTOR_LOG_FILE__|${vec_log}|g" \
+        -e "s|__VLOGS_LOG_FILE__|${vlogs_log}|g" \
+        "$tmpl")"
+
+    if [[ -d "/etc/logrotate.d" ]]; then
+        if [[ -w "/etc/logrotate.d" ]]; then
+            printf '%s\n' "$rendered" > "$target"
+            chmod 644 "$target"
+            log_info "已安装 Vector/VictoriaLogs logrotate 配置: ${target}"
+        elif has_cmd sudo && sudo -n test -w /etc/logrotate.d 2>/dev/null; then
+            printf '%s\n' "$rendered" | sudo -n tee "$target" >/dev/null
+            sudo -n chmod 644 "$target"
+            log_info "已安装 Vector/VictoriaLogs logrotate 配置: ${target}"
+        else
+            log_warn "无权写入 ${target}，请以 root 安装以下 logrotate 配置："
+            log_warn "  sudo tee ${target} >/dev/null <<'EOF'"
+            log_warn "${rendered}"
+            log_warn "  EOF"
+        fi
+    fi
+}
+
 check_host_tools() {
     log_info "宿主机工具与环境自检:"
     ensure_java && log_info "  java    : $(command -v java) ($("${JAVA_HOME}/bin/java" -version 2>&1 | head -n 1))" || log_warn "  java    : 未就绪"
@@ -204,6 +236,9 @@ main() {
     if [[ "$do_aliases" == "1" ]]; then
         install_aliases
     fi
+
+    # 5.5 安装 Vector / VictoriaLogs logrotate 轮转配置（无 sudo 权限时仅输出提示）
+    install_logging_logrotate
 
     # 6. 自检
     check_host_tools

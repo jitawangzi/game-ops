@@ -153,7 +153,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "logger_or_class": {"type": "string", "description": "类名或 Logger 片段（正则模糊匹配，如 PlayerHandler 或 MailModule）"},
+                "logger_or_class": {"type": "string", "description": "类名或 Logger 片段（子串匹配，自动转义 $ 等正则特殊字符，如 PlayerHandler 或 VertxThirdPartyConfirmReq$WechatAuthHandler）"},
                 "keyword": {"type": "string", "description": "日志正文关键字"},
                 "start_time": {"type": "string", "description": "开始时间（默认近 24h）"},
                 "end_time": {"type": "string", "description": "结束时间（默认当前时间）"},
@@ -168,7 +168,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "aggregate_errors",
-        "description": "按 service / node_id / level / logger / err_class 聚合 WARN/ERROR 日志次数与最近出现时间。",
+        "description": "按 service / node_id / level / logger / err_class 聚合 WARN/ERROR 日志次数、最近出现时间，并附带脱敏截断后的 sample_msg 与 sample_trace_id。",
         "inputSchema": {
             "type": "object",
             "properties": {

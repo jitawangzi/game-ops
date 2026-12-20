@@ -53,6 +53,7 @@ VEC_TZ_OFFSET="${VECTOR_TIMEZONE_OFFSET:-+08:00}"
 BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
 VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( [[ "${IS_PRODUCTION:-0}" == "1" ]] && echo disk || echo memory )}"
 VEC_BUFFER_WHEN_FULL="${VECTOR_BUFFER_WHEN_FULL:-drop_newest}"
+VEC_LOG_LEVEL="${VECTOR_LOG_LEVEL:-warn}"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     VEC_BUFFER_MAX_SIZE="${VECTOR_BUFFER_MAX_SIZE:-536870912}"
     if [[ "$VEC_BUFFER_MAX_SIZE" -lt 268435488 ]]; then
@@ -164,8 +165,8 @@ do_start() {
 
     render_config "$VEC_CFG"
     rotate_daemon_log
-    log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG})..."
-    nohup "$VEC_BIN" --config "$VEC_CFG" --no-environment >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
+    log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG}, log_level=${VEC_LOG_LEVEL})..."
+    VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" --no-environment >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
     pid=$!
     echo "$pid" > "$VEC_PID_FILE"
 

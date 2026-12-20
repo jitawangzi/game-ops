@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import subprocess
@@ -9,13 +10,15 @@ import sys
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from backends.victorialogs import VictoriaLogsBackend, mask_sensitive, quote_logsql
+from backends import victorialogs as vl_mod
+from backends.victorialogs import VictoriaLogsBackend, escape_re2_literal, mask_sensitive, quote_logsql
 from server import call_tool, handle_rpc_request
 
 
@@ -46,9 +49,21 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                 )
                 return
             if "stats by (service, node_id, level, logger, err_class)" in q:
+                long_sample = "token=topsecret999 " + ("x" * 450)
                 self._send(
                     200,
-                    json.dumps({"service": "gameserver", "node_id": "game_test", "level": "ERROR", "logger": "MailModule", "cnt": "3"})
+                    json.dumps(
+                        {
+                            "service": "gameserver",
+                            "node_id": "game_test",
+                            "level": "ERROR",
+                            "logger": "MailModule",
+                            "cnt": "3",
+                            "last_seen": "2026-12-20T09:05:00Z",
+                            "sample_msg": long_sample,
+                            "sample_trace_id": "tr_agg_001",
+                        }
+                    )
                     + "\n",
                 )
                 return
@@ -111,9 +126,14 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
         self._send(404, "not found")
 
     def _send(self, code: int, text: str) -> None:
-        data = text.encode("utf-8")
+        raw = text.encode("utf-8")
+        accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+        use_gzip = "gzip" in accept_enc
+        data = gzip.compress(raw) if use_gzip else raw
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -150,6 +170,11 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(mask_sensitive("passportSessionId=998877"), "passportSessionId=***")
         self.assertEqual(mask_sensitive('"sessionId":"sid_123"'), '"sessionId":"***"')
         self.assertEqual(mask_sensitive("session_id[abc]"), "session_id[***]")
+        self.assertEqual(mask_sensitive("secretKey=sk_123&apiKey=ak_456&appSecret=as_789"), "secretKey=***&apiKey=***&appSecret=***")
+        self.assertEqual(mask_sensitive('"privateKey":"pk_abc","js_code":"jc_1","ticket":"tk_2","jsapiTicket":"jt_3","accessToken":"at_4"'),
+                         '"privateKey":"***","js_code":"***","ticket":"***","jsapiTicket":"***","accessToken":"***"')
+        self.assertEqual(escape_re2_literal("VertxThirdPartyConfirmReq$WechatAuthHandler"), r"VertxThirdPartyConfirmReq\$WechatAuthHandler")
+        self.assertEqual(escape_re2_literal("Foo[1](bar)"), r"Foo\[1\]\(bar\)")
 
     def test_time_window_guardrails(self) -> None:
         with self.assertRaises(ValueError):
@@ -272,6 +297,24 @@ class LogMcpTest(unittest.TestCase):
         self.assertIn('_msg:"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
         self.assertNotIn('stack:"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
+        # 验证 logger_or_class 对 $ / [] / () 做 RE2 字面量转义，避免内部类失效或 HTTP 400
+        call_tool(self.backend, "search_by_code_anchor", {"logger_or_class": "VertxThirdPartyConfirmReq$WechatAuthHandler"})
+        self.assertIn(
+            'logger:~"VertxThirdPartyConfirmReq\\\\$WechatAuthHandler"',
+            _MockVictoriaLogsHandler.last_requests[-1]["query"],
+        )
+        call_tool(self.backend, "search_by_code_anchor", {"logger_or_class": "Foo[1](bar)"})
+        self.assertIn(
+            'logger:~"Foo\\\\[1\\\\]\\\\(bar\\\\)"',
+            _MockVictoriaLogsHandler.last_requests[-1]["query"],
+        )
+
+    def test_response_size_guard(self) -> None:
+        with mock.patch.object(vl_mod, "_MAX_RESPONSE_BYTES", 32):
+            with self.assertRaises(RuntimeError) as ctx:
+                call_tool(self.backend, "get_player_timeline", {"player_id": "10086"})
+            self.assertIn("超过上限", str(ctx.exception))
+
     def test_all_six_tools(self) -> None:
         h = call_tool(self.backend, "log_health", {})
         self.assertEqual(h["status"], "OK")
@@ -290,6 +333,10 @@ class LogMcpTest(unittest.TestCase):
 
         ag = call_tool(self.backend, "aggregate_errors", {})
         self.assertEqual(ag["count"], 1)
+        self.assertIn("any(_msg) as sample_msg, any(trace_id) as sample_trace_id", ag["query"])
+        self.assertIn("token=***", ag["groups"][0]["sample_msg"])
+        self.assertTrue(ag["groups"][0]["sample_msg"].endswith("...(truncated)"))
+        self.assertEqual(ag["groups"][0]["sample_trace_id"], "tr_agg_001")
 
         ln = call_tool(self.backend, "locate_player_nodes", {"player_id": "10086"})
         self.assertEqual(len(ln["nodes"]), 1)

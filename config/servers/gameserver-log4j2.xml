@@ -95,13 +95,10 @@
             <AppenderRef ref="System"/>
         </Logger>
 
-        <Logger name="Warn" level="warn" includeLocation="false" additivity="true">
-            <AppenderRef ref="Warn"/>
-        </Logger>
+        <!-- Root 已挂载 Warn/Error/Stdout/StructuredJson，子 Logger 不重复挂载以避免 warn.log/err.log 双写 -->
+        <Logger name="Warn" level="warn" includeLocation="false" additivity="true"/>
 
-        <Logger name="Error" level="error" includeLocation="false" additivity="true">
-            <AppenderRef ref="Error"/>
-        </Logger>
+        <Logger name="Error" level="error" includeLocation="false" additivity="true"/>
 
         <Logger name="Net" level="info" includeLocation="false" additivity="true">
             <AppenderRef ref="Net"/>
@@ -300,7 +297,12 @@
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
-            <DefaultRolloverStrategy max="100"/>
+            <DefaultRolloverStrategy max="100">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/stdout.*.log"/>
+                    <IfLastModified age="14d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingRandomAccessFile>
 
         <RollingRandomAccessFile name="StructuredJson" fileName="${path_system}/app.jsonl"
@@ -325,7 +327,12 @@
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
-            <DefaultRolloverStrategy max="100"/>
+            <DefaultRolloverStrategy max="100">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/${file_system}.*.log"/>
+                    <IfLastModified age="14d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingRandomAccessFile>
 
         <!-- 按天滚动的错误日志文件输出 -->
@@ -336,7 +343,12 @@
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
-            <DefaultRolloverStrategy max="100"/>
+            <DefaultRolloverStrategy max="100">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/err.*.log"/>
+                    <IfLastModified age="30d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
             <Filters>
                 <ThresholdFilter level="ERROR" onMatch="ACCEPT" onMismatch="DENY"/>
             </Filters>
@@ -350,7 +362,12 @@
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
-            <DefaultRolloverStrategy max="100"/>
+            <DefaultRolloverStrategy max="100">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/warn.*.log"/>
+                    <IfLastModified age="14d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
             <Filters>
                 <!-- 使用 LevelRangeFilter 来限制只记录 WARN 级别的日志 -->
                 <LevelRangeFilter minLevel="WARN" maxLevel="WARN" onMatch="ACCEPT" onMismatch="DENY"/>
@@ -364,7 +381,12 @@
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
-            <DefaultRolloverStrategy max="100"/>
+            <DefaultRolloverStrategy max="100">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/${file_net}.*.log"/>
+                    <IfLastModified age="14d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingRandomAccessFile>
         <RollingRandomAccessFile name="Monitor" fileName="${path_system}/${file_monitor}.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/${file_monitor}.%d{yyyy-MM-dd}-%i.log">
@@ -373,7 +395,12 @@
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
-            <DefaultRolloverStrategy max="100"/>
+            <DefaultRolloverStrategy max="100">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/${file_monitor}.*.log"/>
+                    <IfLastModified age="14d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingRandomAccessFile>
         <RollingRandomAccessFile name="Db" fileName="${path_system}/db.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/db.%d{yyyy-MM-dd}-%i.log">
@@ -382,7 +409,12 @@
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
-            <DefaultRolloverStrategy max="100"/>
+            <DefaultRolloverStrategy max="100">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/db.*.log"/>
+                    <IfLastModified age="14d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingRandomAccessFile>
 
         <!--  已处理的日志  ============================================================== start -->
