@@ -47,7 +47,7 @@
     # Windows 本机构建环境（GameRepoPath 留空时自动识别上级 server 仓库或 workspace 环境变量）
     GameRepoPath     = ''
     MetaFolderPath   = 'D:\work-all\game\configs\Server'
-    JavaHome         = 'D:\Java\jdk-21'
+    JavaHome         = 'D:\Java\jdk-25.0.5.0.2'
     MavenBin         = 'D:\maven\bin\mvn.cmd'
     SevenZipBin      = 'C:\Program Files\7-Zip\7z.exe'
 
