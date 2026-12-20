@@ -35,71 +35,476 @@ function Resolve-NormalizedService {
     }
 }
 
+function ConvertTo-BashSingleQuoted {
+    param([AllowEmptyString()][string]$Value)
+    if ($null -eq $Value) { return "''" }
+    return "'" + $Value.Replace("'", "'""'""'") + "'"
+}
+
 function Get-DeployProfile {
     param(
         [Parameter(Mandatory)][string]$OpsRoot,
         [Parameter(Mandatory)][string]$EnvName
     )
-    $envFile = Join-Path $OpsRoot "deploy\envs\$EnvName.psd1"
-    if (-not (Test-Path $envFile)) {
-        throw "未找到环境部署配置文件: $envFile"
+    $envDir = Join-Path $OpsRoot 'deploy\envs'
+    $envFile = Join-Path $envDir "$EnvName.psd1"
+    $localFile = Join-Path $envDir "$EnvName.local.psd1"
+    $hasBase = Test-Path $envFile
+    $hasLocal = Test-Path $localFile
+
+    if (-not $hasBase -and -not $hasLocal) {
+        throw "未找到环境部署配置文件: $envFile（也不存在 $localFile）"
     }
 
-    $cfg = Import-PowerShellDataFile -Path $envFile
+    $cfg = @{}
+    if ($hasBase) {
+        $cfg = Import-PowerShellDataFile -Path $envFile
+    }
 
-    # 合并本机覆盖配置（*.local.psd1，已加入 .gitignore）
-    $localFile = Join-Path $OpsRoot "deploy\envs\$EnvName.local.psd1"
-    if (Test-Path $localFile) {
+    # 合并本机覆盖配置（*.local.psd1，已加入 .gitignore）；Nodes 按 role 逐项合并
+    if ($hasLocal) {
         $localCfg = Import-PowerShellDataFile -Path $localFile
         foreach ($k in $localCfg.Keys) {
-            $cfg[$k] = $localCfg[$k]
+            if ($k -eq 'Nodes' -and $cfg.ContainsKey('Nodes') -and ($cfg['Nodes'] -is [hashtable]) -and ($localCfg['Nodes'] -is [hashtable])) {
+                foreach ($roleKey in $localCfg['Nodes'].Keys) {
+                    $cfg['Nodes'][$roleKey] = $localCfg['Nodes'][$roleKey]
+                }
+            } else {
+                $cfg[$k] = $localCfg[$k]
+            }
         }
+    }
+
+    if (-not $cfg.ContainsKey('EnvName') -or [string]::IsNullOrWhiteSpace($cfg['EnvName'])) {
+        $cfg['EnvName'] = $EnvName
+    }
+    if (-not $cfg.ContainsKey('IsProduction')) {
+        $cfg['IsProduction'] = $false
     }
 
     # 自动推导游戏源码仓库路径（优先配置 -> 上级目录 pom.xml（嵌套在 server/ops 时）-> 环境变量 workspace）
-    if ([string]::IsNullOrWhiteSpace($cfg.GameRepoPath)) {
+    $gameRepoVal = if ($cfg.ContainsKey('GameRepoPath')) { [string]$cfg['GameRepoPath'] } else { '' }
+    if ([string]::IsNullOrWhiteSpace($gameRepoVal)) {
         $parentDir = Split-Path -Parent $OpsRoot
         if ($parentDir -and (Test-Path (Join-Path $parentDir 'pom.xml'))) {
-            $cfg.GameRepoPath = $parentDir
+            $cfg['GameRepoPath'] = $parentDir
         } elseif ($env:workspace) {
-            $cfg.GameRepoPath = $env:workspace
+            $cfg['GameRepoPath'] = $env:workspace
+        } else {
+            $cfg['GameRepoPath'] = ''
         }
     }
-    if ([string]::IsNullOrWhiteSpace($cfg.MetaFolderPath) -and $env:metafolder) {
-        $cfg.MetaFolderPath = $env:metafolder
+    $metaVal = if ($cfg.ContainsKey('MetaFolderPath')) { [string]$cfg['MetaFolderPath'] } else { '' }
+    if ([string]::IsNullOrWhiteSpace($metaVal) -and $env:metafolder) {
+        $cfg['MetaFolderPath'] = $env:metafolder
+    } elseif (-not $cfg.ContainsKey('MetaFolderPath')) {
+        $cfg['MetaFolderPath'] = ''
     }
-    if ([string]::IsNullOrWhiteSpace($cfg.JavaHome) -and $env:JAVA_HOME) {
-        $cfg.JavaHome = $env:JAVA_HOME
+    $javaVal = if ($cfg.ContainsKey('JavaHome')) { [string]$cfg['JavaHome'] } else { '' }
+    if ([string]::IsNullOrWhiteSpace($javaVal) -and $env:JAVA_HOME) {
+        $cfg['JavaHome'] = $env:JAVA_HOME
+    } elseif (-not $cfg.ContainsKey('JavaHome')) {
+        $cfg['JavaHome'] = ''
+    }
+
+    if (-not $cfg.ContainsKey('RemoteBaseDir') -or [string]::IsNullOrWhiteSpace($cfg['RemoteBaseDir'])) {
+        $cfg['RemoteBaseDir'] = '/server'
+    }
+    if (-not $cfg.ContainsKey('RemoteOpsRoot') -or [string]::IsNullOrWhiteSpace($cfg['RemoteOpsRoot'])) {
+        $cfg['RemoteOpsRoot'] = "$($cfg['RemoteBaseDir'])/ops"
+    }
+    if (-not $cfg.ContainsKey('RemotePackageDir') -or [string]::IsNullOrWhiteSpace($cfg['RemotePackageDir'])) {
+        $cfg['RemotePackageDir'] = "$($cfg['RemoteBaseDir'])/packages"
+    }
+    if (-not $cfg.ContainsKey('RemoteAgentDir') -or [string]::IsNullOrWhiteSpace($cfg['RemoteAgentDir'])) {
+        $cfg['RemoteAgentDir'] = "$($cfg['RemoteBaseDir'])/game/agent"
+    }
+    if (-not $cfg.ContainsKey('DefaultServices') -or -not $cfg['DefaultServices']) {
+        $cfg['DefaultServices'] = @('loginserver', 'crossserver', 'gameserver')
     }
 
     return $cfg
 }
 
+function Get-DeployEnvList {
+    param([Parameter(Mandatory)][string]$OpsRoot)
+
+    $envDir = Join-Path $OpsRoot 'deploy\envs'
+    if (-not (Test-Path $envDir)) {
+        return @()
+    }
+
+    $envMap = @{}
+    Get-ChildItem -Path $envDir -File -Filter '*.psd1' | ForEach-Object {
+        $name = $_.Name
+        if ($name -like '*.example' -or $name -like '*.example.psd1') {
+            return
+        }
+        if ($name -like '*.local.psd1') {
+            $envName = $name.Substring(0, $name.Length - '.local.psd1'.Length)
+            if ($envMap.ContainsKey($envName)) {
+                $envMap[$envName] = 'tracked+local'
+            } else {
+                $envMap[$envName] = 'local-only'
+            }
+        } else {
+            $envName = [System.IO.Path]::GetFileNameWithoutExtension($name)
+            if ($envMap.ContainsKey($envName)) {
+                $envMap[$envName] = 'tracked+local'
+            } else {
+                $envMap[$envName] = 'tracked'
+            }
+        }
+    }
+
+    $result = @()
+    $knownRoles = @('loginserver', 'gameserver', 'crossserver', 'logserver', 'loadgen', 'middleware')
+    foreach ($envName in ($envMap.Keys | Sort-Object)) {
+        $prof = Get-DeployProfile -OpsRoot $OpsRoot -EnvName $envName
+        $rolesSummary = [ordered]@{}
+        foreach ($r in $knownRoles) {
+            $rawNodes = Get-RawNodeList -Profile $prof -Role $r
+            if ($rawNodes.Count -eq 0) { continue }
+            $nodeSummaries = @()
+            for ($i = 0; $i -lt $rawNodes.Count; $i++) {
+                $n = $rawNodes[$i]
+                $nodeId = if ($n.ContainsKey('Id') -and -not [string]::IsNullOrWhiteSpace($n['Id'])) { [string]$n['Id'] } else { "$r-$($i + 1)" }
+                $roHost = if ($n.ContainsKey('SshHostRo') -and $n['SshHostRo']) { [string]$n['SshHostRo'] } elseif ($n.ContainsKey('SshHost') -and $n['SshHost']) { [string]$n['SshHost'] } else { '' }
+                $rwHost = if ($n.ContainsKey('SshHostRw') -and $n['SshHostRw']) { [string]$n['SshHostRw'] } elseif ($n.ContainsKey('SshHost') -and $n['SshHost']) { [string]$n['SshHost'] } else { '' }
+                if ($roHost -and $rwHost -and $roHost -ne $rwHost) {
+                    $nodeSummaries += "${nodeId}(ro:${roHost},rw:${rwHost})"
+                } elseif ($roHost -and -not $rwHost) {
+                    $nodeSummaries += "${nodeId}(ro:${roHost})"
+                } else {
+                    $nodeSummaries += "${nodeId}(${roHost})"
+                }
+            }
+            $rolesSummary[$r] = $nodeSummaries
+        }
+
+        $aliases = @()
+        if ($prof.ContainsKey('Aliases') -and $prof['Aliases']) {
+            $aliases = @($prof['Aliases'] | ForEach-Object { [string]$_ })
+        }
+        $displayName = if ($prof.ContainsKey('DisplayName') -and -not [string]::IsNullOrWhiteSpace($prof['DisplayName'])) {
+            [string]$prof['DisplayName']
+        } else {
+            $envName
+        }
+
+        $result += [pscustomobject]@{
+            EnvName      = $envName
+            DisplayName  = $displayName
+            Aliases      = $aliases
+            IsProduction = [bool]$prof['IsProduction']
+            SourceType   = $envMap[$envName]
+            Roles        = $rolesSummary
+        }
+    }
+
+    return ,@($result)
+}
+
+function Get-RawNodeList {
+    param(
+        [Parameter(Mandatory)][hashtable]$Profile,
+        [Parameter(Mandatory)][string]$Role
+    )
+
+    if ($Profile.ContainsKey('Nodes') -and ($Profile['Nodes'] -is [hashtable]) -and $Profile['Nodes'].ContainsKey($Role)) {
+        $entry = $Profile['Nodes'][$Role]
+        if ($null -eq $entry) { return ,@(@()) }
+        if ($entry -is [hashtable]) {
+            return ,@($entry)
+        }
+        return ,@(@($entry | Where-Object { $_ -is [hashtable] }))
+    }
+
+    # 向下兼容旧版单机配置（无 Nodes 字段）
+    if ($Role -eq 'loadgen') {
+        if ($Profile.ContainsKey('LoadGenSshHost') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['LoadGenSshHost'])) {
+            $lgNode = @{
+                Id            = 'loadgen-1'
+                SshHost       = [string]$Profile['LoadGenSshHost']
+                SshUser       = if ($Profile.ContainsKey('LoadGenSshUser') -and $Profile['LoadGenSshUser']) { [string]$Profile['LoadGenSshUser'] } else { 'server' }
+                SshPort       = if ($Profile.ContainsKey('LoadGenSshPort') -and $Profile['LoadGenSshPort']) { [int]$Profile['LoadGenSshPort'] } else { 22 }
+                RemoteBaseDir = if ($Profile.ContainsKey('LoadGenRemoteDir') -and $Profile['LoadGenRemoteDir']) { [string]$Profile['LoadGenRemoteDir'] } else { '/server/stress' }
+            }
+            if ($Profile.ContainsKey('LoadGenJavaHome')) { $lgNode['JavaHome'] = $Profile['LoadGenJavaHome'] }
+            if ($Profile.ContainsKey('LoadGenMaxHeapMb')) { $lgNode['MaxHeapMb'] = $Profile['LoadGenMaxHeapMb'] }
+            return ,@($lgNode)
+        }
+        return ,@(@())
+    }
+
+    if ($Role -in @('loginserver', 'gameserver', 'crossserver', 'middleware')) {
+        if ($Profile.ContainsKey('SshHost') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['SshHost'])) {
+            $fallback = @{
+                Id      = "$Role-1"
+                SshHost = [string]$Profile['SshHost']
+            }
+            if ($Profile.ContainsKey('SshUser') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['SshUser'])) {
+                $fallback['SshUser'] = [string]$Profile['SshUser']
+            }
+            if ($Profile.ContainsKey('SshPort') -and $Profile['SshPort']) {
+                $fallback['SshPort'] = [int]$Profile['SshPort']
+            }
+            return ,@($fallback)
+        }
+    }
+
+    return ,@(@())
+}
+
+function Resolve-NodeProfiles {
+    param(
+        [Parameter(Mandatory)][hashtable]$Profile,
+        [Parameter(Mandatory)][ValidateSet('loginserver', 'gameserver', 'crossserver', 'logserver', 'loadgen', 'middleware')][string]$Role,
+        [ValidateSet('ro', 'rw')][string]$Access = 'ro',
+        [string]$Node = '',
+        [switch]$AllowImplicitMulti
+    )
+
+    $envName = if ($Profile.ContainsKey('EnvName')) { [string]$Profile['EnvName'] } else { 'unknown' }
+    $isProd = $Profile.ContainsKey('IsProduction') -and [bool]$Profile['IsProduction']
+    $rawNodes = Get-RawNodeList -Profile $Profile -Role $Role
+
+    if ($rawNodes.Count -eq 0) {
+        return ,@(@())
+    }
+
+    # 为每个节点生成稳定 Id
+    $indexedNodes = @()
+    for ($i = 0; $i -lt $rawNodes.Count; $i++) {
+        $n = $rawNodes[$i]
+        $nodeId = if ($n.ContainsKey('Id') -and -not [string]::IsNullOrWhiteSpace([string]$n['Id'])) {
+            [string]$n['Id']
+        } else {
+            "$Role-$($i + 1)"
+        }
+        $indexedNodes += [pscustomobject]@{
+            Id   = $nodeId
+            Data = $n
+        }
+    }
+
+    $availableIds = @($indexedNodes | ForEach-Object { $_.Id })
+
+    # 节点筛选（多节点写操作必须显式指定 -Node）
+    $selected = @()
+    if (-not [string]::IsNullOrWhiteSpace($Node)) {
+        if ($Node -ieq 'all') {
+            $selected = $indexedNodes
+        } else {
+            $requested = @($Node -split ',' | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            foreach ($reqId in $requested) {
+                $match = $indexedNodes | Where-Object { $_.Id -ieq $reqId } | Select-Object -First 1
+                if (-not $match) {
+                    throw "环境 [$envName] 角色 [$Role] 下未找到节点 [$reqId]。可用节点: $($availableIds -join ', ')"
+                }
+                $selected += $match
+            }
+        }
+    } else {
+        if ($indexedNodes.Count -eq 1) {
+            $selected = $indexedNodes
+        } elseif ($AllowImplicitMulti) {
+            $selected = $indexedNodes
+        } else {
+            throw "安全拦截：角色 [$Role] 在环境 [$envName] 下存在多台节点 ($($availableIds -join ', '))，请显式指定 -Node <id> 或 -Node all"
+        }
+    }
+
+    $inheritKeys = @(
+        'EnvName', 'IsProduction', 'RemoteBaseDir', 'RemoteOpsRoot', 'RemotePackageDir',
+        'RemoteAgentDir', 'GameRepoPath', 'MetaFolderPath', 'JavaHome', 'MavenBin',
+        'SevenZipBin', 'DefaultServices', 'ProxyJump', 'SshOptions'
+    )
+
+    $resolved = @()
+    foreach ($item in $selected) {
+        $n = $item.Data
+        $nodeId = $item.Id
+        $out = @{}
+        foreach ($k in $inheritKeys) {
+            if ($Profile.ContainsKey($k)) {
+                $out[$k] = $Profile[$k]
+            }
+        }
+
+        $hasExplicitRo = $n.ContainsKey('SshHostRo') -and -not [string]::IsNullOrWhiteSpace([string]$n['SshHostRo'])
+        $hasExplicitRw = $n.ContainsKey('SshHostRw') -and -not [string]::IsNullOrWhiteSpace([string]$n['SshHostRw'])
+        $hasSingleHost = $n.ContainsKey('SshHost') -and -not [string]::IsNullOrWhiteSpace([string]$n['SshHost'])
+        $usesAliasMode = $hasExplicitRo -or $hasExplicitRw
+
+        if ($Access -eq 'rw') {
+            if ($isProd -and $hasExplicitRo -and -not $hasExplicitRw -and -not $hasSingleHost) {
+                throw "安全拦截：生产环境 [$envName] 节点 [$nodeId] 仅配置只读通道 (SshHostRo)，禁止执行写操作"
+            }
+            if ($isProd -and $hasExplicitRo -and $hasExplicitRw -and ([string]$n['SshHostRo'] -ieq [string]$n['SshHostRw'])) {
+                Write-OpsLog -Level 'WARN' -Message "生产环境 [$envName] 节点 [$nodeId] 的 SshHostRo 与 SshHostRw 相同 ($($n['SshHostRw']))，建议按权限物理隔离双别名"
+            }
+            if ($hasExplicitRw) {
+                $out['SshHost'] = [string]$n['SshHostRw']
+            } elseif ($hasSingleHost) {
+                $out['SshHost'] = [string]$n['SshHost']
+            } elseif ($Profile.ContainsKey('SshHost') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['SshHost'])) {
+                $out['SshHost'] = [string]$Profile['SshHost']
+            } else {
+                throw "环境 [$envName] 节点 [$nodeId] 未配置可用于写操作的 SSH 主机 (SshHostRw/SshHost)"
+            }
+        } else {
+            if ($hasExplicitRo) {
+                $out['SshHost'] = [string]$n['SshHostRo']
+            } elseif ($hasSingleHost) {
+                $out['SshHost'] = [string]$n['SshHost']
+            } elseif ($Profile.ContainsKey('SshHost') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['SshHost'])) {
+                $out['SshHost'] = [string]$Profile['SshHost']
+            } else {
+                throw "环境 [$envName] 节点 [$nodeId] 未配置可用于只读操作的 SSH 主机 (SshHostRo/SshHost)"
+            }
+        }
+
+        # SshUser：优先节点显式值；别名模式（SshHostRo/Rw）下不继承顶层 SshUser，以免覆盖 ~/.ssh/config
+        $userKey = if ($Access -eq 'rw') { 'SshUserRw' } else { 'SshUserRo' }
+        if ($n.ContainsKey($userKey) -and -not [string]::IsNullOrWhiteSpace([string]$n[$userKey])) {
+            $out['SshUser'] = [string]$n[$userKey]
+        } elseif ($n.ContainsKey('SshUser') -and -not [string]::IsNullOrWhiteSpace([string]$n['SshUser'])) {
+            $out['SshUser'] = [string]$n['SshUser']
+        } elseif (-not $usesAliasMode -and $Profile.ContainsKey('SshUser') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['SshUser'])) {
+            $out['SshUser'] = [string]$Profile['SshUser']
+        }
+
+        # SshPort：优先节点显式值；别名模式下不继承顶层 SshPort，以免覆盖 ~/.ssh/config
+        $portKey = if ($Access -eq 'rw') { 'SshPortRw' } else { 'SshPortRo' }
+        if ($n.ContainsKey($portKey) -and $n[$portKey]) {
+            $out['SshPort'] = [int]$n[$portKey]
+        } elseif ($n.ContainsKey('SshPort') -and $n['SshPort']) {
+            $out['SshPort'] = [int]$n['SshPort']
+        } elseif (-not $usesAliasMode -and $Profile.ContainsKey('SshPort') -and $Profile['SshPort']) {
+            $out['SshPort'] = [int]$Profile['SshPort']
+        }
+
+        # 节点级路径与跳板机选项覆盖
+        foreach ($optKey in @('RemoteBaseDir', 'RemoteOpsRoot', 'RemotePackageDir', 'RemoteAgentDir', 'LogRoot', 'ProxyJump', 'SshOptions', 'JavaHome', 'MaxHeapMb')) {
+            if ($n.ContainsKey($optKey) -and $null -ne $n[$optKey] -and -not [string]::IsNullOrWhiteSpace([string]$n[$optKey])) {
+                $out[$optKey] = $n[$optKey]
+            }
+        }
+        if ($n.ContainsKey('RemoteBaseDir') -and -not $n.ContainsKey('RemoteOpsRoot')) {
+            $out['RemoteOpsRoot'] = "$($out['RemoteBaseDir'])/ops"
+        }
+
+        $out['NodeId'] = $nodeId
+        $out['NodeRole'] = $Role
+        $out['AccessMode'] = $Access
+        $out['CoveredRoles'] = @($Role)
+        $resolved += $out
+    }
+
+    return ,@($resolved)
+}
+
+function Get-UniqueNodeProfiles {
+    param(
+        [Parameter(Mandatory)][hashtable]$Profile,
+        [Parameter(Mandatory)][string[]]$Roles,
+        [ValidateSet('ro', 'rw')][string]$Access = 'ro',
+        [string]$Node = '',
+        [switch]$AllowImplicitMulti
+    )
+
+    $uniqueMap = [ordered]@{}
+    foreach ($r in $Roles) {
+        $nodes = Resolve-NodeProfiles -Profile $Profile -Role $r -Access $Access -Node $Node -AllowImplicitMulti:$AllowImplicitMulti
+        foreach ($np in $nodes) {
+            $target = Get-SshTarget -Profile $np
+            $portStr = if ($np.ContainsKey('SshPort') -and $np['SshPort']) { [string]$np['SshPort'] } else { '' }
+            $jumpStr = if ($np.ContainsKey('ProxyJump') -and $np['ProxyJump']) { [string]$np['ProxyJump'] } else { '' }
+            $dedupKey = "$target|$portStr|$jumpStr"
+            if ($uniqueMap.Contains($dedupKey)) {
+                $existing = $uniqueMap[$dedupKey]
+                if ($existing['CoveredRoles'] -notcontains $r) {
+                    $existing['CoveredRoles'] = @($existing['CoveredRoles']) + $r
+                }
+            } else {
+                $uniqueMap[$dedupKey] = $np
+            }
+        }
+    }
+
+    return ,@($uniqueMap.Values)
+}
+
 function Get-SshTarget {
     param([hashtable]$Profile)
-    return "$($Profile.SshUser)@$($Profile.SshHost)"
+    $hostName = if ($Profile.ContainsKey('SshHost')) { [string]$Profile['SshHost'] } else { '' }
+    if ($Profile.ContainsKey('SshUser') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['SshUser'])) {
+        return "$($Profile['SshUser'])@$hostName"
+    }
+    return $hostName
+}
+
+function Build-SshTransportArgs {
+    param(
+        [Parameter(Mandatory)][hashtable]$Profile,
+        [Parameter(Mandatory)][ValidateSet('ssh', 'scp')][string]$Tool,
+        [switch]$Interactive
+    )
+
+    $argsList = @()
+    if ($Tool -eq 'ssh' -and -not $Interactive) {
+        $argsList += '-n'
+    }
+    if (-not $Interactive) {
+        $argsList += @('-o', 'BatchMode=yes')
+    }
+    $argsList += @(
+        '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', 'ConnectTimeout=10'
+    )
+    if ($Tool -eq 'ssh') {
+        $argsList += @(
+            '-o', 'ServerAliveInterval=10',
+            '-o', 'ServerAliveCountMax=3'
+        )
+    }
+
+    if ($Profile.ContainsKey('SshPort') -and $Profile['SshPort']) {
+        $portNum = [int]$Profile['SshPort']
+        if ($portNum -gt 0) {
+            $portFlag = if ($Tool -eq 'scp') { '-P' } else { '-p' }
+            $argsList += @($portFlag, [string]$portNum)
+        }
+    }
+
+    if ($Profile.ContainsKey('ProxyJump') -and -not [string]::IsNullOrWhiteSpace([string]$Profile['ProxyJump'])) {
+        $argsList += @('-o', "ProxyJump=$($Profile['ProxyJump'])")
+    }
+
+    if ($Profile.ContainsKey('SshOptions') -and $null -ne $Profile['SshOptions']) {
+        foreach ($opt in @($Profile['SshOptions'])) {
+            $optStr = [string]$opt
+            if (-not [string]::IsNullOrWhiteSpace($optStr)) {
+                $argsList += $optStr
+            }
+        }
+    }
+
+    return [string[]]$argsList
 }
 
 function Invoke-RemoteSsh {
     param(
         [Parameter(Mandatory)][hashtable]$Profile,
         [Parameter(Mandatory)][string]$Command,
+        [switch]$Interactive,
         [switch]$DryRun,
         [switch]$AllowFailure
     )
     $target = Get-SshTarget -Profile $Profile
-    $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
-    $sshArgs = @(
-        '-n',
-        '-o', 'BatchMode=yes',
-        '-o', 'StrictHostKeyChecking=accept-new',
-        '-o', 'ConnectTimeout=10',
-        '-o', 'ServerAliveInterval=10',
-        '-o', 'ServerAliveCountMax=3',
-        '-p', $port,
-        $target,
-        $Command
-    )
+    $sshArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'ssh' -Interactive:$Interactive)
+    $sshArgs += @($target, $Command)
 
     if ($DryRun) {
         Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] ssh $($sshArgs -join ' ')"
@@ -118,6 +523,7 @@ function Invoke-RemoteScp {
         [Parameter(Mandatory)][hashtable]$Profile,
         [Parameter(Mandatory)][string]$LocalPath,
         [Parameter(Mandatory)][string]$RemotePath,
+        [switch]$Interactive,
         [switch]$DryRun
     )
     if (-not (Test-Path $LocalPath)) {
@@ -125,15 +531,8 @@ function Invoke-RemoteScp {
     }
 
     $target = Get-SshTarget -Profile $Profile
-    $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
-    $scpArgs = @(
-        '-o', 'BatchMode=yes',
-        '-o', 'StrictHostKeyChecking=accept-new',
-        '-o', 'ConnectTimeout=10',
-        '-P', $port,
-        $LocalPath,
-        "${target}:${RemotePath}"
-    )
+    $scpArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'scp' -Interactive:$Interactive)
+    $scpArgs += @($LocalPath, "${target}:${RemotePath}")
 
     if ($DryRun) {
         Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] scp $($scpArgs -join ' ')"
@@ -154,17 +553,12 @@ function Invoke-RemoteScpDownload {
         [Parameter(Mandatory)][string]$RemotePath,
         [Parameter(Mandatory)][string]$LocalPath,
         [switch]$Recursive,
+        [switch]$Interactive,
         [switch]$DryRun,
         [switch]$AllowFailure
     )
     $target = Get-SshTarget -Profile $Profile
-    $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
-    $scpArgs = @(
-        '-o', 'BatchMode=yes',
-        '-o', 'StrictHostKeyChecking=accept-new',
-        '-o', 'ConnectTimeout=10',
-        '-P', $port
-    )
+    $scpArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'scp' -Interactive:$Interactive)
     if ($Recursive) { $scpArgs += '-r' }
     $scpArgs += @("${target}:${RemotePath}", $LocalPath)
 
@@ -188,21 +582,12 @@ function Invoke-RemoteSshCapture {
     param(
         [Parameter(Mandatory)][hashtable]$Profile,
         [Parameter(Mandatory)][string]$Command,
+        [switch]$Interactive,
         [switch]$AllowFailure
     )
     $target = Get-SshTarget -Profile $Profile
-    $port = if ($Profile.SshPort) { [string]$Profile.SshPort } else { '22' }
-    $sshArgs = @(
-        '-n',
-        '-o', 'BatchMode=yes',
-        '-o', 'StrictHostKeyChecking=accept-new',
-        '-o', 'ConnectTimeout=10',
-        '-o', 'ServerAliveInterval=10',
-        '-o', 'ServerAliveCountMax=3',
-        '-p', $port,
-        $target,
-        $Command
-    )
+    $sshArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'ssh' -Interactive:$Interactive)
+    $sshArgs += @($target, $Command)
     $output = & ssh @sshArgs 2>&1
     $code = $LASTEXITCODE
     if ($code -ne 0 -and -not $AllowFailure) {
@@ -215,6 +600,7 @@ function Sync-OpsToRemote {
     param(
         [Parameter(Mandatory)][string]$OpsRoot,
         [Parameter(Mandatory)][hashtable]$Profile,
+        [switch]$Interactive,
         [switch]$DryRun
     )
     $remoteOps = $Profile.RemoteOpsRoot
@@ -224,7 +610,7 @@ function Sync-OpsToRemote {
 
     if ($DryRun) {
         Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] 打包 bin/ lib/ config/ (LF 归一化，排除 secrets.conf) 并同步至 $remoteOps"
-        Invoke-RemoteSsh -Profile $Profile -Command "bash '$remoteOps/bin/init-host.sh' --env '$envName'" -DryRun
+        Invoke-RemoteSsh -Profile $Profile -Command "bash '$remoteOps/bin/init-host.sh' --env '$envName'" -Interactive:$Interactive -DryRun
         return
     }
 
@@ -270,7 +656,7 @@ function Sync-OpsToRemote {
         }
 
         $remoteTmp = "/tmp/game_ops_sync_$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss')).tar.gz"
-        Invoke-RemoteScp -Profile $Profile -LocalPath $tarPath -RemotePath $remoteTmp
+        Invoke-RemoteScp -Profile $Profile -LocalPath $tarPath -RemotePath $remoteTmp -Interactive:$Interactive
 
         $remoteCmd = @(
             "set -euo pipefail",
@@ -281,7 +667,7 @@ function Sync-OpsToRemote {
             "bash '$remoteOps/bin/init-host.sh' --env '$envName'"
         ) -join '; '
 
-        Invoke-RemoteSsh -Profile $Profile -Command $remoteCmd
+        Invoke-RemoteSsh -Profile $Profile -Command $remoteCmd -Interactive:$Interactive
         Write-OpsLog -Level 'INFO' -Message "game-ops 同步与宿主机初始化完成！"
     } finally {
         if (Test-Path $staging) { Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue }
@@ -500,9 +886,14 @@ function Get-LocalArtifactPath {
 
 Export-ModuleMember -Function @(
     'Write-OpsLog',
+    'ConvertTo-BashSingleQuoted',
     'Resolve-NormalizedService',
     'Get-DeployProfile',
+    'Get-DeployEnvList',
+    'Resolve-NodeProfiles',
+    'Get-UniqueNodeProfiles',
     'Get-SshTarget',
+    'Build-SshTransportArgs',
     'Invoke-RemoteSsh',
     'Invoke-RemoteSshCapture',
     'Invoke-RemoteScp',

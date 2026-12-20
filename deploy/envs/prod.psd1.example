@@ -1,20 +1,70 @@
 @{
     # ==========================================================================
-    # 生产环境部署目标模板（复制为 deploy/envs/prod.psd1 或 prod.local.psd1 使用）
+    # 生产环境多角色部署目标模板（复制为 prod-s1.psd1 或 prod-s1.local.psd1 使用）
+    #
+    # 设计要点：
+    # 1. 不写顶层 SshUser / SshPort / 真实 IP / 密码 —— 全部收口到本机 ~/.ssh/config
+    # 2. RO/RW 物理隔离：AI 诊断只走 SshHostRo（只读账号），人工发版走 SshHostRw（带 passphrase 私钥）
+    # 3. 支持前期每角色 1 台（单个 hashtable），后期随时无痛扩展为多台（hashtable 数组）
+    # 4. 跳板机暂不需要；未来按公司运维要求在 ~/.ssh/config 配 ProxyJump/ProxyCommand 即可零代码接入，
+    #    或按需在顶层/节点级配置 ProxyJump / SshOptions
     # ==========================================================================
-    EnvName          = 'prod'
+    EnvName          = 'prod-s1'
+    DisplayName      = '线上正式1服'
+    Aliases          = @('线上1服', '正式1服', 's1')
     IsProduction     = $true
 
-    SshUser          = 'server'
-    SshHost          = 'REPLACE_WITH_PROD_HOST_OR_ALIAS'
-    SshPort          = 22
+    # 各服务器角色 -> SSH 别名拓扑（前期每角色 1 台示例）
+    Nodes = @{
+        loginserver = @{
+            Id        = 'login-1'
+            SshHostRo = 'prod-s1-login-ro'
+            SshHostRw = 'prod-s1-login-rw'
+        }
+        gameserver = @{
+            Id        = 'game-1'
+            SshHostRo = 'prod-s1-game1-ro'
+            SshHostRw = 'prod-s1-game1-rw'
+        }
+        crossserver = @{
+            Id        = 'cross-1'
+            SshHostRo = 'prod-s1-cross-ro'
+            SshHostRw = 'prod-s1-cross-rw'
+        }
+        # 独立日志服：仅配 SshHostRo，物理禁止任何写操作
+        logserver = @{
+            Id        = 'log-1'
+            SshHostRo = 'prod-s1-log-ro'
+            LogRoot   = '/data/game-logs'
+        }
+        # 生产环境禁止配置 loadgen，杜绝压测指向线上
+    }
 
+    # ----- 后期同角色扩容为多台服务器的写法示例 -----
+    # Nodes = @{
+    #     loginserver = @(
+    #         @{ Id = 'login-1'; SshHostRo = 'prod-s1-login1-ro'; SshHostRw = 'prod-s1-login1-rw' },
+    #         @{ Id = 'login-2'; SshHostRo = 'prod-s1-login2-ro'; SshHostRw = 'prod-s1-login2-rw' }
+    #     )
+    #     gameserver = @(
+    #         @{ Id = 'game-1'; SshHostRo = 'prod-s1-game1-ro'; SshHostRw = 'prod-s1-game1-rw' },
+    #         @{ Id = 'game-2'; SshHostRo = 'prod-s1-game2-ro'; SshHostRw = 'prod-s1-game2-rw' }
+    #     )
+    #     crossserver = @(
+    #         @{ Id = 'cross-1'; SshHostRo = 'prod-s1-cross1-ro'; SshHostRw = 'prod-s1-cross1-rw' },
+    #         @{ Id = 'cross-2'; SshHostRo = 'prod-s1-cross2-ro'; SshHostRw = 'prod-s1-cross2-rw' }
+    #     )
+    #     logserver = @{ Id = 'log-1'; SshHostRo = 'prod-s1-log-ro'; LogRoot = '/data/game-logs' }
+    # }
+
+    # Linux 端目录规范
     RemoteBaseDir    = '/server'
     RemoteOpsRoot    = '/server/ops'
     RemotePackageDir = '/server/packages'
     RemoteAgentDir   = '/server/game/agent'
 
-    GameRepoPath     = 'D:\work-all\game\server'
+    # Windows 本机构建环境（GameRepoPath 留空时自动识别上级 server 仓库）
+    GameRepoPath     = ''
     MetaFolderPath   = 'D:\work-all\game\configs\Server'
     JavaHome         = 'D:\Java\jdk-21'
     MavenBin         = 'D:\maven\bin\mvn.cmd'

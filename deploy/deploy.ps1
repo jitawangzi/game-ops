@@ -1,23 +1,24 @@
 ﻿<#
 .SYNOPSIS
-    game-ops Windows -> Linux 统一构建、同步与部署 CLI
+    game-ops Windows -> Linux 统一构建、同步与多环境多节点部署 CLI
 
 .DESCRIPTION
-    替代旧版分散在 game/tool 下的数十个 .bat / plink / pscp 脚本，基于原生 OpenSSH 实现：
+    基于原生 OpenSSH 实现：
+    - 环境清单查询 (list-envs)，避免猜测环境名
+    - 按角色 (loginserver / gameserver / crossserver / logserver / loadgen / middleware) 与读写通道 (RO/RW) 自动路由
     - 运维脚本同步（自动 CRLF->LF、chmod +x、宿主机目录初始化）
     - 本地 Maven/7z 构建（full 全量 / inc 增量 / fast 快速）
     - 远程发布流水线（上传 -> 校验 -> 备份 -> 停服 -> 解压 -> SQL 迁移 -> 启动验活）
-    - 远程游戏服与中间件启停、日志查看、回滚与环境体检 (doctor)
+    - 远程游戏服与中间件启停、只读日志查询 (log-query)、回滚与环境体检 (doctor)
+    - 生产环境硬拦截：禁止非交互式写操作，仅允许只读检查与 -DryRun 预览；人工写操作须显式传 -ConfirmProdWrite 并在终端确认
 
 .EXAMPLE
+    .\deploy\deploy.ps1 -Action list-envs
     .\deploy\deploy.ps1 -Env test -Action doctor
     .\deploy\deploy.ps1 -Env test -Action sync-ops
-    .\deploy\deploy.ps1 -Env test -Action deploy -Service gameserver -Mode full -CleanLib
-    .\deploy\deploy.ps1 -Env test -Action deploy -Service gameserver -Mode fast
-    .\deploy\deploy.ps1 -Env test -Action deploy -Service all -Mode full -CleanLib
-    .\deploy\deploy.ps1 -Env test -Action status -Service all
-    .\deploy\deploy.ps1 -Env test -Action mw-status -Component all
-    .\deploy\deploy.ps1 -Env test -Action rollback -Service gameserver
+    .\deploy\deploy.ps1 -Env test -Action deploy -Service gameserver -Mode inc
+    .\deploy\deploy.ps1 -Env prod-s1 -Action log-query -Pattern "ERROR" -Lines 80
+    .\deploy\deploy.ps1 -Env prod-s1 -Action deploy -Service gameserver -Node game-1 -Mode inc -DryRun
 
 .NOTES
     @author shuyongqiang
@@ -27,17 +28,26 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet(
+        'list-envs',
         'doctor', 'sync-ops', 'build', 'deploy',
-        'start', 'stop', 'restart', 'status', 'health', 'logs',
+        'start', 'stop', 'restart', 'status', 'health', 'logs', 'log-query',
         'rollback', 'list-backups', 'deploy-agent',
         'profile', 'vthreads', 'heap-histo', 'profile-list',
         'mw-start', 'mw-stop', 'mw-restart', 'mw-status', 'mw-doctor'
     )]
     [string]$Action,
 
-    [string]$Env = 'test',
+    # 不设默认值：除 list-envs 外必须显式传入，防止误操作默认环境
+    [string]$Env = '',
 
     [string]$Service = 'gameserver',
+
+    # 可选节点 ID、逗号分隔多 ID 或 all（多节点写操作必填）
+    [string]$Node = '',
+
+    # 可选节点角色（用于 doctor / sync-ops 指定目标角色）
+    [ValidateSet('', 'all', 'loginserver', 'gameserver', 'crossserver', 'logserver', 'loadgen', 'middleware')]
+    [string]$Role = '',
 
     [ValidateSet('full', 'inc', 'fast')]
     [string]$Mode = 'inc',
@@ -56,6 +66,10 @@ param(
     [switch]$ForceStop,
     [int]$Lines = 100,
     [switch]$Follow,
+    [string]$Pattern = '',
+    [string]$LogFile = '',
+    [int]$ContextLines = 2,
+    [int]$MaxMatches = 100,
     [string]$BackupFile = '',
     [int]$Duration = 30,
     [ValidateSet('profile', 'default')]
@@ -65,6 +79,7 @@ param(
     [string]$OutDir = '',
     [switch]$PullJfr,
     [switch]$NoCpuTime,
+    [switch]$ConfirmProdWrite,
     [switch]$DryRun
 )
 
@@ -74,24 +89,36 @@ $ErrorActionPreference = 'Stop'
 $OpsRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib\DeployCommon.psm1') -Force
 
+if ($Action -eq 'list-envs') {
+    $envs = Get-DeployEnvList -OpsRoot $OpsRoot
+    if ($envs.Count -eq 0) {
+        Write-OpsLog -Level 'WARN' -Message "未在 $OpsRoot\deploy\envs 下找到任何环境配置（*.psd1）"
+        exit 0
+    }
+    Write-OpsLog -Level 'STEP' -Message "========== 可用环境清单 ($($envs.Count)) =========="
+    foreach ($e in $envs) {
+        $tagLabel = if ($e.IsProduction) { 'PRODUCTION' } else { 'NON-PROD' }
+        $aliasText = if ($e.Aliases.Count -gt 0) { " | 别名: $($e.Aliases -join ', ')" } else { '' }
+        Write-Host ("- {0} [{1}] ({2}, {3}){4}" -f $e.EnvName, $e.DisplayName, $tagLabel, $e.SourceType, $aliasText) -ForegroundColor Cyan
+        if ($e.Roles.Count -eq 0) {
+            Write-Host "    (未配置任何节点)" -ForegroundColor DarkGray
+        } else {
+            foreach ($rk in $e.Roles.Keys) {
+                $nodeList = @($e.Roles[$rk]) -join ', '
+                Write-Host ("    {0,-12}: {1}" -f $rk, $nodeList) -ForegroundColor Gray
+            }
+        }
+    }
+    exit 0
+}
+
+if ([string]::IsNullOrWhiteSpace($Env)) {
+    throw "必须显式指定 -Env（禁止默认猜测环境）。请先运行: .\deploy\deploy.ps1 -Action list-envs"
+}
+
 $profile = Get-DeployProfile -OpsRoot $OpsRoot -EnvName $Env
 $remoteOps = $profile.RemoteOpsRoot
 $remoteBin = "$remoteOps/bin"
-
-# 生产环境安全拦截：禁止对生产执行压测/高开销采样；对变更动作强制人工确认
-if ($profile.IsProduction -and -not $DryRun) {
-    if ($Action -in @('profile', 'vthreads', 'heap-histo')) {
-        throw "安全拦截：禁止通过自动化 deploy.ps1 对生产环境 [$Env] 执行 [$Action] 性能采样"
-    }
-    if ($Action -in @('deploy', 'stop', 'restart', 'rollback', 'mw-stop', 'mw-restart')) {
-        Write-OpsLog -Level 'WARN' -Message "即将对生产环境 [$Env] 执行 [$Action] (Service=$Service, Component=$Component)"
-        $answer = Read-Host "请输入环境名 '$Env' 确认继续"
-        if ($answer -ne $Env) {
-            Write-OpsLog -Level 'WARN' -Message "已取消操作"
-            exit 1
-        }
-    }
-}
 
 function Get-TargetServiceList {
     param([string]$Svc)
@@ -102,6 +129,128 @@ function Get-TargetServiceList {
     return @($norm)
 }
 
+function Get-TargetRoleList {
+    param(
+        [string]$RequestedRole,
+        [string[]]$DefaultRoles
+    )
+    if ([string]::IsNullOrWhiteSpace($RequestedRole) -or $RequestedRole -ieq 'all') {
+        return $DefaultRoles
+    }
+    return @($RequestedRole.ToLowerInvariant())
+}
+
+function Get-MiddlewareTargetNodes {
+    param(
+        [ValidateSet('ro', 'rw')][string]$Access,
+        [switch]$AllowImplicitMulti
+    )
+    $mwNodes = Resolve-NodeProfiles -Profile $profile -Role 'middleware' -Access $Access -Node $Node -AllowImplicitMulti:$AllowImplicitMulti
+    if ($mwNodes.Count -gt 0) {
+        return ,@($mwNodes)
+    }
+    $fallbackNodes = Resolve-NodeProfiles -Profile $profile -Role 'gameserver' -Access $Access -Node $Node -AllowImplicitMulti:$AllowImplicitMulti
+    if ($fallbackNodes.Count -eq 0) {
+        throw "环境 [$Env] 未配置 middleware 或 gameserver 节点，无法执行中间件操作"
+    }
+    return ,@($fallbackNodes)
+}
+
+function Get-LogQueryTargetNodes {
+    $logNodes = Resolve-NodeProfiles -Profile $profile -Role 'logserver' -Access 'ro' -Node $Node -AllowImplicitMulti
+    if ($logNodes.Count -gt 0) {
+        return ,@($logNodes)
+    }
+    $normSvc = Resolve-NormalizedService -Service $Service
+    if ($normSvc -eq 'all') { $normSvc = 'gameserver' }
+    Write-OpsLog -Level 'INFO' -Message "环境 [$Env] 未配置独立 logserver，回退至 [$normSvc] 节点只读查询日志"
+    $svcNodes = Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'ro' -Node $Node -AllowImplicitMulti
+    foreach ($np in $svcNodes) {
+        if (-not $np.ContainsKey('LogRoot') -or [string]::IsNullOrWhiteSpace([string]$np['LogRoot'])) {
+            $np['LogRoot'] = "$($np['RemoteBaseDir'])/game/$normSvc/logs"
+        }
+    }
+    return ,@($svcNodes)
+}
+
+function Format-NodeBanner {
+    param([hashtable]$NodeProfile)
+    $covered = if ($NodeProfile.ContainsKey('CoveredRoles') -and $NodeProfile['CoveredRoles']) {
+        (@($NodeProfile['CoveredRoles']) -join '+')
+    } else {
+        $NodeProfile['NodeRole']
+    }
+    return "$($NodeProfile['NodeId']) [$covered] ($(Get-SshTarget -Profile $NodeProfile), $($NodeProfile['AccessMode']))"
+}
+
+function Resolve-ActionTargetPreview {
+    switch ($Action) {
+        'sync-ops' {
+            $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
+            $allowMulti = ([string]::IsNullOrWhiteSpace($Role) -or $Role -ieq 'all')
+            return ,@(Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti:$allowMulti)
+        }
+        'deploy-agent' {
+            $normSvc = Resolve-NormalizedService -Service $Service
+            if ($normSvc -eq 'all') { throw "deploy-agent 请指定单个服务名（gameserver|crossserver|loginserver）" }
+            return ,@(Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'rw' -Node $Node)
+        }
+        'deploy' {
+            $services = Get-TargetServiceList -Svc $Service
+            $allTargets = @()
+            foreach ($svc in $services) {
+                $allTargets += Resolve-NodeProfiles -Profile $profile -Role $svc -Access 'rw' -Node $Node
+            }
+            return ,@($allTargets)
+        }
+        { $_ -in @('start', 'stop', 'restart') } {
+            $services = Get-TargetServiceList -Svc $Service
+            $allTargets = @()
+            foreach ($svc in $services) {
+                $allTargets += Resolve-NodeProfiles -Profile $profile -Role $svc -Access 'rw' -Node $Node
+            }
+            return ,@($allTargets)
+        }
+        'rollback' {
+            $normSvc = Resolve-NormalizedService -Service $Service
+            if ($normSvc -eq 'all') { throw "rollback 请指定单个服务名（gameserver|crossserver|loginserver）" }
+            return ,@(Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'rw' -Node $Node)
+        }
+        { $_ -in @('mw-start', 'mw-stop', 'mw-restart') } {
+            return ,@(Get-MiddlewareTargetNodes -Access 'rw')
+        }
+        default {
+            return ,@(@())
+        }
+    }
+}
+
+# 生产环境安全拦截：禁止对生产执行压测/高开销采样；禁止非交互式写操作
+$useInteractiveSsh = $false
+$writeActions = @('sync-ops', 'deploy', 'deploy-agent', 'start', 'stop', 'restart', 'rollback', 'mw-start', 'mw-stop', 'mw-restart')
+if ($profile.IsProduction -and -not $DryRun) {
+    if ($Action -in @('profile', 'vthreads', 'heap-histo')) {
+        throw "安全拦截：禁止通过自动化 deploy.ps1 对生产环境 [$Env] 执行 [$Action] 性能采样"
+    }
+    if ($Action -in $writeActions) {
+        if (-not $ConfirmProdWrite -or -not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+            throw "安全拦截：生产环境 [$Env] 禁止非人工交互执行写操作 [$Action]。请先加 -DryRun 预览命令，并由人工在交互式终端携带 -ConfirmProdWrite 执行。"
+        }
+        $previewTargets = Resolve-ActionTargetPreview
+        Write-OpsLog -Level 'WARN' -Message "即将对生产环境 [$Env] 执行写操作 [$Action]："
+        foreach ($pt in $previewTargets) {
+            Write-Host "  -> $(Format-NodeBanner -NodeProfile $pt)" -ForegroundColor Yellow
+        }
+        $answer = Read-Host "请输入环境名 '$Env' 确认继续"
+        if ($answer -ne $Env) {
+            Write-OpsLog -Level 'WARN' -Message "已取消操作"
+            exit 1
+        }
+        # 人工确认后允许 OpenSSH 交互输入高权限 rw 私钥 passphrase
+        $useInteractiveSsh = $true
+    }
+}
+
 switch ($Action) {
     'doctor' {
         Write-OpsLog -Level 'STEP' -Message "========== 本地环境体检 (Env=$Env) =========="
@@ -110,7 +259,6 @@ switch ($Action) {
         Write-OpsLog -Level 'INFO' -Message "MetaFolderPath : $($profile.MetaFolderPath) (Exists=$(Test-Path $profile.MetaFolderPath))"
         Write-OpsLog -Level 'INFO' -Message "JavaHome       : $($profile.JavaHome) (Exists=$(Test-Path (Join-Path $profile.JavaHome 'bin\java.exe')))"
         Write-OpsLog -Level 'INFO' -Message "MavenBin       : $($profile.MavenBin) (Exists=$(Test-Path $profile.MavenBin))"
-        Write-OpsLog -Level 'INFO' -Message "SSH Target     : $(Get-SshTarget -Profile $profile):$($profile.SshPort)"
         foreach ($cmd in @('ssh', 'scp', 'tar', 'git')) {
             $found = Get-Command $cmd -ErrorAction SilentlyContinue
             if ($found) {
@@ -120,13 +268,38 @@ switch ($Action) {
             }
         }
 
-        Write-OpsLog -Level 'STEP' -Message "========== 远程宿主机体检 ($(Get-SshTarget -Profile $profile)) =========="
-        $remoteCheck = "echo `"Host: `$(hostname) | User: `$(id -un) | Kernel: `$(uname -r)`"; df -h /server 2>/dev/null || df -h /; if [ -x '$remoteBin/middleware.sh' ]; then '$remoteBin/middleware.sh' all doctor --env '$Env' || true; '$remoteBin/serverctl.sh' all status --env '$Env' || true; else echo '[WARN] 远程尚未同步 game-ops ($remoteOps)，请先执行: deploy.ps1 -Env $Env -Action sync-ops'; fi"
-        Invoke-RemoteSsh -Profile $profile -Command $remoteCheck -DryRun:$DryRun -AllowFailure
+        $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver', 'logserver', 'loadgen', 'middleware')
+        $targets = Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'ro' -Node $Node -AllowImplicitMulti
+        if ($targets.Count -eq 0) {
+            throw "环境 [$Env] 未找到任何可体检的目标节点"
+        }
+
+        foreach ($np in $targets) {
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $covered = @($np['CoveredRoles'])
+            $isBizHost = [bool]($covered | Where-Object { $_ -in @('loginserver', 'gameserver', 'crossserver', 'middleware') })
+            Write-OpsLog -Level 'STEP' -Message "========== 远程宿主机体检: $(Format-NodeBanner -NodeProfile $np) =========="
+            if ($isBizHost) {
+                $remoteCheck = "echo `"Host: `$(hostname) | User: `$(id -un) | Kernel: `$(uname -r)`"; df -h '$($np['RemoteBaseDir'])' 2>/dev/null || df -h /; if [ -x '$nodeRemoteBin/middleware.sh' ]; then '$nodeRemoteBin/middleware.sh' all doctor --env '$Env' || true; '$nodeRemoteBin/serverctl.sh' all status --env '$Env' || true; else echo '[WARN] 远程尚未同步 game-ops ($($np['RemoteOpsRoot'])) 或当前账号无执行权限'; fi"
+            } else {
+                $checkDir = if ($np.ContainsKey('LogRoot') -and $np['LogRoot']) { [string]$np['LogRoot'] } else { [string]$np['RemoteBaseDir'] }
+                $remoteCheck = "echo `"Host: `$(hostname) | User: `$(id -un) | Kernel: `$(uname -r)`"; df -h '$checkDir' 2>/dev/null || df -h /; ls -ld '$checkDir' 2>/dev/null || echo '[WARN] 目录不存在或无访问权限: $checkDir'"
+            }
+            Invoke-RemoteSsh -Profile $np -Command $remoteCheck -DryRun:$DryRun -AllowFailure
+        }
     }
 
     'sync-ops' {
-        Sync-OpsToRemote -OpsRoot $OpsRoot -Profile $profile -DryRun:$DryRun
+        $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
+        $allowMulti = ([string]::IsNullOrWhiteSpace($Role) -or $Role -ieq 'all')
+        $targets = Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti:$allowMulti
+        if ($targets.Count -eq 0) {
+            throw "环境 [$Env] 未找到任何可同步的目标节点"
+        }
+        foreach ($np in $targets) {
+            Write-OpsLog -Level 'STEP' -Message "同步至节点: $(Format-NodeBanner -NodeProfile $np)"
+            Sync-OpsToRemote -OpsRoot $OpsRoot -Profile $np -Interactive:$useInteractiveSsh -DryRun:$DryRun
+        }
     }
 
     'build' {
@@ -135,6 +308,13 @@ switch ($Action) {
     }
 
     'deploy-agent' {
+        $normSvc = Resolve-NormalizedService -Service $Service
+        if ($normSvc -eq 'all') { throw "deploy-agent 请指定单个服务名（gameserver|crossserver|loginserver）" }
+        $targets = Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'rw' -Node $Node
+        if ($targets.Count -eq 0) {
+            throw "环境 [$Env] 未配置角色 [$normSvc] 的目标节点"
+        }
+
         $agentJar = Join-Path $profile.GameRepoPath 'hotupdate-agent\target\hotupdate-1.0.jar'
         if (-not $SkipBuild) {
             Write-OpsLog -Level 'STEP' -Message "编译 hotupdate-agent 模块..."
@@ -147,16 +327,32 @@ switch ($Action) {
                 } finally { Pop-Location }
             }
         }
-        Invoke-RemoteSsh -Profile $profile -Command "mkdir -p '$($profile.RemoteAgentDir)'" -DryRun:$DryRun
-        Invoke-RemoteScp -Profile $profile -LocalPath $agentJar -RemotePath "$($profile.RemoteAgentDir)/hotupdate-1.0.jar" -DryRun:$DryRun
-        Write-OpsLog -Level 'INFO' -Message "hotupdate-1.0.jar 已部署至 $($profile.RemoteAgentDir)/hotupdate-1.0.jar"
+        foreach ($np in $targets) {
+            Write-OpsLog -Level 'STEP' -Message "上传 hotupdate-1.0.jar -> $(Format-NodeBanner -NodeProfile $np)"
+            Invoke-RemoteSsh -Profile $np -Command "mkdir -p '$($np['RemoteAgentDir'])'" -Interactive:$useInteractiveSsh -DryRun:$DryRun
+            Invoke-RemoteScp -Profile $np -LocalPath $agentJar -RemotePath "$($np['RemoteAgentDir'])/hotupdate-1.0.jar" -Interactive:$useInteractiveSsh -DryRun:$DryRun
+            Write-OpsLog -Level 'INFO' -Message "hotupdate-1.0.jar 已部署至 $($np['RemoteAgentDir'])/hotupdate-1.0.jar"
+        }
     }
 
     'deploy' {
         $services = Get-TargetServiceList -Svc $Service
 
+        # 提前解析所有目标节点（避免编完包才发现缺 -Node 或节点不存在）
+        $serviceTargets = [ordered]@{}
+        foreach ($svc in $services) {
+            $nodes = Resolve-NodeProfiles -Profile $profile -Role $svc -Access 'rw' -Node $Node
+            if ($nodes.Count -eq 0) {
+                throw "环境 [$Env] 未配置服务 [$svc] 的目标节点"
+            }
+            $serviceTargets[$svc] = $nodes
+        }
+
         if ($SyncOps) {
-            Sync-OpsToRemote -OpsRoot $OpsRoot -Profile $profile -DryRun:$DryRun
+            $syncTargets = Get-UniqueNodeProfiles -Profile $profile -Roles $services -Access 'rw' -Node $Node -AllowImplicitMulti
+            foreach ($np in $syncTargets) {
+                Sync-OpsToRemote -OpsRoot $OpsRoot -Profile $np -Interactive:$useInteractiveSsh -DryRun:$DryRun
+            }
         }
 
         if (-not $SkipBuild) {
@@ -169,74 +365,174 @@ switch ($Action) {
         $effectiveCleanLib = $CleanLib -or ($Mode -eq 'full')
 
         foreach ($svc in $services) {
-            Write-OpsLog -Level 'STEP' -Message "========== 部署服务: $svc (Env=$Env, Mode=$Mode) =========="
             $localPkg = Get-LocalArtifactPath -Profile $profile -Service $svc
             $pkgName = Split-Path -Leaf $localPkg
-            $remotePkgDir = "$($profile.RemotePackageDir)/$svc"
-            $remotePkgPath = "$remotePkgDir/$pkgName"
 
-            Invoke-RemoteSsh -Profile $profile -Command "mkdir -p '$remotePkgDir'" -DryRun:$DryRun
-            Invoke-RemoteScp -Profile $profile -LocalPath $localPkg -RemotePath $remotePkgPath -DryRun:$DryRun
+            foreach ($np in $serviceTargets[$svc]) {
+                $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+                $remotePkgDir = "$($np['RemotePackageDir'])/$svc"
+                $remotePkgPath = "$remotePkgDir/$pkgName"
+                Write-OpsLog -Level 'STEP' -Message "========== 部署服务: $svc -> $(Format-NodeBanner -NodeProfile $np) (Mode=$Mode) =========="
 
-            $relFlags = @($svc, '--env', $Env, '--package', "'$remotePkgPath'")
-            if ($effectiveCleanLib) { $relFlags += '--clean-lib' }
-            if ($RunSql)            { $relFlags += '--run-sql' }
-            if ($NoBackup)          { $relFlags += '--no-backup' }
-            if ($SkipStart)         { $relFlags += '--skip-start' }
-            if ($ForceStop)         { $relFlags += '--force-stop' }
+                Invoke-RemoteSsh -Profile $np -Command "mkdir -p '$remotePkgDir'" -Interactive:$useInteractiveSsh -DryRun:$DryRun
+                Invoke-RemoteScp -Profile $np -LocalPath $localPkg -RemotePath $remotePkgPath -Interactive:$useInteractiveSsh -DryRun:$DryRun
 
-            $cmd = "bash '$remoteBin/release.sh' $($relFlags -join ' ')"
-            Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun
+                $relFlags = @($svc, '--env', $Env, '--package', "'$remotePkgPath'")
+                if ($effectiveCleanLib) { $relFlags += '--clean-lib' }
+                if ($RunSql)            { $relFlags += '--run-sql' }
+                if ($NoBackup)          { $relFlags += '--no-backup' }
+                if ($SkipStart)         { $relFlags += '--skip-start' }
+                if ($ForceStop)         { $relFlags += '--force-stop' }
+
+                $cmd = "bash '$nodeRemoteBin/release.sh' $($relFlags -join ' ')"
+                Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun
+            }
         }
 
         Write-OpsLog -Level 'INFO' -Message "所有目标服务部署完成: $($services -join ', ')"
     }
 
-    { $_ -in @('start', 'stop', 'restart', 'status', 'health', 'logs') } {
-        $normSvc = Resolve-NormalizedService -Service $Service
-        $flags = @($normSvc, $Action, '--env', $Env)
-        if ($ForceStop -and $Action -in @('stop', 'restart')) { $flags += '--force' }
-        if ($Action -eq 'logs') {
-            $flags += @('--lines', "$Lines")
-            if ($Follow) { $flags += '--follow' }
+    { $_ -in @('start', 'stop', 'restart') } {
+        $services = Get-TargetServiceList -Svc $Service
+        foreach ($svc in $services) {
+            $targets = Resolve-NodeProfiles -Profile $profile -Role $svc -Access 'rw' -Node $Node
+            if ($targets.Count -eq 0) {
+                throw "环境 [$Env] 未配置服务 [$svc] 的目标节点"
+            }
+            foreach ($np in $targets) {
+                $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+                $flags = @($svc, $Action, '--env', $Env)
+                if ($ForceStop -and $Action -in @('stop', 'restart')) { $flags += '--force' }
+                $cmd = "bash '$nodeRemoteBin/serverctl.sh' $($flags -join ' ')"
+                Write-OpsLog -Level 'STEP' -Message "执行 [$Action] $svc -> $(Format-NodeBanner -NodeProfile $np)"
+                Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun
+            }
         }
-        $cmd = "bash '$remoteBin/serverctl.sh' $($flags -join ' ')"
-        $allowFail = ($Action -eq 'status')
-        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun -AllowFailure:$allowFail
+    }
+
+    { $_ -in @('status', 'health', 'logs') } {
+        $services = Get-TargetServiceList -Svc $Service
+        if ($Action -eq 'logs' -and $Follow -and $services.Count -gt 1) {
+            throw "logs -Follow 请指定单个服务名（gameserver|crossserver|loginserver）"
+        }
+        foreach ($svc in $services) {
+            $allowMulti = -not ($Action -eq 'logs' -and $Follow)
+            $targets = Resolve-NodeProfiles -Profile $profile -Role $svc -Access 'ro' -Node $Node -AllowImplicitMulti:$allowMulti
+            if ($targets.Count -eq 0) {
+                throw "环境 [$Env] 未配置服务 [$svc] 的目标节点"
+            }
+            foreach ($np in $targets) {
+                $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+                $flags = @($svc, $Action, '--env', $Env)
+                if ($Action -eq 'logs') {
+                    $flags += @('--lines', "$Lines")
+                    if ($Follow) { $flags += '--follow' }
+                }
+                $cmd = "bash '$nodeRemoteBin/serverctl.sh' $($flags -join ' ')"
+                $allowFail = ($Action -eq 'status')
+                Write-OpsLog -Level 'STEP' -Message "查询 [$Action] $svc -> $(Format-NodeBanner -NodeProfile $np)"
+                Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun -AllowFailure:$allowFail
+            }
+        }
+    }
+
+    'log-query' {
+        if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
+            if ($LogFile -match '\.\.' -or $LogFile -notmatch '^[A-Za-z0-9._/*-]+$') {
+                throw "非法 -LogFile 参数 [$LogFile]：不允许 '..' 或特殊字符，仅允许相对文件名/通配符（如 error.log 或 game-*.log）"
+            }
+        }
+        $safeLines = [Math]::Max(1, [Math]::Min($Lines, 2000))
+        $safeCtx = [Math]::Max(0, [Math]::Min($ContextLines, 20))
+        $safeMax = [Math]::Max(1, [Math]::Min($MaxMatches, 2000))
+
+        $targets = Get-LogQueryTargetNodes
+        if ($targets.Count -eq 0) {
+            throw "环境 [$Env] 未找到可用于日志查询的节点"
+        }
+
+        foreach ($np in $targets) {
+            $logRoot = if ($np.ContainsKey('LogRoot') -and -not [string]::IsNullOrWhiteSpace([string]$np['LogRoot'])) {
+                [string]$np['LogRoot']
+            } else {
+                "$($np['RemoteBaseDir'])/log"
+            }
+            $qRoot = ConvertTo-BashSingleQuoted -Value $logRoot
+            $nameExpr = if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
+                $qName = ConvertTo-BashSingleQuoted -Value $LogFile
+                "-name $qName"
+            } else {
+                "-name '*.log'"
+            }
+
+            if (-not [string]::IsNullOrWhiteSpace($Pattern)) {
+                $qPattern = ConvertTo-BashSingleQuoted -Value $Pattern
+                $remoteCmd = "if [ ! -d $qRoot ]; then echo '[WARN] 日志目录不存在: $logRoot'; exit 1; fi; files=`$(find $qRoot -maxdepth 3 -type f $nameExpr -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 10 | cut -d' ' -f2-); if [ -z `"`$files`" ]; then echo '[WARN] 未找到匹配日志文件'; exit 0; fi; echo `"`$files`" | xargs -r grep -n -E -H -C $safeCtx -- $qPattern 2>/dev/null | tail -n $safeMax"
+            } else {
+                $remoteCmd = "if [ ! -d $qRoot ]; then echo '[WARN] 日志目录不存在: $logRoot'; exit 1; fi; target=`$(find $qRoot -maxdepth 3 -type f $nameExpr -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-); if [ -z `"`$target`" ]; then echo '[WARN] 未找到匹配日志文件'; exit 0; fi; echo `"[FILE] `$target`"; tail -n $safeLines -- `"`$target`""
+            }
+
+            Write-OpsLog -Level 'STEP' -Message "只读日志查询 -> $(Format-NodeBanner -NodeProfile $np) | Dir=$logRoot"
+            Invoke-RemoteSsh -Profile $np -Command $remoteCmd -DryRun:$DryRun -AllowFailure
+        }
     }
 
     'list-backups' {
-        $normSvc = Resolve-NormalizedService -Service $Service
-        Invoke-RemoteSsh -Profile $profile -Command "bash '$remoteBin/restore.sh' $normSvc --env $Env --list" -DryRun:$DryRun
+        $services = Get-TargetServiceList -Svc $Service
+        foreach ($svc in $services) {
+            $targets = Resolve-NodeProfiles -Profile $profile -Role $svc -Access 'ro' -Node $Node -AllowImplicitMulti
+            if ($targets.Count -eq 0) {
+                throw "环境 [$Env] 未配置服务 [$svc] 的目标节点"
+            }
+            foreach ($np in $targets) {
+                $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+                Write-OpsLog -Level 'STEP' -Message "列出备份 [$svc] -> $(Format-NodeBanner -NodeProfile $np)"
+                Invoke-RemoteSsh -Profile $np -Command "bash '$nodeRemoteBin/restore.sh' $svc --env $Env --list" -DryRun:$DryRun
+            }
+        }
     }
 
     'rollback' {
         $normSvc = Resolve-NormalizedService -Service $Service
         if ($normSvc -eq 'all') { throw "rollback 请指定单个服务名（gameserver|crossserver|loginserver）" }
-        $flags = @($normSvc, '--env', $Env, '--yes', '--start')
-        if (-not [string]::IsNullOrWhiteSpace($BackupFile)) {
-            $flags += @('--file', "'$BackupFile'")
+        $targets = Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'rw' -Node $Node
+        if ($targets.Count -eq 0) {
+            throw "环境 [$Env] 未配置服务 [$normSvc] 的目标节点"
         }
-        Invoke-RemoteSsh -Profile $profile -Command "bash '$remoteBin/restore.sh' $($flags -join ' ')" -DryRun:$DryRun
+        foreach ($np in $targets) {
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $flags = @($normSvc, '--env', $Env, '--yes', '--start')
+            if (-not [string]::IsNullOrWhiteSpace($BackupFile)) {
+                $flags += @('--file', "'$BackupFile'")
+            }
+            Write-OpsLog -Level 'STEP' -Message "回滚服务 [$normSvc] -> $(Format-NodeBanner -NodeProfile $np)"
+            Invoke-RemoteSsh -Profile $np -Command "bash '$nodeRemoteBin/restore.sh' $($flags -join ' ')" -Interactive:$useInteractiveSsh -DryRun:$DryRun
+        }
     }
 
     'profile' {
         $normSvc = Resolve-NormalizedService -Service $Service
         if ($normSvc -eq 'all') { throw "profile 请指定单个服务名（gameserver|crossserver|loginserver）" }
+        $targets = Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'rw' -Node $Node
+        if ($targets.Count -ne 1) {
+            throw "profile 采样一次只能针对 1 台节点（当前匹配 $($targets.Count) 台），请显式指定单个 -Node"
+        }
+        $np = $targets[0]
+        $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
 
         $flags = @($normSvc, 'capture', '--env', $Env, '--duration', "$Duration", '--settings', $ProfileSettings)
         if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', "'$Tag'") }
         if (-not [string]::IsNullOrWhiteSpace($MethodTiming)) { $flags += @('--method-timing', "'$MethodTiming'") }
         if ($NoCpuTime) { $flags += '--no-cpu-time' }
 
-        $cmd = "bash '$remoteBin/profile.sh' $($flags -join ' ')"
+        $cmd = "bash '$nodeRemoteBin/profile.sh' $($flags -join ' ')"
         if ($DryRun) {
-            Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun
+            Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun
             break
         }
 
-        Write-OpsLog -Level 'STEP' -Message "启动远程性能采样: Service=$normSvc, Env=$Env, Duration=${Duration}s, Settings=$ProfileSettings"
-        $linesOut = Invoke-RemoteSshCapture -Profile $profile -Command $cmd
+        Write-OpsLog -Level 'STEP' -Message "启动远程性能采样: $(Format-NodeBanner -NodeProfile $np), Duration=${Duration}s, Settings=$ProfileSettings"
+        $linesOut = Invoke-RemoteSshCapture -Profile $np -Command $cmd
         foreach ($ln in $linesOut) { Write-Host $ln }
 
         $remoteDirLine = $linesOut | Where-Object { $_ -like 'PROFILE_DIR=*' } | Select-Object -Last 1
@@ -250,12 +546,12 @@ switch ($Action) {
             }
             New-Item -ItemType Directory -Force -Path $localOut | Out-Null
             Write-OpsLog -Level 'INFO' -Message "拉取采样摘要 -> $localOut"
-            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/summary.json" -LocalPath (Join-Path $localOut 'summary.json') -AllowFailure
-            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/SUMMARY.md" -LocalPath (Join-Path $localOut 'SUMMARY.md') -AllowFailure
+            Invoke-RemoteScpDownload -Profile $np -RemotePath "$remoteProfDir/summary.json" -LocalPath (Join-Path $localOut 'summary.json') -AllowFailure
+            Invoke-RemoteScpDownload -Profile $np -RemotePath "$remoteProfDir/SUMMARY.md" -LocalPath (Join-Path $localOut 'SUMMARY.md') -AllowFailure
             if ($PullJfr) {
-                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/recording.jfr" -LocalPath (Join-Path $localOut 'recording.jfr') -AllowFailure
-                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/vthreads-mid.json" -LocalPath (Join-Path $localOut 'vthreads-mid.json') -AllowFailure
-                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$remoteProfDir/vthreads-end.json" -LocalPath (Join-Path $localOut 'vthreads-end.json') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $np -RemotePath "$remoteProfDir/recording.jfr" -LocalPath (Join-Path $localOut 'recording.jfr') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $np -RemotePath "$remoteProfDir/vthreads-mid.json" -LocalPath (Join-Path $localOut 'vthreads-mid.json') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $np -RemotePath "$remoteProfDir/vthreads-end.json" -LocalPath (Join-Path $localOut 'vthreads-end.json') -AllowFailure
             }
             Write-Output "LOCAL_PROFILE_DIR=$localOut"
         }
@@ -264,30 +560,51 @@ switch ($Action) {
     'vthreads' {
         $normSvc = Resolve-NormalizedService -Service $Service
         if ($normSvc -eq 'all') { throw "vthreads 请指定单个服务名（gameserver|crossserver|loginserver）" }
-        $flags = @($normSvc, 'vthreads', '--env', $Env)
-        if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', "'$Tag'") }
-        $cmd = "bash '$remoteBin/profile.sh' $($flags -join ' ')"
-        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun
+        $targets = Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'rw' -Node $Node
+        if ($targets.Count -eq 0) { throw "环境 [$Env] 未配置服务 [$normSvc] 的目标节点" }
+        foreach ($np in $targets) {
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $flags = @($normSvc, 'vthreads', '--env', $Env)
+            if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', "'$Tag'") }
+            $cmd = "bash '$nodeRemoteBin/profile.sh' $($flags -join ' ')"
+            Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun
+        }
     }
 
     'heap-histo' {
         $normSvc = Resolve-NormalizedService -Service $Service
         if ($normSvc -eq 'all') { throw "heap-histo 请指定单个服务名（gameserver|crossserver|loginserver）" }
-        $cmd = "bash '$remoteBin/profile.sh' $normSvc heap-histo --env $Env"
-        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun
+        $targets = Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'rw' -Node $Node
+        if ($targets.Count -eq 0) { throw "环境 [$Env] 未配置服务 [$normSvc] 的目标节点" }
+        foreach ($np in $targets) {
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $cmd = "bash '$nodeRemoteBin/profile.sh' $normSvc heap-histo --env $Env"
+            Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun
+        }
     }
 
     'profile-list' {
         $normSvc = Resolve-NormalizedService -Service $Service
         if ($normSvc -eq 'all') { throw "profile-list 请指定单个服务名（gameserver|crossserver|loginserver）" }
-        $cmd = "bash '$remoteBin/profile.sh' $normSvc list --env $Env"
-        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun
+        $targets = Resolve-NodeProfiles -Profile $profile -Role $normSvc -Access 'ro' -Node $Node -AllowImplicitMulti
+        if ($targets.Count -eq 0) { throw "环境 [$Env] 未配置服务 [$normSvc] 的目标节点" }
+        foreach ($np in $targets) {
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $cmd = "bash '$nodeRemoteBin/profile.sh' $normSvc list --env $Env"
+            Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun
+        }
     }
 
     { $_ -like 'mw-*' } {
         $mwAction = $Action.Substring(3)
-        $cmd = "bash '$remoteBin/middleware.sh' $Component $mwAction --env $Env"
-        $allowFail = ($mwAction -in @('status', 'doctor'))
-        Invoke-RemoteSsh -Profile $profile -Command $cmd -DryRun:$DryRun -AllowFailure:$allowFail
+        $isReadOnlyMw = ($mwAction -in @('status', 'doctor'))
+        $access = if ($isReadOnlyMw) { 'ro' } else { 'rw' }
+        $targets = Get-MiddlewareTargetNodes -Access $access -AllowImplicitMulti:$isReadOnlyMw
+        foreach ($np in $targets) {
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $cmd = "bash '$nodeRemoteBin/middleware.sh' $Component $mwAction --env $Env"
+            Write-OpsLog -Level 'STEP' -Message "中间件 [$mwAction] ($Component) -> $(Format-NodeBanner -NodeProfile $np)"
+            Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun -AllowFailure:$isReadOnlyMw
+        }
     }
 }

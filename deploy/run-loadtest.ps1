@@ -97,7 +97,7 @@ Import-Module (Join-Path $PSScriptRoot 'lib\DeployCommon.psm1') -Force
 $profile = Get-DeployProfile -OpsRoot $OpsRoot -EnvName $Env
 
 # 红线：压测脚本严禁指向生产环境
-if ($profile.IsProduction -or $Env -ieq 'prod') {
+if ($profile.IsProduction -or ($Env -like 'prod*')) {
     throw "安全拦截：严禁对生产环境 [$Env] 运行压测！"
 }
 
@@ -106,27 +106,35 @@ if ([string]::IsNullOrWhiteSpace($repo) -or -not (Test-Path (Join-Path $repo 'po
     throw "未找到游戏服务端代码仓库 (GameRepoPath=$repo)"
 }
 
-$hasLoadGenHost = $profile.ContainsKey('LoadGenSshHost') -and -not [string]::IsNullOrWhiteSpace($profile.LoadGenSshHost)
+$loadGenNodes = Resolve-NodeProfiles -Profile $profile -Role 'loadgen' -Access 'rw'
+$hasLoadGenHost = ($loadGenNodes.Count -gt 0)
 $effectiveRunnerMode = if ($RunnerMode -eq 'auto') {
     if ($hasLoadGenHost) { 'remote' } else { 'local' }
 } else {
     $RunnerMode
 }
 if ($effectiveRunnerMode -eq 'remote' -and -not $hasLoadGenHost) {
-    throw "当前环境配置 ($Env.psd1) 未配置 LoadGenSshHost，无法使用 -RunnerMode remote"
+    throw "当前环境配置 ($Env.psd1) 未配置 LoadGenSshHost 或 Nodes.loadgen，无法使用 -RunnerMode remote"
 }
 
 $loadGenProfile = $null
 if ($effectiveRunnerMode -eq 'remote') {
+    $lgNode = $loadGenNodes[0]
     $loadGenProfile = @{
-        SshUser       = if ($profile.ContainsKey('LoadGenSshUser') -and $profile.LoadGenSshUser) { $profile.LoadGenSshUser } else { 'server' }
-        SshHost       = $profile.LoadGenSshHost
-        SshPort       = if ($profile.ContainsKey('LoadGenSshPort') -and $profile.LoadGenSshPort) { $profile.LoadGenSshPort } else { 22 }
-        RemoteBaseDir = if ($profile.ContainsKey('LoadGenRemoteDir') -and $profile.LoadGenRemoteDir) { $profile.LoadGenRemoteDir } else { '/server/stress' }
-        JavaHome      = if ($profile.ContainsKey('LoadGenJavaHome') -and $profile.LoadGenJavaHome) { $profile.LoadGenJavaHome } else { '/server/jdk25' }
-        MaxHeapMb     = if ($ClientXmxMb -gt 0) { $ClientXmxMb } elseif ($profile.ContainsKey('LoadGenMaxHeapMb') -and $profile.LoadGenMaxHeapMb) { [int]$profile.LoadGenMaxHeapMb } else { 1280 }
+        SshHost       = $lgNode['SshHost']
+        RemoteBaseDir = if ($lgNode.ContainsKey('RemoteBaseDir') -and $lgNode['RemoteBaseDir']) { $lgNode['RemoteBaseDir'] } else { '/server/stress' }
+        JavaHome      = if ($lgNode.ContainsKey('JavaHome') -and $lgNode['JavaHome']) { $lgNode['JavaHome'] } else { '/server/jdk25' }
+        MaxHeapMb     = if ($ClientXmxMb -gt 0) { $ClientXmxMb } elseif ($lgNode.ContainsKey('MaxHeapMb') -and $lgNode['MaxHeapMb']) { [int]$lgNode['MaxHeapMb'] } else { 1280 }
     }
+    if ($lgNode.ContainsKey('SshUser') -and $lgNode['SshUser']) { $loadGenProfile['SshUser'] = $lgNode['SshUser'] }
+    if ($lgNode.ContainsKey('SshPort') -and $lgNode['SshPort']) { $loadGenProfile['SshPort'] = $lgNode['SshPort'] }
+    if ($lgNode.ContainsKey('ProxyJump') -and $lgNode['ProxyJump']) { $loadGenProfile['ProxyJump'] = $lgNode['ProxyJump'] }
+    if ($lgNode.ContainsKey('SshOptions') -and $lgNode['SshOptions']) { $loadGenProfile['SshOptions'] = $lgNode['SshOptions'] }
 }
+
+$targetRole = if ($ProfileService -ne 'none') { $ProfileService } else { 'gameserver' }
+$targetNodes = Resolve-NodeProfiles -Profile $profile -Role $targetRole -Access 'rw'
+$targetProfile = if ($targetNodes.Count -gt 0) { $targetNodes[0] } else { $profile }
 
 $effectiveLoginUrl = if (-not [string]::IsNullOrWhiteSpace($LoginServerUrl)) {
     $LoginServerUrl.TrimEnd('/')
@@ -310,11 +318,11 @@ $buildFingerprint = "${gitShortHead}+$(if ($gitDiffSha256 -eq 'clean') { 'clean'
 # 1. 可选重启与健康检查
 if ($RestartBeforeRun -and $ProfileService -ne 'none') {
     Write-OpsLog -Level 'STEP' -Message "[1/6] 按对等预热契约重启目标服务 ($ProfileService) 并等待健康检查..."
-    Invoke-RemoteSsh -Profile $profile -Command "bash '$remoteBin/serverctl.sh' '$ProfileService' restart --env '$Env'"
+    Invoke-RemoteSsh -Profile $targetProfile -Command "bash '$remoteBin/serverctl.sh' '$ProfileService' restart --env '$Env'"
 }
 if (-not $SkipHealthCheck) {
     Write-OpsLog -Level 'STEP' -Message "[1/6] 校验 Linux 目标环境服务健康状态..."
-    Invoke-RemoteSsh -Profile $profile -Command "bash '$remoteBin/serverctl.sh' all health --env '$Env'"
+    Invoke-RemoteSsh -Profile $targetProfile -Command "bash '$remoteBin/serverctl.sh' all health --env '$Env'"
 }
 
 # 2. 编译 simulationclient（含兄弟模块最新改动）
@@ -444,16 +452,16 @@ function Invoke-SteadyStateProfiling {
     }
     $profCmd = "bash '$remoteBin/profile.sh' $($profFlags -join ' ')"
     try {
-        $profOut = Invoke-RemoteSshCapture -Profile $profile -Command $profCmd
+        $profOut = Invoke-RemoteSshCapture -Profile $targetProfile -Command $profCmd
         foreach ($ln in $profOut) { Write-Host $ln }
         $dirLine = $profOut | Where-Object { $_ -like 'PROFILE_DIR=*' } | Select-Object -Last 1
         if ($dirLine) {
             $script:remoteProfileDir = $dirLine.Substring('PROFILE_DIR='.Length).Trim()
-            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/summary.json" -LocalPath (Join-Path $profDir 'summary.json') -AllowFailure
-            Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/SUMMARY.md" -LocalPath (Join-Path $profDir 'SUMMARY.md') -AllowFailure
+            Invoke-RemoteScpDownload -Profile $targetProfile -RemotePath "$($script:remoteProfileDir)/summary.json" -LocalPath (Join-Path $profDir 'summary.json') -AllowFailure
+            Invoke-RemoteScpDownload -Profile $targetProfile -RemotePath "$($script:remoteProfileDir)/SUMMARY.md" -LocalPath (Join-Path $profDir 'SUMMARY.md') -AllowFailure
             if ($PullJfr) {
-                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/recording.jfr" -LocalPath (Join-Path $profDir 'recording.jfr') -AllowFailure
-                Invoke-RemoteScpDownload -Profile $profile -RemotePath "$($script:remoteProfileDir)/vthreads-end.json" -LocalPath (Join-Path $profDir 'vthreads-end.json') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $targetProfile -RemotePath "$($script:remoteProfileDir)/recording.jfr" -LocalPath (Join-Path $profDir 'recording.jfr') -AllowFailure
+                Invoke-RemoteScpDownload -Profile $targetProfile -RemotePath "$($script:remoteProfileDir)/vthreads-end.json" -LocalPath (Join-Path $profDir 'vthreads-end.json') -AllowFailure
             }
         }
         $script:profileRan = $true

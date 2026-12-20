@@ -13,6 +13,7 @@
 game-ops/
 ├── .gitattributes                # 强制 Linux *.sh/*.conf 使用 LF，Windows *.bat 使用 CRLF
 ├── .gitignore                    # 忽略本地中间件大目录、secrets.conf、日志与构建产物
+├── AGENTS.md                     # AI 运维路由表、不猜环境铁律与生产安全红线
 ├── lib/                          # Linux Bash 公共库（日志、锁、端口检测、兼容解压、分层配置加载）
 │   ├── common.sh
 │   └── config.sh
@@ -41,7 +42,8 @@ game-ops/
 │   └── shortcuts/                # 双击/命令行快捷 .bat 入口
 ├── docs/                         # 规范与操作手册
 │   ├── directory-spec.md         # Linux /server 标准目录规范
-│   └── deploy-guide.md           # 打包、部署、回滚与中间件操作指南
+│   ├── deploy-guide.md           # 打包、部署、回滚与中间件操作指南
+│   └── multi-env-and-security-guide.md # 多环境多节点拓扑、RO/RW 双密钥物理隔离与跳板机预留
 └── legacy/                       # 整理前的历史脚本归档（已脱敏密码并移除大日志）
 ```
 
@@ -52,6 +54,10 @@ game-ops/
 ### 1. 首次同步脚本并初始化 Linux 宿主机
 
 ```powershell
+# 查看所有可用环境与节点（deploy.ps1 强制显式传入 -Env，禁止默认猜测）
+.\deploy\deploy.ps1 -Action list-envs
+
+# 同步运维脚本到测试服
 .\deploy\deploy.ps1 -Env test -Action sync-ops
 ```
 
@@ -99,6 +105,12 @@ game-ops/
 .\deploy\deploy.ps1 -Env test -Action logs -Service gameserver -Lines 200 -Follow
 .\deploy\deploy.ps1 -Env test -Action list-backups -Service gameserver
 .\deploy\deploy.ps1 -Env test -Action rollback -Service gameserver
+
+# AI 只读日志排查（优先路由到 logserver；无独立日志服时自动回退至对应服务节点）
+.\deploy\deploy.ps1 -Env test -Action log-query -Pattern "ERROR|Exception" -Lines 80
+
+# 生产环境写操作必须由人工在交互式终端显式传 -ConfirmProdWrite 并输入环境名与 rw 私钥 passphrase
+# .\deploy\deploy.ps1 -Env prod-s1 -Action deploy -Service gameserver -Node game-1 -Mode inc -ConfirmProdWrite
 ```
 
 ### 6. 运行时性能采样与压测闭环（仅非生产环境）

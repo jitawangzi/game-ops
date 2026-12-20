@@ -55,7 +55,7 @@ $OpsRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib\DeployCommon.psm1') -Force
 
 $profile = Get-DeployProfile -OpsRoot $OpsRoot -EnvName $Env
-if ($profile.IsProduction -or $Env -ieq 'prod') {
+if ($profile.IsProduction -or ($Env -like 'prod*')) {
     throw "安全拦截：严禁对生产环境 [$Env] 运行阶梯压测！"
 }
 

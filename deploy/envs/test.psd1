@@ -4,7 +4,26 @@
     # 个人本机路径差异可新建 test.local.psd1 覆盖（已被 .gitignore 忽略）
     # ==========================================================================
     EnvName          = 'test'
+    DisplayName      = '内网测试服'
+    Aliases          = @('测试服', '内网测试服', '128')
     IsProduction     = $false
+
+    # 单机测试环境节点拓扑（login/game/cross 合署在 server@test，loadgen 独立在 129）
+    # 后续若拆分为多台测试机，只需把对应角色改为独立 SSH 别名或 @{ Id=...; SshHost=... } 数组
+    Nodes = @{
+        loginserver = @{ Id = 'login-1'; SshHost = 'test'; SshUser = 'server'; SshPort = 22 }
+        gameserver  = @{ Id = 'game-1';  SshHost = 'test'; SshUser = 'server'; SshPort = 22 }
+        crossserver = @{ Id = 'cross-1'; SshHost = 'test'; SshUser = 'server'; SshPort = 22 }
+        loadgen     = @{
+            Id            = 'loadgen-1'
+            SshHost       = '192.168.109.129'
+            SshUser       = 'server'
+            SshPort       = 22
+            RemoteBaseDir = '/server/stress'
+            JavaHome      = '/server/jdk25'
+            MaxHeapMb     = 1280
+        }
+    }
 
     # SSH 连接配置（基于 OpenSSH 免密登录，严禁写入明文密码）
     SshUser          = 'server'
