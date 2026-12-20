@@ -1,0 +1,312 @@
+"""通用、项目无关的只读游戏服务端 Log MCP Server（stdio JSON-RPC 2.0，零第三方依赖）。
+
+环境变量配置:
+  LOG_BACKEND      后端类型，默认 victorialogs（后续可扩展 clickhouse/sls/cls/es）
+  LOG_BACKEND_URL  后端 HTTP 地址，例如 http://192.168.109.130:9428
+  LOG_DEFAULT_ENV  默认环境过滤，例如 test / prod（留空则查询全部环境）
+  LOG_AUTH_HEADER  可选鉴权头，如 "Authorization: Bearer xxx" 或裸 Token
+  LOG_TIMEOUT_SEC  单次 HTTP 查询超时秒数，默认 15
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+# 允许直接通过 `python ops/log-mcp/server.py` 运行
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from backends.base import LogBackend
+from backends.victorialogs import VictoriaLogsBackend
+
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "game-ops-log-mcp", "version": "1.0.0"}
+_MAX_WINDOW_HOURS = 168  # 最多允许单次查询 7 天窗口，防误查拖慢存储
+_MAX_LIMIT = 500
+
+
+def build_backend() -> LogBackend:
+    """根据环境变量创建日志查询后端实例。"""
+    backend_name = os.environ.get("LOG_BACKEND", "victorialogs").strip().lower()
+    base_url = os.environ.get("LOG_BACKEND_URL", "http://127.0.0.1:9428").strip()
+    default_env = os.environ.get("LOG_DEFAULT_ENV", "").strip() or None
+    auth_header = os.environ.get("LOG_AUTH_HEADER", "").strip() or None
+    timeout_sec = int(os.environ.get("LOG_TIMEOUT_SEC", "15"))
+
+    if backend_name == "victorialogs":
+        return VictoriaLogsBackend(
+            base_url=base_url,
+            default_env=default_env,
+            auth_header=auth_header,
+            timeout_sec=timeout_sec,
+        )
+    raise ValueError(
+        f"不支持的 LOG_BACKEND={backend_name!r}，当前已实现: victorialogs"
+    )
+
+
+def _default_window(hours: int = 24) -> tuple[str, str]:
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(hours=hours)
+    return start.isoformat().replace("+00:00", "Z"), now.isoformat().replace("+00:00", "Z")
+
+
+def _clamp_limit(raw_limit: Any, default: int = 100) -> int:
+    try:
+        val = int(raw_limit) if raw_limit is not None else default
+    except (TypeError, ValueError):
+        val = default
+    return max(1, min(val, _MAX_LIMIT))
+
+
+def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple[str, str]:
+    default_start, default_end = _default_window(default_hours)
+    start = str(args.get("start_time") or default_start).strip()
+    end = str(args.get("end_time") or default_end).strip()
+    return start, end
+
+
+TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "log_health",
+        "description": "检查集中日志库连通性，并按 env / service / node_id / log_type 统计当前可查日志流数量。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "env": {"type": "string", "description": "可选环境名，例如 test 或 prod"},
+            },
+        },
+    },
+    {
+        "name": "get_player_timeline",
+        "description": "按时间顺序获取指定玩家跨所有节点（Login/Game/Cross）的结构化日志时间线，可选混排 BI 流水对账。",
+        "inputSchema": {
+            "type": "object",
+            "required": ["player_id"],
+            "properties": {
+                "player_id": {"type": "string", "description": "玩家 ID"},
+                "start_time": {"type": "string", "description": "开始时间（ISO-8601 或 RFC3339，默认近 24h）"},
+                "end_time": {"type": "string", "description": "结束时间（ISO-8601 或 RFC3339，默认当前时间）"},
+                "env": {"type": "string", "description": "可选环境名"},
+                "include_bi": {"type": "boolean", "description": "是否混排 BI 业务流水日志（money/item/recharge 等），默认 false"},
+                "levels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选日志级别过滤，如 [\"WARN\", \"ERROR\"]",
+                },
+                "limit": {"type": "integer", "description": "返回最大条数（默认 100，上限 500）"},
+            },
+        },
+    },
+    {
+        "name": "get_trace_detail",
+        "description": "根据 trace_id 拉取单次请求在所有进程中的完整上下游调用日志。",
+        "inputSchema": {
+            "type": "object",
+            "required": ["trace_id"],
+            "properties": {
+                "trace_id": {"type": "string", "description": "链路追踪 ID"},
+                "start_time": {"type": "string", "description": "可选开始时间"},
+                "end_time": {"type": "string", "description": "可选结束时间"},
+                "env": {"type": "string", "description": "可选环境名"},
+                "limit": {"type": "integer", "description": "返回最大条数（默认 200，上限 500）"},
+            },
+        },
+    },
+    {
+        "name": "search_by_code_anchor",
+        "description": "从源码中的 Logger/类名或关键日志文案反查全服命中日志，适合 AI 读代码后直接搜证据。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "logger_or_class": {"type": "string", "description": "类名或 Logger 片段（正则模糊匹配，如 PlayerHandler 或 MailModule）"},
+                "keyword": {"type": "string", "description": "日志正文关键字"},
+                "start_time": {"type": "string", "description": "开始时间（默认近 24h）"},
+                "end_time": {"type": "string", "description": "结束时间（默认当前时间）"},
+                "env": {"type": "string", "description": "可选环境名"},
+                "level": {"type": "string", "description": "可选级别过滤：INFO / WARN / ERROR"},
+                "server_id": {"type": "string", "description": "可选逻辑区服或节点 ID"},
+                "limit": {"type": "integer", "description": "返回最大条数（默认 100，上限 500）"},
+            },
+        },
+    },
+    {
+        "name": "aggregate_errors",
+        "description": "按 service / node_id / level / logger / err_class 聚合 WARN/ERROR 日志次数与最近出现时间。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "start_time": {"type": "string", "description": "开始时间（默认近 24h）"},
+                "end_time": {"type": "string", "description": "结束时间（默认当前时间）"},
+                "env": {"type": "string", "description": "可选环境名"},
+                "node_id": {"type": "string", "description": "可选物理节点 ID"},
+                "server_id": {"type": "string", "description": "可选逻辑区服 ID"},
+                "limit": {"type": "integer", "description": "返回聚合分组上限（默认 30）"},
+            },
+        },
+    },
+    {
+        "name": "locate_player_nodes",
+        "description": "定位指定玩家在时间窗内活跃过的全部物理节点（node_id）、逻辑区服及首末活跃时间。",
+        "inputSchema": {
+            "type": "object",
+            "required": ["player_id"],
+            "properties": {
+                "player_id": {"type": "string", "description": "玩家 ID"},
+                "start_time": {"type": "string", "description": "开始时间（默认近 24h）"},
+                "end_time": {"type": "string", "description": "结束时间（默认当前时间）"},
+                "env": {"type": "string", "description": "可选环境名"},
+            },
+        },
+    },
+]
+
+
+def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+    """统一分发只读工具调用。"""
+    args = arguments or {}
+    if name == "log_health":
+        return backend.health(env=args.get("env"))
+    if name == "get_player_timeline":
+        player_id = str(args.get("player_id") or "").strip()
+        if not player_id:
+            raise ValueError("缺少必填参数: player_id")
+        start, end = _resolve_time_window(args)
+        return backend.get_player_timeline(
+            player_id=player_id,
+            start_time=start,
+            end_time=end,
+            env=args.get("env"),
+            include_bi=bool(args.get("include_bi", False)),
+            levels=args.get("levels"),
+            limit=_clamp_limit(args.get("limit"), 100),
+        )
+    if name == "get_trace_detail":
+        trace_id = str(args.get("trace_id") or "").strip()
+        if not trace_id:
+            raise ValueError("缺少必填参数: trace_id")
+        start, end = _resolve_time_window(args, default_hours=48)
+        return backend.get_trace_detail(
+            trace_id=trace_id,
+            start_time=start,
+            end_time=end,
+            env=args.get("env"),
+            limit=_clamp_limit(args.get("limit"), 200),
+        )
+    if name == "search_by_code_anchor":
+        start, end = _resolve_time_window(args)
+        return backend.search_by_code_anchor(
+            logger_or_class=args.get("logger_or_class"),
+            keyword=args.get("keyword"),
+            start_time=start,
+            end_time=end,
+            env=args.get("env"),
+            level=args.get("level"),
+            server_id=args.get("server_id"),
+            limit=_clamp_limit(args.get("limit"), 100),
+        )
+    if name == "aggregate_errors":
+        start, end = _resolve_time_window(args)
+        return backend.aggregate_errors(
+            start_time=start,
+            end_time=end,
+            env=args.get("env"),
+            node_id=args.get("node_id"),
+            server_id=args.get("server_id"),
+            limit=_clamp_limit(args.get("limit"), 30),
+        )
+    if name == "locate_player_nodes":
+        player_id = str(args.get("player_id") or "").strip()
+        if not player_id:
+            raise ValueError("缺少必填参数: player_id")
+        start, end = _resolve_time_window(args)
+        return backend.locate_player_nodes(
+            player_id=player_id,
+            start_time=start,
+            end_time=end,
+            env=args.get("env"),
+        )
+    raise ValueError(f"未知工具: {name}")
+
+
+def handle_rpc_request(backend: LogBackend, req: dict[str, Any]) -> dict[str, Any] | None:
+    """处理单条 MCP JSON-RPC 2.0 消息；通知类消息返回 None。"""
+    method = req.get("method")
+    req_id = req.get("id")
+    params = req.get("params") or {}
+
+    # 通知无 id，无需响应
+    if req_id is None:
+        return None
+
+    try:
+        if method == "initialize":
+            result: dict[str, Any] = {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": SERVER_INFO,
+            }
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": TOOL_DEFINITIONS}
+        elif method == "tools/call":
+            tool_name = params.get("name", "")
+            tool_args = params.get("arguments") or {}
+            try:
+                data = call_tool(backend, tool_name, tool_args)
+                result = {
+                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}],
+                    "isError": False,
+                }
+            except Exception as exc:
+                result = {
+                    "content": [{"type": "text", "text": f"工具执行失败: {exc}"}],
+                    "isError": True,
+                }
+        else:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            }
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+    except Exception as exc:
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32603, "message": str(exc)},
+        }
+
+
+def run_stdio_server(backend: LogBackend) -> None:
+    """运行标准 stdio 行分隔 JSON-RPC MCP 服务循环。"""
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as exc:
+            err_resp = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            }
+            sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
+
+        resp = handle_rpc_request(backend, req)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    run_stdio_server(build_backend())

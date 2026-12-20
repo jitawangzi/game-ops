@@ -67,6 +67,7 @@ main() {
     local skip_start="0"
     local force_stop="0"
     local background="0"
+    local sync_log4j2="0"
 
     local orig_args=("$raw_service")
     while [[ $# -gt 0 ]]; do
@@ -78,6 +79,7 @@ main() {
             --no-backup)    no_backup="1"; orig_args+=("$1"); shift ;;
             --skip-start)   skip_start="1"; orig_args+=("$1"); shift ;;
             --force-stop)   force_stop="1"; orig_args+=("$1"); shift ;;
+            --sync-log4j2)  sync_log4j2="1"; orig_args+=("$1"); shift ;;
             --background)   background="1"; shift ;;
             -h|--help)      usage; exit 0 ;;
             *)              die "未知选项: $1" ;;
@@ -167,17 +169,21 @@ main() {
 
     extract_archive "$pkg_path" "$GAME_DIR" || die "解压失败: ${pkg_path}"
 
-    # 补齐环境级/服务级托管配置（如 game.zip 有意排除了 log4j2.xml，首次部署自动从 ops 模板落盘，已有则不覆盖）
-    if [[ ! -f "${GAME_DIR}/log4j2.xml" ]]; then
-        local log4j_tpl=""
-        if [[ -f "${ENV_CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml" ]]; then
-            log4j_tpl="${ENV_CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml"
-        elif [[ -f "${CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml" ]]; then
-            log4j_tpl="${CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml"
-        fi
-        if [[ -n "$log4j_tpl" ]]; then
+    # 补齐环境级/服务级托管配置（默认首次部署自动初始化，显式传 --sync-log4j2 时备份并刷新）
+    local log4j_tpl=""
+    if [[ -f "${ENV_CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml" ]]; then
+        log4j_tpl="${ENV_CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml"
+    elif [[ -f "${CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml" ]]; then
+        log4j_tpl="${CONFIG_DIR}/servers/${SERVER_NAME}-log4j2.xml"
+    fi
+    if [[ -n "$log4j_tpl" ]]; then
+        if [[ ! -f "${GAME_DIR}/log4j2.xml" ]]; then
             cp "$log4j_tpl" "${GAME_DIR}/log4j2.xml"
             log_info "已从运维模板初始化日志配置: ${log4j_tpl} -> ${GAME_DIR}/log4j2.xml"
+        elif [[ "$sync_log4j2" == "1" ]]; then
+            cp "${GAME_DIR}/log4j2.xml" "${GAME_DIR}/log4j2.xml.bak.$(date +%Y%m%d%H%M%S)"
+            cp "$log4j_tpl" "${GAME_DIR}/log4j2.xml"
+            log_info "已按 --sync-log4j2 备份并刷新日志配置: ${log4j_tpl} -> ${GAME_DIR}/log4j2.xml"
         fi
     fi
 

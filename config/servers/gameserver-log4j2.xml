@@ -88,6 +88,7 @@
             <AppenderRef ref="Stdout"/>
             <AppenderRef ref="Warn"/>
             <AppenderRef ref="Error"/>
+            <AppenderRef ref="StructuredJson" level="${sys:STRUCTURED_LOG_LEVEL:-INFO}"/>
         </AsyncRoot>
 
         <AsyncLogger name="System" level="info" includeLocation="false" additivity="true">
@@ -300,6 +301,21 @@
                 <SizeBasedTriggeringPolicy size="1024MB"/>
             </Policies>
             <DefaultRolloverStrategy max="100"/>
+        </RollingRandomAccessFile>
+
+        <RollingRandomAccessFile name="StructuredJson" fileName="${path_system}/app.jsonl"
+                                 filePattern="${path_system}/%d{yyyy-MM-dd}/app.%d{yyyy-MM-dd}-%i.jsonl">
+            <JsonTemplateLayout eventTemplateUri="classpath:log4j2-json-template.json"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy/>
+                <SizeBasedTriggeringPolicy size="256MB"/>
+            </Policies>
+            <DefaultRolloverStrategy max="20">
+                <Delete basePath="${path_system}" maxDepth="2">
+                    <IfFileName glob="*/app.*.jsonl"/>
+                    <IfLastModified age="3d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingRandomAccessFile>
         <RollingRandomAccessFile name="System" fileName="${path_system}/system.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/${file_system}.%d{yyyy-MM-dd}-%i.log">

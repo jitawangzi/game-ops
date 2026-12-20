@@ -1,0 +1,59 @@
+# game-ops 通用只读 Log MCP Server
+
+零第三方依赖（Python 3.10+ 标准库）的通用分布式游戏服务端只读日志查询 MCP Server，独立于具体业务项目仓库，方便跨项目复用与切换底层日志存储。
+
+## 架构设计
+
+- **统一工具层（`server.py`）**：暴露 6 个面向 AI 排障的高语义只读工具，内置时间窗与条数护栏、堆栈截断与敏感凭据脱敏。
+- **可插拔后端层（`backends/`）**：
+  - 当前已实现：`VictoriaLogsBackend`（`victorialogs.py`）。
+  - 未来迁移 ClickHouse / 阿里云 SLS / 腾讯云 CLS / Elasticsearch 时，仅需新增一个继承 `LogBackend` 的适配器并在 `build_backend()` 注册即可，AI 排查工具与工作流零改动。
+
+## 暴露工具
+
+1. `log_health`：检查连通性及 `env / service / node_id / log_type` 日志流计数。
+2. `get_player_timeline`：按时间顺序拉取指定玩家跨进程（Login/Game/Cross）日志，可选 `include_bi=true` 混排 BI 流水。
+3. `get_trace_detail`：按 `trace_id` 拉取单次请求的跨服务完整链路日志。
+4. `search_by_code_anchor`：按源码 Logger/类名或日志关键字反查全服命中记录。
+5. `aggregate_errors`：按 `service / node_id / level / logger / err_class` 聚合 WARN/ERROR。
+6. `locate_player_nodes`：定位玩家在时间窗内活跃过的全部物理节点与逻辑区服。
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LOG_BACKEND` | `victorialogs` | 存储后端类型 |
+| `LOG_BACKEND_URL` | `http://127.0.0.1:9428` | 日志库 HTTP 地址 |
+| `LOG_DEFAULT_ENV` | *(空)* | 默认环境过滤（如 `test` / `prod`） |
+| `LOG_AUTH_HEADER` | *(空)* | 可选认证头，支持 `"Authorization: Bearer xxx"` 或裸 Token |
+| `LOG_TIMEOUT_SEC` | `15` | 查询超时时间（秒） |
+
+## AI 客户端挂载示例（stdio MCP）
+
+```json
+{
+  "mcpServers": {
+    "game-logs-test": {
+      "command": "python",
+      "args": ["D:/work-all/game/server_log/ops/log-mcp/server.py"],
+      "env": {
+        "LOG_BACKEND": "victorialogs",
+        "LOG_BACKEND_URL": "http://192.168.109.130:9428",
+        "LOG_DEFAULT_ENV": "test"
+      }
+    }
+  }
+}
+```
+
+## 命令行调试与单元测试
+
+```powershell
+# 运行单元测试
+python ops/log-mcp/test_mcp.py
+
+# 手动查询测试服日志健康状态
+$env:LOG_BACKEND_URL="http://192.168.109.130:9428"
+$env:LOG_DEFAULT_ENV="test"
+python ops/log-mcp/cli.py log_health
+```

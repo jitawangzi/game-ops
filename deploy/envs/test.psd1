@@ -14,6 +14,14 @@
         loginserver = @{ Id = 'login-1'; SshHost = 'test'; SshUser = 'server'; SshPort = 22 }
         gameserver  = @{ Id = 'game-1';  SshHost = 'test'; SshUser = 'server'; SshPort = 22 }
         crossserver = @{ Id = 'cross-1'; SshHost = 'test'; SshUser = 'server'; SshPort = 22 }
+        logserver   = @{
+            Id              = 'log-1'
+            SshHost         = '192.168.109.130'
+            SshUser         = 'server'
+            SshPort         = 22
+            RemoteBaseDir   = '/server'
+            VictoriaLogsUrl = 'http://192.168.109.130:9428'
+        }
         loadgen     = @{
             Id            = 'loadgen-1'
             SshHost       = '192.168.109.129'

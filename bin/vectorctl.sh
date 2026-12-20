@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# game-ops Vector 日志采集器独立启停脚本（与 GameServer 完全解耦，无需 root）
+# 用法:
+#   vectorctl.sh <start|stop|restart|status|health|validate|logs> [-e|--env <env>] [-n|--lines <N>]
+# ==============================================================================
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -P "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=../lib/common.sh
+source "${SCRIPT_DIR}/../lib/common.sh"
+# shellcheck source=../lib/config.sh
+source "${SCRIPT_DIR}/../lib/config.sh"
+
+usage() {
+    cat <<'EOF'
+用法:
+  vectorctl.sh <start|stop|restart|status|health|validate|logs> [-e|--env <env>] [-n|--lines <N>]
+EOF
+}
+
+ACTION="${1:-status}"
+shift || true
+
+ENV_NAME=""
+LINES=80
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -e|--env)   ENV_NAME="$2"; shift 2 ;;
+        -n|--lines) LINES="$2"; shift 2 ;;
+        -h|--help)  usage; exit 0 ;;
+        *)          die "未知选项: $1" ;;
+    esac
+done
+
+load_ops_config "" "$ENV_NAME"
+
+VEC_HOME="${VECTOR_HOME:-/server/vector}"
+VEC_BIN="${VEC_HOME}/bin/vector"
+VEC_DATA="${VEC_HOME}/data"
+VEC_CFG_DIR="${VEC_HOME}/config"
+VEC_CFG="${VEC_CFG_DIR}/vector.yaml"
+VEC_LOG_DIR="${VEC_HOME}/logs"
+VEC_LOG_FILE="${VEC_LOG_DIR}/vector.log"
+VEC_PID_FILE="${VEC_HOME}/vector.pid"
+VEC_TMPL="${OPS_ROOT}/config/common/vector.yaml.tmpl"
+VLOGS_URL="${VICTORIALOGS_URL:-http://127.0.0.1:9428}"
+GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
+BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
+
+render_config() {
+    [[ -f "$VEC_TMPL" ]] || die "未找到 Vector 配置模板: ${VEC_TMPL}"
+    mkdir -p "$VEC_DATA" "$VEC_CFG_DIR" "$VEC_LOG_DIR"
+    sed \
+        -e "s|__VECTOR_DATA_DIR__|${VEC_DATA}|g" \
+        -e "s|__GAME_LOG_GLOB__|${GAME_LOG_GLOB}|g" \
+        -e "s|__BI_LOG_GLOB__|${BI_LOG_GLOB}|g" \
+        -e "s|__OPS_ENV__|${OPS_ENV}|g" \
+        -e "s|__VICTORIALOGS_URL__|${VLOGS_URL}|g" \
+        "$VEC_TMPL" > "$VEC_CFG"
+}
+
+get_vector_pid() {
+    if [[ -f "$VEC_PID_FILE" ]]; then
+        local pid
+        pid="$(tr -dc '0-9' < "$VEC_PID_FILE" 2>/dev/null || true)"
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            if tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "vector"; then
+                printf '%s\n' "$pid"
+                return 0
+            fi
+        fi
+    fi
+    pgrep -f "${VEC_BIN} --config" | head -n 1 || return 1
+}
+
+do_validate() {
+    [[ -x "$VEC_BIN" ]] || die "未找到 Vector 可执行文件: ${VEC_BIN}"
+    render_config
+    "$VEC_BIN" validate --no-environment "$VEC_CFG"
+}
+
+do_start() {
+    [[ -x "$VEC_BIN" ]] || die "未找到 Vector 可执行文件: ${VEC_BIN}"
+    render_config
+
+    local pid=""
+    if pid="$(get_vector_pid)"; then
+        log_warn "Vector 已在运行中 (PID: ${pid})"
+        return 0
+    fi
+
+    log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG})..."
+    nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
+    pid=$!
+    echo "$pid" > "$VEC_PID_FILE"
+
+    sleep 2
+    if ! kill -0 "$pid" 2>/dev/null; then
+        log_error "Vector 启动失败，最近日志："
+        tail -n 40 "$VEC_LOG_FILE" >&2 || true
+        rm -f "$VEC_PID_FILE"
+        return 1
+    fi
+    log_info "Vector 启动完成 (PID: ${pid})"
+}
+
+do_stop() {
+    local pid=""
+    if ! pid="$(get_vector_pid)"; then
+        rm -f "$VEC_PID_FILE"
+        log_info "Vector 未运行"
+        return 0
+    fi
+
+    log_info "停止 Vector (PID: ${pid})..."
+    kill -TERM "$pid" 2>/dev/null || true
+    local i=0
+    while [[ "$i" -lt 15 ]]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$VEC_PID_FILE"
+            log_info "Vector 已停止（不影响游戏服运行）"
+            return 0
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+
+    kill -KILL "$pid" 2>/dev/null || true
+    rm -f "$VEC_PID_FILE"
+    log_warn "Vector 超时后已强制停止"
+}
+
+do_status() {
+    local pid=""
+    if pid="$(get_vector_pid)"; then
+        log_info "Vector RUNNING (PID: ${pid}, Sink: ${VLOGS_URL})"
+        return 0
+    fi
+    log_info "Vector STOPPED (Home: ${VEC_HOME})"
+    return 1
+}
+
+do_health() {
+    do_status
+    if curl -sf "${VLOGS_URL}/health" >/dev/null 2>&1; then
+        log_info "VictoriaLogs Sink REACHABLE (${VLOGS_URL}/health)"
+        return 0
+    fi
+    log_error "VictoriaLogs Sink UNREACHABLE (${VLOGS_URL}/health)"
+    return 1
+}
+
+case "$ACTION" in
+    start)    do_start ;;
+    stop)     do_stop ;;
+    restart)  do_stop; do_start ;;
+    status)   do_status ;;
+    health)   do_health ;;
+    validate) do_validate ;;
+    logs)     [[ -f "$VEC_LOG_FILE" ]] && tail -n "$LINES" "$VEC_LOG_FILE" || log_warn "日志文件不存在: ${VEC_LOG_FILE}" ;;
+    *)        usage; exit 1 ;;
+esac

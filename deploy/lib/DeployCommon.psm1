@@ -617,7 +617,7 @@ function Sync-OpsToRemote {
     $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("game_ops_sync_" + [Guid]::NewGuid().ToString('N'))
     $tarPath = "$staging.tar.gz"
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    $lfExts = @('.sh', '.conf', '.cfg', '.properties', '.sql', '.example', '.yml', '.yaml', '.json', '.xml', '.md')
+    $lfExts = @('.sh', '.conf', '.cfg', '.properties', '.sql', '.example', '.yml', '.yaml', '.tmpl', '.json', '.xml', '.md')
 
     try {
         New-Item -ItemType Directory -Force -Path $staging | Out-Null

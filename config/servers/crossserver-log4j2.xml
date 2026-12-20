@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN" shutdownHook="disable" monitorInterval="60">
+  <Properties>
+    <Property name="path_system">${sys:SEVER_PATH}/logs/system</Property>
+    <Property name="PATTERN">%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n</Property>
+  </Properties>
+
+  <Appenders>
+    <Console name="Console" target="SYSTEM_OUT">
+      <PatternLayout charset="UTF-8" pattern="${PATTERN}"/>
+    </Console>
+
+    <RollingRandomAccessFile name="Stdout" fileName="${path_system}/stdout.log"
+                             filePattern="${path_system}/%d{yyyy-MM-dd}/stdout.%d{yyyy-MM-dd}-%i.log">
+      <PatternLayout charset="UTF-8" pattern="${PATTERN}"/>
+      <Policies>
+        <TimeBasedTriggeringPolicy/>
+        <SizeBasedTriggeringPolicy size="512MB"/>
+      </Policies>
+      <DefaultRolloverStrategy max="30"/>
+    </RollingRandomAccessFile>
+
+    <RollingRandomAccessFile name="Warn" fileName="${path_system}/warn.log"
+                             filePattern="${path_system}/%d{yyyy-MM-dd}/warn.%d{yyyy-MM-dd}-%i.log">
+      <PatternLayout charset="UTF-8" pattern="${PATTERN}"/>
+      <Policies>
+        <TimeBasedTriggeringPolicy/>
+        <SizeBasedTriggeringPolicy size="256MB"/>
+      </Policies>
+      <DefaultRolloverStrategy max="30"/>
+      <Filters>
+        <LevelRangeFilter minLevel="WARN" maxLevel="WARN" onMatch="ACCEPT" onMismatch="DENY"/>
+      </Filters>
+    </RollingRandomAccessFile>
+
+    <RollingRandomAccessFile name="Error" fileName="${path_system}/err.log"
+                             filePattern="${path_system}/%d{yyyy-MM-dd}/err.%d{yyyy-MM-dd}-%i.log">
+      <PatternLayout charset="UTF-8" pattern="${PATTERN}"/>
+      <Policies>
+        <TimeBasedTriggeringPolicy/>
+        <SizeBasedTriggeringPolicy size="256MB"/>
+      </Policies>
+      <DefaultRolloverStrategy max="30"/>
+      <Filters>
+        <ThresholdFilter level="ERROR" onMatch="ACCEPT" onMismatch="DENY"/>
+      </Filters>
+    </RollingRandomAccessFile>
+
+    <RollingRandomAccessFile name="StructuredJson" fileName="${path_system}/app.jsonl"
+                             filePattern="${path_system}/%d{yyyy-MM-dd}/app.%d{yyyy-MM-dd}-%i.jsonl">
+      <JsonTemplateLayout eventTemplateUri="classpath:log4j2-json-template.json"/>
+      <Policies>
+        <TimeBasedTriggeringPolicy/>
+        <SizeBasedTriggeringPolicy size="256MB"/>
+      </Policies>
+      <DefaultRolloverStrategy max="20">
+        <Delete basePath="${path_system}" maxDepth="2">
+          <IfFileName glob="*/app.*.jsonl"/>
+          <IfLastModified age="3d"/>
+        </Delete>
+      </DefaultRolloverStrategy>
+    </RollingRandomAccessFile>
+  </Appenders>
+
+  <Loggers>
+    <Logger name="io.netty" level="warn"/>
+    <Logger name="org.redisson" level="warn"/>
+    <Logger name="org.apache" level="warn"/>
+    <Logger name="org.quartz" level="warn"/>
+
+    <AsyncRoot level="info" includeLocation="false">
+      <AppenderRef ref="Console"/>
+      <AppenderRef ref="Stdout"/>
+      <AppenderRef ref="Warn"/>
+      <AppenderRef ref="Error"/>
+      <AppenderRef ref="StructuredJson" level="${sys:STRUCTURED_LOG_LEVEL:-INFO}"/>
+    </AsyncRoot>
+  </Loggers>
+</Configuration>

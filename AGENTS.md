@@ -27,6 +27,9 @@ AI 应优先调用 `deploy.ps1` 由脚本自动完成“角色 → 目标机器 
 | 部署/重启 CrossServer | `deploy.ps1 -Env <env> -Action deploy -Service crossserver -Mode inc [-Node <id>]` | 跨服 | RW |
 | 查服务状态/健康/备份 | `deploy.ps1 -Env <env> -Action status\|health\|list-backups -Service <svc\|all>` | 对应服务节点 | RO |
 | 排查 Bug / 搜报错日志 | `deploy.ps1 -Env <env> -Action log-query -Pattern "<regex>" -Lines 80` | **优先日志服 `logserver`**（无独立日志服时自动回退至 `-Service` 所在机） | RO |
+| 启停 Vector 日志采集器 | `deploy.ps1 -Env <env> -Action vector-start\|vector-stop\|vector-restart\|vector-status` | 对应业务服宿主机（与游戏服完全解耦） | RW/RO |
+| 查看 VictoriaLogs 状态 | `deploy.ps1 -Env <env> -Action vlogs-status` | 独立日志服 `logserver` | RO |
+| 通用 AI 只读日志 MCP | `ops/log-mcp/server.py`（环境变量 `LOG_BACKEND=victorialogs` / `LOG_BACKEND_URL`） | 集中日志库只读 API | RO |
 | 看某服务实时进程日志 | `deploy.ps1 -Env <env> -Action logs -Service <svc> -Lines 150` | 对应服务节点 | RO |
 | 压测 / 阶梯探顶 | `run-loadtest.ps1` / `run-stepload.ps1 -Env test` | 发压机 `loadgen`（**生产硬拦截**） | 非生产 |
 

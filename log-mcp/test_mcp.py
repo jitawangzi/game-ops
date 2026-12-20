@@ -1,0 +1,156 @@
+"""ops/log-mcp 单元测试（Mock HTTP + 真实 stdio JSON-RPC 协议测试）。"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from urllib.parse import parse_qs, urlparse
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from backends.victorialogs import VictoriaLogsBackend, mask_sensitive, quote_logsql
+from server import call_tool, handle_rpc_request
+
+
+class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
+    last_queries: list[str] = []
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/health":
+            self._send(200, "OK")
+            return
+        if parsed.path == "/select/logsql/query":
+            qs = parse_qs(parsed.query)
+            q = (qs.get("query") or [""])[0]
+            _MockVictoriaLogsHandler.last_queries.append(q)
+            if "stats by (env, service, node_id, log_type)" in q:
+                self._send(
+                    200,
+                    json.dumps({"env": "test", "service": "gameserver", "node_id": "game_test", "log_type": "app", "cnt": "12"})
+                    + "\n",
+                )
+                return
+            if "stats by (service, node_id, level, logger, err_class)" in q:
+                self._send(
+                    200,
+                    json.dumps({"service": "gameserver", "node_id": "game_test", "level": "ERROR", "logger": "MailModule", "cnt": "3"})
+                    + "\n",
+                )
+                return
+            if "stats by (env, service, node_id, server_id, log_type)" in q:
+                self._send(
+                    200,
+                    json.dumps({"env": "test", "service": "gameserver", "node_id": "game_test", "server_id": "s1", "cnt": "5"})
+                    + "\n",
+                )
+                return
+            row = {
+                "_time": "2026-12-20T09:00:00Z",
+                "env": "test",
+                "service": "gameserver",
+                "node_id": "game_test",
+                "player_id": "10086",
+                "trace_id": "abcdef0123456789",
+                "logger": "cn.game.PlayerHandler",
+                "level": "INFO",
+                "log_type": "app",
+                "_msg": "login ok token=secret123 password=abc",
+            }
+            self._send(200, json.dumps(row) + "\n")
+            return
+        self._send(404, "not found")
+
+    def _send(self, code: int, text: str) -> None:
+        data = text.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format: str, *args) -> None:
+        return
+
+
+class LogMcpTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.httpd = HTTPServer(("127.0.0.1", 0), _MockVictoriaLogsHandler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.backend = VictoriaLogsBackend(f"http://127.0.0.1:{cls.port}", default_env="test")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def test_quote_and_mask(self) -> None:
+        self.assertEqual(quote_logsql('a"b\\c'), '"a\\"b\\\\c"')
+        self.assertEqual(mask_sensitive("token=abc&password=123"), "token=***&password=***")
+
+    def test_all_six_tools(self) -> None:
+        h = call_tool(self.backend, "log_health", {})
+        self.assertEqual(h["status"], "OK")
+        self.assertEqual(len(h["streams"]), 1)
+
+        tl = call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "include_bi": True})
+        self.assertEqual(tl["count"], 1)
+        self.assertIn("token=***", tl["entries"][0]["msg"])
+        self.assertIn("password=***", tl["entries"][0]["msg"])
+
+        tr = call_tool(self.backend, "get_trace_detail", {"trace_id": "abcdef0123456789"})
+        self.assertEqual(tr["count"], 1)
+
+        sc = call_tool(self.backend, "search_by_code_anchor", {"logger_or_class": "PlayerHandler", "keyword": "login"})
+        self.assertEqual(sc["count"], 1)
+
+        ag = call_tool(self.backend, "aggregate_errors", {})
+        self.assertEqual(ag["count"], 1)
+
+        ln = call_tool(self.backend, "locate_player_nodes", {"player_id": "10086"})
+        self.assertEqual(len(ln["nodes"]), 1)
+
+    def test_rpc_stdio_protocol(self) -> None:
+        init_resp = handle_rpc_request(self.backend, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        assert init_resp is not None
+        self.assertEqual(init_resp["result"]["serverInfo"]["name"], "game-ops-log-mcp")
+
+        env = os.environ.copy()
+        env["LOG_BACKEND"] = "victorialogs"
+        env["LOG_BACKEND_URL"] = f"http://127.0.0.1:{self.port}"
+        env["LOG_DEFAULT_ENV"] = "test"
+        requests = (
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+            + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "log_health", "arguments": {}}})
+            + "\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, os.path.join(_SCRIPT_DIR, "server.py")],
+            input=requests,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+            check=True,
+        )
+        lines = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(lines[1]["result"]["tools"]), 6)
+        self.assertFalse(lines[2]["result"]["isError"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -136,6 +136,10 @@ build_java_cmd() {
     JAVA_CMD_ARR+=("-Dserver.run.mode=${SERVER_RUN_MODE}")
     JAVA_CMD_ARR+=("-DSEVER_PATH=.")
     JAVA_CMD_ARR+=("-DSEVER_PATH_CYLOG=./logs/cylog/${APP_SERVER_ID}")
+    JAVA_CMD_ARR+=("-DLOG_NODE_ID=${APP_SERVER_ID}")
+    JAVA_CMD_ARR+=("-DLOG_SERVICE=${SERVER_NAME}")
+    JAVA_CMD_ARR+=("-DLOG_ENV=${OPS_ENV}")
+    JAVA_CMD_ARR+=("-DSTRUCTURED_LOG_LEVEL=${STRUCTURED_LOG_LEVEL:-INFO}")
     if [[ -n "${DEFAULT_NETWORK_IP:-}" ]]; then
         JAVA_CMD_ARR+=("-DdefaultNetworkIp=${DEFAULT_NETWORK_IP}")
     fi

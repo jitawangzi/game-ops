@@ -31,6 +31,7 @@ param(
         'list-envs',
         'doctor', 'sync-ops', 'build', 'deploy',
         'start', 'stop', 'restart', 'status', 'health', 'logs', 'log-query',
+        'vector-start', 'vector-stop', 'vector-restart', 'vector-status', 'vlogs-status',
         'rollback', 'list-backups', 'deploy-agent',
         'profile', 'vthreads', 'heap-histo', 'profile-list',
         'mw-start', 'mw-stop', 'mw-restart', 'mw-status', 'mw-doctor'
@@ -57,6 +58,7 @@ param(
 
     [switch]$SyncOps,
     [switch]$SyncConfig,
+    [switch]$SyncLog4j2,
     [switch]$GitPull,
     [switch]$SkipBuild,
     [switch]$CleanLib,
@@ -227,7 +229,7 @@ function Resolve-ActionTargetPreview {
 
 # 生产环境安全拦截：禁止对生产执行压测/高开销采样；禁止非交互式写操作
 $useInteractiveSsh = $false
-$writeActions = @('sync-ops', 'deploy', 'deploy-agent', 'start', 'stop', 'restart', 'rollback', 'mw-start', 'mw-stop', 'mw-restart')
+$writeActions = @('sync-ops', 'deploy', 'deploy-agent', 'start', 'stop', 'restart', 'rollback', 'mw-start', 'mw-stop', 'mw-restart', 'vector-start', 'vector-stop', 'vector-restart')
 if ($profile.IsProduction -and -not $DryRun) {
     if ($Action -in @('profile', 'vthreads', 'heap-histo')) {
         throw "安全拦截：禁止通过自动化 deploy.ps1 对生产环境 [$Env] 执行 [$Action] 性能采样"
@@ -383,6 +385,7 @@ switch ($Action) {
                 if ($NoBackup)          { $relFlags += '--no-backup' }
                 if ($SkipStart)         { $relFlags += '--skip-start' }
                 if ($ForceStop)         { $relFlags += '--force-stop' }
+                if ($SyncLog4j2)        { $relFlags += '--sync-log4j2' }
 
                 $cmd = "bash '$nodeRemoteBin/release.sh' $($relFlags -join ' ')"
                 Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun
@@ -433,6 +436,38 @@ switch ($Action) {
                 Write-OpsLog -Level 'STEP' -Message "查询 [$Action] $svc -> $(Format-NodeBanner -NodeProfile $np)"
                 Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun -AllowFailure:$allowFail
             }
+        }
+    }
+
+    { $_ -in @('vector-start', 'vector-stop', 'vector-restart', 'vector-status') } {
+        $vecAction = $Action.Substring('vector-'.Length)
+        $vecAccess = if ($vecAction -eq 'status') { 'ro' } else { 'rw' }
+        $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
+        $allowMulti = ($vecAction -eq 'status') -or [string]::IsNullOrWhiteSpace($Role) -or ($Role -ieq 'all')
+        $targets = Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access $vecAccess -Node $Node -AllowImplicitMulti:$allowMulti
+        if ($targets.Count -eq 0) {
+            throw "环境 [$Env] 未找到任何可操作 Vector 的目标节点"
+        }
+        foreach ($np in $targets) {
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $cmd = "bash '$nodeRemoteBin/vectorctl.sh' $vecAction --env '$Env'"
+            Write-OpsLog -Level 'STEP' -Message "执行 [vector-$vecAction] -> $(Format-NodeBanner -NodeProfile $np)"
+            $allowFail = ($vecAction -eq 'status')
+            Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun -AllowFailure:$allowFail
+        }
+    }
+
+    'vlogs-status' {
+        $logNodes = Resolve-NodeProfiles -Profile $profile -Role 'logserver' -Access 'ro' -Node $Node -AllowImplicitMulti
+        if ($logNodes.Count -eq 0) {
+            throw "环境 [$Env] 未配置 logserver 节点"
+        }
+        foreach ($np in $logNodes) {
+            $vlogsUrl = if ($np.ContainsKey('VictoriaLogsUrl') -and $np['VictoriaLogsUrl']) { [string]$np['VictoriaLogsUrl'] } else { '' }
+            $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+            $cmd = "if [ -x '$nodeRemoteBin/victorialogs.sh' ]; then bash '$nodeRemoteBin/victorialogs.sh' status --env '$Env'; fi; curl -sf http://127.0.0.1:9428/health && echo ' [OK] /health reachable' || echo ' [WARN] /health unreachable'"
+            Write-OpsLog -Level 'STEP' -Message "查询 [vlogs-status] -> $(Format-NodeBanner -NodeProfile $np) $vlogsUrl"
+            Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun -AllowFailure
         }
     }
 
