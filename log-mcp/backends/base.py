@@ -21,15 +21,17 @@ class LogBackend(ABC):
     @abstractmethod
     def get_player_timeline(
         self,
-        player_id: str,
-        start_time: str,
-        end_time: str,
+        player_id: str | None = None,
+        start_time: str = "",
+        end_time: str = "",
         env: str | None = None,
         include_bi: bool = False,
         levels: list[str] | None = None,
         limit: int = 100,
+        account_id: str | None = None,
+        order: str = "latest",
     ) -> dict[str, Any]:
-        """按时间顺序查询单个玩家跨进程日志（可选混排 BI 流水）。"""
+        """按时间顺序查询单个玩家或账号跨进程日志（可选混排 BI 流水）。"""
 
     @abstractmethod
     def get_trace_detail(
@@ -52,6 +54,7 @@ class LogBackend(ABC):
         env: str | None = None,
         level: str | None = None,
         server_id: str | None = None,
+        node_id: str | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
         """根据源码 Logger/类名或关键日志文案反查全服命中日志。"""
@@ -71,9 +74,10 @@ class LogBackend(ABC):
     @abstractmethod
     def locate_player_nodes(
         self,
-        player_id: str,
-        start_time: str,
-        end_time: str,
+        player_id: str | None = None,
+        start_time: str = "",
+        end_time: str = "",
         env: str | None = None,
+        account_id: str | None = None,
     ) -> dict[str, Any]:
-        """定位玩家在时间窗口内活跃过的物理节点与时间范围。"""
+        """定位玩家或账号在时间窗口内活跃过的物理节点与时间范围。"""

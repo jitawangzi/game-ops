@@ -59,6 +59,41 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                     + "\n",
                 )
                 return
+            if "MULTI_ROWS" in q:
+                rows = [
+                    {
+                        "_time": "2026-12-20T09:00:03Z",
+                        "env": "test",
+                        "service": "gameserver",
+                        "node_id": "game_test",
+                        "account_id": "acc_multi",
+                        "level": "INFO",
+                        "log_type": "app",
+                        "_msg": "MULTI_ROWS_3",
+                    },
+                    {
+                        "_time": "2026-12-20T09:00:02Z",
+                        "env": "test",
+                        "service": "gameserver",
+                        "node_id": "game_test",
+                        "account_id": "acc_multi",
+                        "level": "INFO",
+                        "log_type": "app",
+                        "_msg": "MULTI_ROWS_2",
+                    },
+                    {
+                        "_time": "2026-12-20T09:00:01Z",
+                        "env": "test",
+                        "service": "gameserver",
+                        "node_id": "game_test",
+                        "account_id": "acc_multi",
+                        "level": "INFO",
+                        "log_type": "app",
+                        "_msg": "MULTI_ROWS_1",
+                    },
+                ]
+                self._send(200, "\n".join(json.dumps(r) for r in rows) + "\n")
+                return
             row = {
                 "_time": "2026-12-20T09:00:00Z",
                 "env": "test",
@@ -156,21 +191,59 @@ class LogMcpTest(unittest.TestCase):
     def test_search_anchor_and_topn_limit(self) -> None:
         with self.assertRaises(ValueError):
             call_tool(self.backend, "search_by_code_anchor", {})
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {})
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "locate_player_nodes", {})
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "order": "bad"})
 
         _MockVictoriaLogsHandler.last_requests.clear()
         h = call_tool(self.backend, "log_health", {})
         self.assertIn("window", h)
         self.assertTrue(_MockVictoriaLogsHandler.last_requests[-1]["start"])
         self.assertTrue(_MockVictoriaLogsHandler.last_requests[-1]["end"])
+        self.assertIn('env:="test"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
-        call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "limit": 25})
-        self.assertIn("sort by (_time) asc limit 25", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        tl = call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "limit": 25, "levels": ["WARN", "ERROR"]})
+        self.assertFalse(tl["truncated"])
+        self.assertEqual(tl["order"], "latest")
+        q_tl = _MockVictoriaLogsHandler.last_requests[-1]["query"]
+        self.assertIn('player_id:="10086"', q_tl)
+        self.assertIn('log_type:="app"', q_tl)
+        self.assertIn('(level:="WARN" OR level:="ERROR")', q_tl)
+        self.assertIn("sort by (_time) desc limit 26", q_tl)
 
-        call_tool(self.backend, "get_trace_detail", {"trace_id": "abcdef0123456789", "limit": 40})
-        self.assertIn("sort by (_time) asc limit 40", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        # 验证仅按 account_id 查询、truncated=True 与 latest 反转为时间正序
+        tl_acc = call_tool(self.backend, "get_player_timeline", {"account_id": "MULTI_ROWS", "limit": 2})
+        self.assertTrue(tl_acc["truncated"])
+        self.assertEqual(tl_acc["count"], 2)
+        self.assertEqual(tl_acc["account_id"], "MULTI_ROWS")
+        self.assertEqual(tl_acc["entries"][0]["msg"], "MULTI_ROWS_2")
+        self.assertEqual(tl_acc["entries"][1]["msg"], "MULTI_ROWS_3")
+        self.assertIn('account_id:="MULTI_ROWS"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
-        call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "limit": 15})
-        self.assertIn("sort by (_time) desc limit 15", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        tr = call_tool(self.backend, "get_trace_detail", {"trace_id": "abcdef0123456789", "limit": 40})
+        self.assertFalse(tr["truncated"])
+        q_tr = _MockVictoriaLogsHandler.last_requests[-1]["query"]
+        self.assertIn('trace_id:="abcdef0123456789"', q_tr)
+        self.assertIn("sort by (_time) asc limit 41", q_tr)
+
+        sc = call_tool(
+            self.backend,
+            "search_by_code_anchor",
+            {"keyword": "login", "server_id": "s1", "node_id": "game_test", "level": "error", "limit": 15},
+        )
+        self.assertFalse(sc["truncated"])
+        q_sc = _MockVictoriaLogsHandler.last_requests[-1]["query"]
+        self.assertIn('server_id:="s1"', q_sc)
+        self.assertIn('node_id:="game_test"', q_sc)
+        self.assertIn('level:="ERROR"', q_sc)
+        self.assertIn("sort by (_time) desc limit 16", q_sc)
+
+        ln_acc = call_tool(self.backend, "locate_player_nodes", {"account_id": "acc_9527"})
+        self.assertEqual(ln_acc["account_id"], "acc_9527")
+        self.assertIn('account_id:="acc_9527"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
     def test_all_six_tools(self) -> None:
         h = call_tool(self.backend, "log_health", {})

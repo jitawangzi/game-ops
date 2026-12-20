@@ -11,12 +11,12 @@
 
 ## 暴露工具
 
-1. `log_health`：检查连通性及 `env / service / node_id / log_type` 日志流计数。
-2. `get_player_timeline`：按时间顺序拉取指定玩家跨进程（Login/Game/Cross）日志，可选 `include_bi=true` 混排 BI 流水。
-3. `get_trace_detail`：按 `trace_id` 拉取单次请求的跨服务完整链路日志。
-4. `search_by_code_anchor`：按源码 Logger/类名或日志关键字反查全服命中记录。
+1. `log_health`：检查连通性及指定时间窗（默认近 24h）内 `env / service / node_id / log_type` 日志流计数。
+2. `get_player_timeline`：按 `player_id` 或 `account_id`（二选一）拉取跨进程（Login/Game/Cross）日志，默认 `order=latest`（取最新 `limit` 条后按时间正序返回并附 `truncated` 标识），可选 `include_bi=true` 混排 BI 流水。
+3. `get_trace_detail`：按 `trace_id` 拉取单次请求的跨服务完整链路日志（附 `truncated` 标识）。
+4. `search_by_code_anchor`：按源码 Logger/类名或日志关键字反查全服命中记录（支持独立 `server_id` 与 `node_id` 过滤，附 `truncated` 标识）。
 5. `aggregate_errors`：按 `service / node_id / level / logger / err_class` 聚合 WARN/ERROR。
-6. `locate_player_nodes`：定位玩家在时间窗内活跃过的全部物理节点与逻辑区服。
+6. `locate_player_nodes`：按 `player_id` 或 `account_id` 定位在时间窗内活跃过的全部物理节点与逻辑区服。
 
 ## 环境变量
 

@@ -108,12 +108,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "get_player_timeline",
-        "description": "按时间顺序获取指定玩家跨所有节点（Login/Game/Cross）的结构化日志时间线，可选混排 BI 流水对账。",
+        "description": "按时间顺序获取指定玩家或账号跨所有节点（Login/Game/Cross）的结构化日志时间线（player_id 与 account_id 至少填一个），可选混排 BI 流水对账。",
         "inputSchema": {
             "type": "object",
-            "required": ["player_id"],
             "properties": {
-                "player_id": {"type": "string", "description": "玩家 ID"},
+                "player_id": {"type": "string", "description": "玩家 ID（与 account_id 至少填一个）"},
+                "account_id": {"type": "string", "description": "账号 ID（适用于创角前登录/鉴权失败排查，与 player_id 至少填一个）"},
                 "start_time": {"type": "string", "description": "开始时间（ISO-8601 或 RFC3339，默认近 24h）"},
                 "end_time": {"type": "string", "description": "结束时间（ISO-8601 或 RFC3339，默认当前时间）"},
                 "env": {"type": "string", "description": "可选环境名"},
@@ -122,6 +122,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "可选日志级别过滤，如 [\"WARN\", \"ERROR\"]",
+                },
+                "order": {
+                    "type": "string",
+                    "enum": ["latest", "asc", "desc"],
+                    "description": "排序策略：latest（默认，取最新 limit 条后按时间正序返回）、asc（最早优先）、desc（最新优先倒序）",
                 },
                 "limit": {"type": "integer", "description": "返回最大条数（默认 100，上限 500）"},
             },
@@ -154,7 +159,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "end_time": {"type": "string", "description": "结束时间（默认当前时间）"},
                 "env": {"type": "string", "description": "可选环境名"},
                 "level": {"type": "string", "description": "可选级别过滤：INFO / WARN / ERROR"},
-                "server_id": {"type": "string", "description": "可选逻辑区服或节点 ID"},
+                "server_id": {"type": "string", "description": "可选逻辑区服 ID"},
+                "node_id": {"type": "string", "description": "可选物理节点 ID（如 game_test / login_test）"},
                 "limit": {"type": "integer", "description": "返回最大条数（默认 100，上限 500）"},
             },
         },
@@ -176,12 +182,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "locate_player_nodes",
-        "description": "定位指定玩家在时间窗内活跃过的全部物理节点（node_id）、逻辑区服及首末活跃时间。",
+        "description": "定位指定玩家或账号在时间窗内活跃过的全部物理节点（node_id）、逻辑区服及首末活跃时间（player_id 与 account_id 至少填一个）。",
         "inputSchema": {
             "type": "object",
-            "required": ["player_id"],
             "properties": {
-                "player_id": {"type": "string", "description": "玩家 ID"},
+                "player_id": {"type": "string", "description": "玩家 ID（与 account_id 至少填一个）"},
+                "account_id": {"type": "string", "description": "账号 ID（与 player_id 至少填一个）"},
                 "start_time": {"type": "string", "description": "开始时间（默认近 24h）"},
                 "end_time": {"type": "string", "description": "结束时间（默认当前时间）"},
                 "env": {"type": "string", "description": "可选环境名"},
@@ -198,18 +204,24 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
         start, end = _resolve_time_window(args, default_hours=24)
         return backend.health(env=args.get("env"), start_time=start, end_time=end)
     if name == "get_player_timeline":
-        player_id = str(args.get("player_id") or "").strip()
-        if not player_id:
-            raise ValueError("缺少必填参数: player_id")
+        player_id = str(args.get("player_id") or "").strip() or None
+        account_id = str(args.get("account_id") or "").strip() or None
+        if not player_id and not account_id:
+            raise ValueError("缺少必填参数: player_id 或 account_id 至少提供其一")
+        order = str(args.get("order") or "latest").strip().lower()
+        if order not in ("latest", "asc", "desc"):
+            raise ValueError(f"非法 order 参数: {order!r}，允许值为 latest / asc / desc")
         start, end = _resolve_time_window(args)
         return backend.get_player_timeline(
             player_id=player_id,
+            account_id=account_id,
             start_time=start,
             end_time=end,
             env=args.get("env"),
             include_bi=bool(args.get("include_bi", False)),
             levels=args.get("levels"),
             limit=_clamp_limit(args.get("limit"), 100),
+            order=order,
         )
     if name == "get_trace_detail":
         trace_id = str(args.get("trace_id") or "").strip()
@@ -237,6 +249,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             env=args.get("env"),
             level=args.get("level"),
             server_id=args.get("server_id"),
+            node_id=args.get("node_id"),
             limit=_clamp_limit(args.get("limit"), 100),
         )
     if name == "aggregate_errors":
@@ -250,12 +263,14 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             limit=_clamp_limit(args.get("limit"), 30),
         )
     if name == "locate_player_nodes":
-        player_id = str(args.get("player_id") or "").strip()
-        if not player_id:
-            raise ValueError("缺少必填参数: player_id")
+        player_id = str(args.get("player_id") or "").strip() or None
+        account_id = str(args.get("account_id") or "").strip() or None
+        if not player_id and not account_id:
+            raise ValueError("缺少必填参数: player_id 或 account_id 至少提供其一")
         start, end = _resolve_time_window(args)
         return backend.locate_player_nodes(
             player_id=player_id,
+            account_id=account_id,
             start_time=start,
             end_time=end,
             env=args.get("env"),

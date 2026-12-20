@@ -304,7 +304,8 @@
         </RollingRandomAccessFile>
 
         <RollingRandomAccessFile name="StructuredJson" fileName="${path_system}/app.jsonl"
-                                 filePattern="${path_system}/%d{yyyy-MM-dd}/app.%d{yyyy-MM-dd}-%i.jsonl">
+                                 filePattern="${path_system}/%d{yyyy-MM-dd}/app.%d{yyyy-MM-dd}-%i.jsonl"
+                                 immediateFlush="false">
             <JsonTemplateLayout eventTemplateUri="classpath:log4j2-json-template.json"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>

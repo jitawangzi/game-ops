@@ -47,6 +47,8 @@ VEC_PID_FILE="${VEC_HOME}/vector.pid"
 VEC_TMPL="${OPS_ROOT}/config/common/vector.yaml.tmpl"
 VLOGS_URL="${VICTORIALOGS_URL:-http://127.0.0.1:9428}"
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
+GAME_ARCHIVE_LOG_GLOB="${VECTOR_APP_ARCHIVE_GLOB:-${APP_BASE_DIR}/*/logs/system/*/app.*.jsonl}"
+APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-86400}"
 BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
 VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( [[ "${IS_PRODUCTION:-0}" == "1" ]] && echo disk || echo memory )}"
 VEC_BUFFER_WHEN_FULL="${VECTOR_BUFFER_WHEN_FULL:-drop_newest}"
@@ -61,19 +63,53 @@ else
     VEC_BUFFER_LIMIT_LINE="max_events: ${VECTOR_BUFFER_MAX_EVENTS:-10000}"
 fi
 
+rotate_daemon_log() {
+    local max_bytes="${1:-52428800}"
+    if [[ -f "$VEC_LOG_FILE" ]]; then
+        local size
+        size="$(stat -c%s "$VEC_LOG_FILE" 2>/dev/null || wc -c < "$VEC_LOG_FILE" 2>/dev/null || echo 0)"
+        if [[ "$size" -gt "$max_bytes" ]]; then
+            [[ -f "${VEC_LOG_FILE}.2" ]] && mv -f "${VEC_LOG_FILE}.2" "${VEC_LOG_FILE}.3"
+            [[ -f "${VEC_LOG_FILE}.1" ]] && mv -f "${VEC_LOG_FILE}.1" "${VEC_LOG_FILE}.2"
+            mv -f "$VEC_LOG_FILE" "${VEC_LOG_FILE}.1"
+        fi
+    fi
+}
+
 render_config() {
     [[ -f "$VEC_TMPL" ]] || die "未找到 Vector 配置模板: ${VEC_TMPL}"
     mkdir -p "$VEC_DATA" "$VEC_CFG_DIR" "$VEC_LOG_DIR"
     sed \
         -e "s|__VECTOR_DATA_DIR__|${VEC_DATA}|g" \
         -e "s|__GAME_LOG_GLOB__|${GAME_LOG_GLOB}|g" \
+        -e "s|__GAME_ARCHIVE_LOG_GLOB__|${GAME_ARCHIVE_LOG_GLOB}|g" \
+        -e "s|__VECTOR_APP_IGNORE_OLDER_SECS__|${APP_IGNORE_OLDER_SECS}|g" \
         -e "s|__BI_LOG_GLOB__|${BI_LOG_GLOB}|g" \
         -e "s|__OPS_ENV__|${OPS_ENV}|g" \
         -e "s|__VICTORIALOGS_URL__|${VLOGS_URL}|g" \
         -e "s|__VECTOR_BUFFER_TYPE__|${VEC_BUFFER_TYPE}|g" \
         -e "s|__VECTOR_BUFFER_LIMIT_LINE__|${VEC_BUFFER_LIMIT_LINE}|g" \
         -e "s|__VECTOR_BUFFER_WHEN_FULL__|${VEC_BUFFER_WHEN_FULL}|g" \
+        -e "/^__VECTOR_SINK_AUTH_BLOCK__$/d" \
         "$VEC_TMPL" > "$VEC_CFG"
+
+    # 若配置了鉴权，动态追加 Vector HTTP sink auth 块并收紧配置文件权限
+    if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
+        {
+            printf '    auth:\n'
+            printf '      strategy: basic\n'
+            printf '      user: "%s"\n' "${VICTORIALOGS_AUTH_USER//\"/\\\"}"
+            printf '      password: "%s"\n' "${VICTORIALOGS_AUTH_PASS//\"/\\\"}"
+        } >> "$VEC_CFG"
+        chmod 600 "$VEC_CFG"
+    elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
+        {
+            printf '    auth:\n'
+            printf '      strategy: bearer\n'
+            printf '      token: "%s"\n' "${VICTORIALOGS_AUTH_TOKEN//\"/\\\"}"
+        } >> "$VEC_CFG"
+        chmod 600 "$VEC_CFG"
+    fi
 }
 
 get_vector_pid() {
@@ -106,6 +142,7 @@ do_start() {
         return 0
     fi
 
+    rotate_daemon_log
     log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG})..."
     nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
     pid=$!
@@ -159,7 +196,13 @@ do_status() {
 
 do_health() {
     do_status
-    if curl -sf "${VLOGS_URL}/health" >/dev/null 2>&1; then
+    local curl_args=(-sf)
+    if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
+        curl_args+=(-u "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")
+    elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
+        curl_args+=(-H "Authorization: Bearer ${VICTORIALOGS_AUTH_TOKEN}")
+    fi
+    if curl "${curl_args[@]}" "${VLOGS_URL}/health" >/dev/null 2>&1; then
         log_info "VictoriaLogs Sink REACHABLE (${VLOGS_URL}/health)"
         return 0
     fi

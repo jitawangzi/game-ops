@@ -43,8 +43,46 @@ VLOGS_LOG_DIR="${VLOGS_HOME}/logs"
 VLOGS_LOG_FILE="${VLOGS_LOG_DIR}/victorialogs.log"
 VLOGS_PID_FILE="${VLOGS_HOME}/victorialogs.pid"
 VLOGS_PORT="${VICTORIALOGS_PORT:-9428}"
-VLOGS_LISTEN="${VICTORIALOGS_LISTEN:-:${VLOGS_PORT}}"
+if [[ -z "${VICTORIALOGS_LISTEN:-}" ]]; then
+    if [[ "${IS_PRODUCTION:-0}" == "1" ]]; then
+        VLOGS_LISTEN="127.0.0.1:${VLOGS_PORT}"
+    else
+        VLOGS_LISTEN=":${VLOGS_PORT}"
+    fi
+else
+    VLOGS_LISTEN="${VICTORIALOGS_LISTEN}"
+fi
 VLOGS_RETENTION="${VICTORIALOGS_RETENTION:-14d}"
+
+# 推导本机健康检查 host：绑定全网卡或通配端口时回落 127.0.0.1，绑定具体内网 IP 时直连该 IP
+VLOGS_LISTEN_HOST="${VLOGS_LISTEN%:*}"
+if [[ -z "$VLOGS_LISTEN_HOST" || "$VLOGS_LISTEN_HOST" == "0.0.0.0" || "$VLOGS_LISTEN_HOST" == "[::]" ]]; then
+    VLOGS_HEALTH_HOST="127.0.0.1"
+else
+    VLOGS_HEALTH_HOST="$VLOGS_LISTEN_HOST"
+fi
+VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_PORT}/health"
+
+rotate_daemon_log() {
+    local max_bytes="${1:-52428800}"
+    if [[ -f "$VLOGS_LOG_FILE" ]]; then
+        local size
+        size="$(stat -c%s "$VLOGS_LOG_FILE" 2>/dev/null || wc -c < "$VLOGS_LOG_FILE" 2>/dev/null || echo 0)"
+        if [[ "$size" -gt "$max_bytes" ]]; then
+            [[ -f "${VLOGS_LOG_FILE}.2" ]] && mv -f "${VLOGS_LOG_FILE}.2" "${VLOGS_LOG_FILE}.3"
+            [[ -f "${VLOGS_LOG_FILE}.1" ]] && mv -f "${VLOGS_LOG_FILE}.1" "${VLOGS_LOG_FILE}.2"
+            mv -f "$VLOGS_LOG_FILE" "${VLOGS_LOG_FILE}.1"
+        fi
+    fi
+}
+
+curl_health() {
+    local curl_args=(-sf)
+    if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
+        curl_args+=(-u "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")
+    fi
+    curl "${curl_args[@]}" "$VLOGS_HEALTH_URL" >/dev/null 2>&1
+}
 
 get_vlogs_pid() {
     if [[ -f "$VLOGS_PID_FILE" ]]; then
@@ -70,11 +108,23 @@ do_start() {
         return 0
     fi
 
+    rotate_daemon_log
+    local extra_args=()
+    if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
+        local auth_user_file="${VLOGS_HOME}/.http_auth_user"
+        local auth_pass_file="${VLOGS_HOME}/.http_auth_pass"
+        printf '%s' "$VICTORIALOGS_AUTH_USER" > "$auth_user_file"
+        printf '%s' "$VICTORIALOGS_AUTH_PASS" > "$auth_pass_file"
+        chmod 600 "$auth_user_file" "$auth_pass_file"
+        extra_args+=("-httpAuth.username=file://${auth_user_file}" "-httpAuth.password=file://${auth_pass_file}")
+    fi
+
     log_info "启动 VictoriaLogs (listen=${VLOGS_LISTEN}, retention=${VLOGS_RETENTION}, data=${VLOGS_DATA})..."
     nohup "$VLOGS_BIN" \
         "-storageDataPath=${VLOGS_DATA}" \
         "-retentionPeriod=${VLOGS_RETENTION}" \
         "-httpListenAddr=${VLOGS_LISTEN}" \
+        "${extra_args[@]}" \
         >> "$VLOGS_LOG_FILE" 2>&1 < /dev/null &
     pid=$!
     echo "$pid" > "$VLOGS_PID_FILE"
@@ -87,15 +137,15 @@ do_start() {
             rm -f "$VLOGS_PID_FILE"
             return 1
         fi
-        if curl -sf "http://127.0.0.1:${VLOGS_PORT}/health" >/dev/null 2>&1; then
-            log_info "VictoriaLogs 启动完成 (PID: ${pid}, Port: ${VLOGS_PORT})"
+        if curl_health; then
+            log_info "VictoriaLogs 启动完成 (PID: ${pid}, Listen: ${VLOGS_LISTEN})"
             return 0
         fi
         sleep 1
         i=$((i + 1))
     done
 
-    log_error "VictoriaLogs 健康检查超时 (${VLOGS_PORT})"
+    log_error "VictoriaLogs 健康检查超时 (${VLOGS_HEALTH_URL})"
     return 1
 }
 
@@ -136,11 +186,11 @@ do_status() {
 }
 
 do_health() {
-    if curl -sf "http://127.0.0.1:${VLOGS_PORT}/health" >/dev/null 2>&1; then
-        log_info "VictoriaLogs HEALTHY (http://127.0.0.1:${VLOGS_PORT}/health)"
+    if curl_health; then
+        log_info "VictoriaLogs HEALTHY (${VLOGS_HEALTH_URL})"
         return 0
     fi
-    log_error "VictoriaLogs UNHEALTHY (http://127.0.0.1:${VLOGS_PORT}/health)"
+    log_error "VictoriaLogs UNHEALTHY (${VLOGS_HEALTH_URL})"
     return 1
 }
 

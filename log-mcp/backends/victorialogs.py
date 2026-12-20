@@ -131,7 +131,7 @@ class VictoriaLogsBackend(LogBackend):
                 "query": query,
                 "start": start_time,
                 "end": end_time,
-                "limit": max(1, min(limit, 500)),
+                "limit": max(1, min(limit, 501)),
             },
         )
         items: list[dict[str, Any]] = []
@@ -149,7 +149,7 @@ class VictoriaLogsBackend(LogBackend):
 
     def _env_filter(self, env: str | None) -> str | None:
         effective = env.strip() if env else self.default_env
-        return f"env:{quote_logsql(effective)}" if effective else None
+        return f"env:={quote_logsql(effective)}" if effective else None
 
     def health(
         self,
@@ -176,34 +176,62 @@ class VictoriaLogsBackend(LogBackend):
 
     def get_player_timeline(
         self,
-        player_id: str,
-        start_time: str,
-        end_time: str,
+        player_id: str | None = None,
+        start_time: str = "",
+        end_time: str = "",
         env: str | None = None,
         include_bi: bool = False,
         levels: list[str] | None = None,
         limit: int = 100,
+        account_id: str | None = None,
+        order: str = "latest",
     ) -> dict[str, Any]:
+        norm_player = str(player_id).strip() if player_id is not None and str(player_id).strip() else None
+        norm_account = str(account_id).strip() if account_id is not None and str(account_id).strip() else None
+        if not norm_player and not norm_account:
+            raise ValueError("get_player_timeline 至少需要提供 player_id 或 account_id 之一")
+        effective_order = (order or "latest").strip().lower()
+        if effective_order not in ("latest", "asc", "desc"):
+            raise ValueError(f"非法 order 参数: {order!r}，允许值为 latest / asc / desc")
+
         safe_limit = max(1, min(limit, 500))
-        clauses = [f"player_id:{quote_logsql(str(player_id).strip())}"]
+        clauses: list[str] = []
+        if norm_player:
+            clauses.append(f"player_id:={quote_logsql(norm_player)}")
+        if norm_account:
+            clauses.append(f"account_id:={quote_logsql(norm_account)}")
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
         if not include_bi:
-            clauses.append('log_type:"app"')
+            clauses.append('log_type:="app"')
         if levels:
             valid_levels = [quote_logsql(lv.strip().upper()) for lv in levels if lv and lv.strip()]
-            if valid_levels:
-                clauses.append(f"level:({ ' OR '.join(valid_levels) })")
-        query = f"{' AND '.join(clauses)} | sort by (_time) asc limit {safe_limit}"
-        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
+            if len(valid_levels) == 1:
+                clauses.append(f"level:={valid_levels[0]}")
+            elif valid_levels:
+                clauses.append(f"({ ' OR '.join(f'level:={lv}' for lv in valid_levels) })")
+        sort_dir = "asc" if effective_order == "asc" else "desc"
+        query = f"{' AND '.join(clauses)} | sort by (_time) {sort_dir} limit {safe_limit + 1}"
+        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit + 1)
+        truncated = len(raw_rows) > safe_limit
+        if truncated:
+            raw_rows = raw_rows[:safe_limit]
+        if effective_order == "latest":
+            raw_rows.reverse()
         entries = [_normalize_entry(r) for r in raw_rows]
-        return {
+        result: dict[str, Any] = {
             "query": query,
-            "player_id": str(player_id).strip(),
+            "order": effective_order,
             "count": len(entries),
+            "truncated": truncated,
             "entries": entries,
         }
+        if norm_player:
+            result["player_id"] = norm_player
+        if norm_account:
+            result["account_id"] = norm_account
+        return result
 
     def get_trace_detail(
         self,
@@ -214,17 +242,21 @@ class VictoriaLogsBackend(LogBackend):
         limit: int = 200,
     ) -> dict[str, Any]:
         safe_limit = max(1, min(limit, 500))
-        clauses = [f"trace_id:{quote_logsql(trace_id.strip())}"]
+        clauses = [f"trace_id:={quote_logsql(trace_id.strip())}"]
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
-        query = f"{' AND '.join(clauses)} | sort by (_time) asc limit {safe_limit}"
-        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
+        query = f"{' AND '.join(clauses)} | sort by (_time) asc limit {safe_limit + 1}"
+        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit + 1)
+        truncated = len(raw_rows) > safe_limit
+        if truncated:
+            raw_rows = raw_rows[:safe_limit]
         entries = [_normalize_entry(r) for r in raw_rows]
         return {
             "query": query,
             "trace_id": trace_id.strip(),
             "count": len(entries),
+            "truncated": truncated,
             "entries": entries,
         }
 
@@ -237,6 +269,7 @@ class VictoriaLogsBackend(LogBackend):
         env: str | None = None,
         level: str | None = None,
         server_id: str | None = None,
+        node_id: str | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
         has_logger = bool(logger_or_class and logger_or_class.strip())
@@ -244,7 +277,7 @@ class VictoriaLogsBackend(LogBackend):
         if not has_logger and not has_keyword:
             raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
         safe_limit = max(1, min(limit, 500))
-        clauses: list[str] = ['log_type:"app"']
+        clauses: list[str] = ['log_type:="app"']
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
@@ -253,15 +286,21 @@ class VictoriaLogsBackend(LogBackend):
         if has_keyword:
             clauses.append(quote_logsql(str(keyword).strip()))
         if level and level.strip():
-            clauses.append(f"level:{quote_logsql(level.strip().upper())}")
+            clauses.append(f"level:={quote_logsql(level.strip().upper())}")
         if server_id and server_id.strip():
-            clauses.append(f"server_id:{quote_logsql(server_id.strip())}")
-        query = f"{' AND '.join(clauses)} | sort by (_time) desc limit {safe_limit}"
-        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
+            clauses.append(f"server_id:={quote_logsql(server_id.strip())}")
+        if node_id and node_id.strip():
+            clauses.append(f"node_id:={quote_logsql(node_id.strip())}")
+        query = f"{' AND '.join(clauses)} | sort by (_time) desc limit {safe_limit + 1}"
+        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit + 1)
+        truncated = len(raw_rows) > safe_limit
+        if truncated:
+            raw_rows = raw_rows[:safe_limit]
         entries = [_normalize_entry(r) for r in raw_rows]
         return {
             "query": query,
             "count": len(entries),
+            "truncated": truncated,
             "entries": entries,
         }
 
@@ -274,14 +313,14 @@ class VictoriaLogsBackend(LogBackend):
         server_id: str | None = None,
         limit: int = 30,
     ) -> dict[str, Any]:
-        clauses = ['log_type:"app"', '(level:"ERROR" OR level:"WARN")']
+        clauses = ['log_type:="app"', '(level:="ERROR" OR level:="WARN")']
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
         if node_id and node_id.strip():
-            clauses.append(f"node_id:{quote_logsql(node_id.strip())}")
+            clauses.append(f"node_id:={quote_logsql(node_id.strip())}")
         if server_id and server_id.strip():
-            clauses.append(f"server_id:{quote_logsql(server_id.strip())}")
+            clauses.append(f"server_id:={quote_logsql(server_id.strip())}")
         safe_limit = max(1, min(limit, 100))
         query = (
             f"{' AND '.join(clauses)} "
@@ -297,12 +336,21 @@ class VictoriaLogsBackend(LogBackend):
 
     def locate_player_nodes(
         self,
-        player_id: str,
-        start_time: str,
-        end_time: str,
+        player_id: str | None = None,
+        start_time: str = "",
+        end_time: str = "",
         env: str | None = None,
+        account_id: str | None = None,
     ) -> dict[str, Any]:
-        clauses = [f"player_id:{quote_logsql(str(player_id).strip())}"]
+        norm_player = str(player_id).strip() if player_id is not None and str(player_id).strip() else None
+        norm_account = str(account_id).strip() if account_id is not None and str(account_id).strip() else None
+        if not norm_player and not norm_account:
+            raise ValueError("locate_player_nodes 至少需要提供 player_id 或 account_id 之一")
+        clauses: list[str] = []
+        if norm_player:
+            clauses.append(f"player_id:={quote_logsql(norm_player)}")
+        if norm_account:
+            clauses.append(f"account_id:={quote_logsql(norm_account)}")
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
@@ -312,8 +360,12 @@ class VictoriaLogsBackend(LogBackend):
             f"count() as cnt, min(_time) as first_seen, max(_time) as last_seen"
         )
         rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=100)
-        return {
+        result: dict[str, Any] = {
             "query": query,
-            "player_id": str(player_id).strip(),
             "nodes": rows,
         }
+        if norm_player:
+            result["player_id"] = norm_player
+        if norm_account:
+            result["account_id"] = norm_account
+        return result
