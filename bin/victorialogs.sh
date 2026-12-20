@@ -54,14 +54,19 @@ else
 fi
 VLOGS_RETENTION="${VICTORIALOGS_RETENTION:-14d}"
 
-# 推导本机健康检查 host：绑定全网卡或通配端口时回落 127.0.0.1，绑定具体内网 IP 时直连该 IP
+# 推导本机健康检查 host 与 port：绑定全网卡或通配端口时回落 127.0.0.1，绑定具体内网 IP/端口时直连对应地址
 VLOGS_LISTEN_HOST="${VLOGS_LISTEN%:*}"
 if [[ -z "$VLOGS_LISTEN_HOST" || "$VLOGS_LISTEN_HOST" == "0.0.0.0" || "$VLOGS_LISTEN_HOST" == "[::]" ]]; then
     VLOGS_HEALTH_HOST="127.0.0.1"
 else
     VLOGS_HEALTH_HOST="$VLOGS_LISTEN_HOST"
 fi
-VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_PORT}/health"
+if [[ "$VLOGS_LISTEN" == *:* ]]; then
+    VLOGS_HEALTH_PORT="${VLOGS_LISTEN##*:}"
+else
+    VLOGS_HEALTH_PORT="${VLOGS_PORT}"
+fi
+VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_HEALTH_PORT}/health"
 
 rotate_daemon_log() {
     local max_bytes="${1:-52428800}"
@@ -113,9 +118,11 @@ do_start() {
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
         local auth_user_file="${VLOGS_HOME}/.http_auth_user"
         local auth_pass_file="${VLOGS_HOME}/.http_auth_pass"
-        printf '%s' "$VICTORIALOGS_AUTH_USER" > "$auth_user_file"
-        printf '%s' "$VICTORIALOGS_AUTH_PASS" > "$auth_pass_file"
-        chmod 600 "$auth_user_file" "$auth_pass_file"
+        (
+            umask 077
+            printf '%s' "$VICTORIALOGS_AUTH_USER" > "$auth_user_file"
+            printf '%s' "$VICTORIALOGS_AUTH_PASS" > "$auth_pass_file"
+        )
         extra_args+=("-httpAuth.username=file://${auth_user_file}" "-httpAuth.password=file://${auth_pass_file}")
     fi
 
@@ -178,7 +185,7 @@ do_stop() {
 do_status() {
     local pid=""
     if pid="$(get_vlogs_pid)"; then
-        log_info "VictoriaLogs RUNNING (PID: ${pid}, Port: ${VLOGS_PORT}, Retention: ${VLOGS_RETENTION})"
+        log_info "VictoriaLogs RUNNING (PID: ${pid}, Listen: ${VLOGS_LISTEN}, Retention: ${VLOGS_RETENTION})"
         return 0
     fi
     log_info "VictoriaLogs STOPPED (Home: ${VLOGS_HOME})"

@@ -108,7 +108,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "get_player_timeline",
-        "description": "按时间顺序获取指定玩家或账号跨所有节点（Login/Game/Cross）的结构化日志时间线（player_id 与 account_id 至少填一个），可选混排 BI 流水对账。",
+        "description": "按时间顺序获取指定玩家或账号跨所有节点（Login/Game/Cross）的结构化日志时间线（player_id 与 account_id 至少填一个；同时提供时自动关联该账号下无 player_id 的登录服日志），可选混排 BI 流水对账。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -161,6 +161,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "level": {"type": "string", "description": "可选级别过滤：INFO / WARN / ERROR"},
                 "server_id": {"type": "string", "description": "可选逻辑区服 ID"},
                 "node_id": {"type": "string", "description": "可选物理节点 ID（如 game_test / login_test）"},
+                "search_stack": {"type": "boolean", "description": "keyword 是否同时检索异常堆栈 stack 与异常类名 err_class（默认 true）"},
                 "limit": {"type": "integer", "description": "返回最大条数（默认 100，上限 500）"},
             },
         },
@@ -182,7 +183,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "locate_player_nodes",
-        "description": "定位指定玩家或账号在时间窗内活跃过的全部物理节点（node_id）、逻辑区服及首末活跃时间（player_id 与 account_id 至少填一个）。",
+        "description": "定位指定玩家或账号在时间窗内活跃过的全部物理节点（node_id）、逻辑区服及首末活跃时间（player_id 与 account_id 至少填一个；同时提供时自动关联该账号下无 player_id 的登录服日志）。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -250,6 +251,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             level=args.get("level"),
             server_id=args.get("server_id"),
             node_id=args.get("node_id"),
+            search_stack=bool(args.get("search_stack", True)),
             limit=_clamp_limit(args.get("limit"), 100),
         )
     if name == "aggregate_errors":

@@ -55,6 +55,7 @@ class LogBackend(ABC):
         level: str | None = None,
         server_id: str | None = None,
         node_id: str | None = None,
+        search_stack: bool = True,
         limit: int = 100,
     ) -> dict[str, Any]:
         """根据源码 Logger/类名或关键日志文案反查全服命中日志。"""

@@ -83,207 +83,207 @@
         <logger name="org.quartz" level="warn"/>
 
         <!--additivity,boolean,用来指定输出添加关系,子Logger的输出是否需要输出到父Logger中-->
-        <AsyncRoot level="info" includeLocation="false" >
+        <Root level="info" includeLocation="false" >
             <AppenderRef ref="Console"/>
             <AppenderRef ref="Stdout"/>
             <AppenderRef ref="Warn"/>
             <AppenderRef ref="Error"/>
             <AppenderRef ref="StructuredJson" level="${sys:STRUCTURED_LOG_LEVEL:-INFO}"/>
-        </AsyncRoot>
+        </Root>
 
-        <AsyncLogger name="System" level="info" includeLocation="false" additivity="true">
+        <Logger name="System" level="info" includeLocation="false" additivity="true">
             <AppenderRef ref="System"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="Warn" level="warn" includeLocation="false" additivity="true">
+        <Logger name="Warn" level="warn" includeLocation="false" additivity="true">
             <AppenderRef ref="Warn"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="Error" level="error" includeLocation="false" additivity="true">
+        <Logger name="Error" level="error" includeLocation="false" additivity="true">
             <AppenderRef ref="Error"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="Net" level="info" includeLocation="false" additivity="true">
+        <Logger name="Net" level="info" includeLocation="false" additivity="true">
             <AppenderRef ref="Net"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="Monitor" level="info" includeLocation="false" additivity="false">
+        <Logger name="Monitor" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="Monitor"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="Db" level="info" includeLocation="false" additivity="false">
+        <Logger name="Db" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="Db"/>
-        </AsyncLogger>
+        </Logger>
 
         <!--  已处理的日志  ============================================================== start -->
 
-        <AsyncLogger name="heart" level="info" includeLocation="false" additivity="false">
+        <Logger name="heart" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="heart"/>
-        </AsyncLogger>
-        <AsyncLogger name="serverevent" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="serverevent" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="serverevent"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="login" level="info" includeLocation="false" additivity="false">
+        <Logger name="login" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="login"/>
-        </AsyncLogger>
-        <AsyncLogger name="login_wxxcx" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="login_wxxcx" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="login_wxxcx"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="rolebuild" level="info" includeLocation="false" additivity="false">
+        <Logger name="rolebuild" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="rolebuild"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="rolelogin" level="info" includeLocation="false" additivity="false">
+        <Logger name="rolelogin" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="rolelogin"/>
-        </AsyncLogger>
-        <AsyncLogger name="logout" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="logout" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="logout"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="levelup" level="info" includeLocation="false" additivity="false">
+        <Logger name="levelup" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="levelup"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="item" level="info" includeLocation="false" additivity="false">
+        <Logger name="item" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="item"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="money" level="info" includeLocation="false" additivity="false">
+        <Logger name="money" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="money"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="recharge" level="info" includeLocation="false" additivity="false">
+        <Logger name="recharge" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="recharge"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="shoptrade" level="info" includeLocation="false" additivity="false">
+        <Logger name="shoptrade" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="shoptrade"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="activity" level="info" includeLocation="false" additivity="false">
+        <Logger name="activity" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="activity"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="pvpfight" level="info" includeLocation="false" additivity="false">
+        <Logger name="pvpfight" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="pvpfight"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="task" level="info" includeLocation="false" additivity="false">
+        <Logger name="task" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="task"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="pvefight" level="info" includeLocation="false" additivity="false">
+        <Logger name="pvefight" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="pvefight"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="newstages" level="info" includeLocation="false" additivity="false">
+        <Logger name="newstages" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="newstages"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="achievement" level="info" includeLocation="false" additivity="false">
+        <Logger name="achievement" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="achievement"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="gethero" level="info" includeLocation="false" additivity="false">
+        <Logger name="gethero" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="gethero"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="heroraise" level="info" includeLocation="false" additivity="false">
+        <Logger name="heroraise" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="heroraise"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="invite" level="info" includeLocation="false" additivity="false">
+        <Logger name="invite" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="invite"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="rank" level="info" includeLocation="false" additivity="false">
+        <Logger name="rank" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="rank"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="adwatching" level="info" includeLocation="false" additivity="false">
+        <Logger name="adwatching" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="adwatching"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="recruit" level="info" includeLocation="false" additivity="false">
+        <Logger name="recruit" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="recruit"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="gemtowerbuff" level="info" includeLocation="false" additivity="false">
+        <Logger name="gemtowerbuff" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="gemtowerbuff"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="gemtowersweep" level="info" includeLocation="false" additivity="false">
+        <Logger name="gemtowersweep" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="gemtowersweep"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="equiptowerassist" level="info" includeLocation="false" additivity="false">
+        <Logger name="equiptowerassist" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="equiptowerassist"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="equiptowerassistbox" level="info" includeLocation="false" additivity="false">
+        <Logger name="equiptowerassistbox" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="equiptowerassistbox"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="equiptowerassistvideo" level="info" includeLocation="false" additivity="false">
+        <Logger name="equiptowerassistvideo" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="equiptowerassistvideo"/>
-        </AsyncLogger>
+        </Logger>
 
 
 
-        <AsyncLogger name="rsgtreegrow" level="info" includeLocation="false" additivity="false">
+        <Logger name="rsgtreegrow" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="rsgtreegrow"/>
-        </AsyncLogger>
-        <AsyncLogger name="demonsweep" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="demonsweep" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="demonsweep"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="lingshanpurchase" level="info" includeLocation="false" additivity="false">
+        <Logger name="lingshanpurchase" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="lingshanpurchase"/>
-        </AsyncLogger>
-        <AsyncLogger name="lingshansweep" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="lingshansweep" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="lingshansweep"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="dashengchallenge" level="info" includeLocation="false" additivity="false">
+        <Logger name="dashengchallenge" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="dashengchallenge"/>
-        </AsyncLogger>
-        <AsyncLogger name="dashengpurchase" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="dashengpurchase" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="dashengpurchase"/>
-        </AsyncLogger>
-        <AsyncLogger name="commonlevelup" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="commonlevelup" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="commonlevelup"/>
-        </AsyncLogger>
-        <AsyncLogger name="herobook" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="herobook" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="herobook"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="guildcreate" level="info" includeLocation="false" additivity="false">
+        <Logger name="guildcreate" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guildcreate"/>
-        </AsyncLogger>
-        <AsyncLogger name="guildjoin" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="guildjoin" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guildjoin"/>
-        </AsyncLogger>
-        <AsyncLogger name="guildupgrade" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="guildupgrade" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guildupgrade"/>
-        </AsyncLogger>
-        <AsyncLogger name="guildmemberpositionchange" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="guildmemberpositionchange" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guildmemberpositionchange"/>
-        </AsyncLogger>
-        <AsyncLogger name="guildinfochange" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="guildinfochange" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guildinfochange"/>
-        </AsyncLogger>
+        </Logger>
 
-        <AsyncLogger name="guildbargain" level="info" includeLocation="false" additivity="false">
+        <Logger name="guildbargain" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guildbargain"/>
-        </AsyncLogger>
-        <AsyncLogger name="guildbargainpurchase" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="guildbargainpurchase" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guildbargainpurchase"/>
-        </AsyncLogger>
-        <AsyncLogger name="guilddonate" level="info" includeLocation="false" additivity="false">
+        </Logger>
+        <Logger name="guilddonate" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guilddonate"/>
-        </AsyncLogger>
+        </Logger>
 
         <!--  已处理的日志  ============================================================== end -->
     </Loggers>

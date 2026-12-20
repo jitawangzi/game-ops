@@ -55,16 +55,16 @@ transforms:
       if exists(.msg_name) && .msg_name != null { .msg_name = to_string!(.msg_name) }
       if exists(.msg) && .msg != null {
         msg_str = to_string!(.msg)
-        msg_str = replace(msg_str, r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|authorization)"?\s*[:=]\s*"?(?:Bearer\s+)?)[^&\s,;"\x27\}]+', "${1}***")
-        msg_str = replace(msg_str, r'(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key)\[)[^\]]+', "${1}***")
+        msg_str = replace(msg_str, r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}]+', "${1}***")
+        msg_str = replace(msg_str, r'(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id)\[)[^\]]+', "${1}***")
         .msg = msg_str
       } else {
         .msg = ""
       }
       if exists(.stack) && .stack != null {
         stack_str = to_string!(.stack)
-        stack_str = replace(stack_str, r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|authorization)"?\s*[:=]\s*"?(?:Bearer\s+)?)[^&\s,;"\x27\}]+', "${1}***")
-        stack_str = replace(stack_str, r'(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key)\[)[^\]]+', "${1}***")
+        stack_str = replace(stack_str, r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}]+', "${1}***")
+        stack_str = replace(stack_str, r'(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id)\[)[^\]]+', "${1}***")
         .stack = stack_str
       }
 
@@ -94,9 +94,12 @@ transforms:
         account_id = string(parts[8]) ?? ""
         player_id = string(parts[9]) ?? ""
       }
-      ts_iso = format_timestamp!(now(), "%Y-%m-%dT%H:%M:%S%.3f+08:00")
+      if server_id == "null" || server_id == "-1" { server_id = "" }
+      if account_id == "null" || account_id == "-1" { account_id = "" }
+      if player_id == "null" || player_id == "-1" { player_id = "" }
+      ts_iso = format_timestamp!(now(), "%Y-%m-%dT%H:%M:%S%.3f__VECTOR_TIMEZONE_OFFSET__")
       if raw_ts != "" {
-        parsed_ts, ts_err = parse_timestamp(raw_ts + "+08:00", "%Y-%m-%d %H:%M:%S%z")
+        parsed_ts, ts_err = parse_timestamp(raw_ts + "__VECTOR_TIMEZONE_OFFSET__", "%Y-%m-%d %H:%M:%S%z")
         if ts_err == null {
           ts_iso = format_timestamp!(parsed_ts, "%Y-%m-%dT%H:%M:%S%.3f%:z")
         }

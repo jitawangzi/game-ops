@@ -17,7 +17,12 @@
         <TimeBasedTriggeringPolicy/>
         <SizeBasedTriggeringPolicy size="512MB"/>
       </Policies>
-      <DefaultRolloverStrategy max="30"/>
+      <DefaultRolloverStrategy max="30">
+        <Delete basePath="${path_system}" maxDepth="2">
+          <IfFileName glob="*/stdout.*.log"/>
+          <IfLastModified age="14d"/>
+        </Delete>
+      </DefaultRolloverStrategy>
     </RollingRandomAccessFile>
 
     <RollingRandomAccessFile name="Warn" fileName="${path_system}/warn.log"
@@ -27,7 +32,12 @@
         <TimeBasedTriggeringPolicy/>
         <SizeBasedTriggeringPolicy size="256MB"/>
       </Policies>
-      <DefaultRolloverStrategy max="30"/>
+      <DefaultRolloverStrategy max="30">
+        <Delete basePath="${path_system}" maxDepth="2">
+          <IfFileName glob="*/warn.*.log"/>
+          <IfLastModified age="14d"/>
+        </Delete>
+      </DefaultRolloverStrategy>
       <Filters>
         <LevelRangeFilter minLevel="WARN" maxLevel="WARN" onMatch="ACCEPT" onMismatch="DENY"/>
       </Filters>
@@ -40,7 +50,12 @@
         <TimeBasedTriggeringPolicy/>
         <SizeBasedTriggeringPolicy size="256MB"/>
       </Policies>
-      <DefaultRolloverStrategy max="30"/>
+      <DefaultRolloverStrategy max="30">
+        <Delete basePath="${path_system}" maxDepth="2">
+          <IfFileName glob="*/err.*.log"/>
+          <IfLastModified age="30d"/>
+        </Delete>
+      </DefaultRolloverStrategy>
       <Filters>
         <ThresholdFilter level="ERROR" onMatch="ACCEPT" onMismatch="DENY"/>
       </Filters>
@@ -68,12 +83,12 @@
     <Logger name="org.redisson" level="warn"/>
     <Logger name="org.apache" level="warn"/>
 
-    <AsyncRoot level="info" includeLocation="false">
+    <Root level="info" includeLocation="false">
       <AppenderRef ref="Console"/>
       <AppenderRef ref="Stdout"/>
       <AppenderRef ref="Warn"/>
       <AppenderRef ref="Error"/>
       <AppenderRef ref="StructuredJson" level="${sys:STRUCTURED_LOG_LEVEL:-INFO}"/>
-    </AsyncRoot>
+    </Root>
   </Loggers>
 </Configuration>

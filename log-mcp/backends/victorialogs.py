@@ -13,10 +13,10 @@ from typing import Any
 from .base import LogBackend
 
 _SECRET_KV_PATTERN = re.compile(
-    r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|authorization)"?\s*[:=]\s*"?(?:Bearer\s+)?)([^&\s,;"\'\}]+)'
+    r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}]+)'
 )
 _SECRET_BRACKET_PATTERN = re.compile(
-    r"(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key)\[)([^\]]+)"
+    r"(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key|passport_?session_?id|session_?id)\[)([^\]]+)"
 )
 _MAX_STACK_CHARS = 1500
 _MAX_MSG_CHARS = 1000
@@ -174,6 +174,14 @@ class VictoriaLogsBackend(LogBackend):
             "streams": rows,
         }
 
+    def _identity_clause(self, norm_player: str | None, norm_account: str | None) -> str:
+        """构造玩家/账号过滤表达式；同时提供时用 OR 关联该账号下无 player_id 的登录服日志。"""
+        if norm_player and norm_account:
+            return f'(player_id:={quote_logsql(norm_player)} OR (account_id:={quote_logsql(norm_account)} AND player_id:=""))'
+        if norm_player:
+            return f"player_id:={quote_logsql(norm_player)}"
+        return f"account_id:={quote_logsql(str(norm_account))}"
+
     def get_player_timeline(
         self,
         player_id: str | None = None,
@@ -195,11 +203,7 @@ class VictoriaLogsBackend(LogBackend):
             raise ValueError(f"非法 order 参数: {order!r}，允许值为 latest / asc / desc")
 
         safe_limit = max(1, min(limit, 500))
-        clauses: list[str] = []
-        if norm_player:
-            clauses.append(f"player_id:={quote_logsql(norm_player)}")
-        if norm_account:
-            clauses.append(f"account_id:={quote_logsql(norm_account)}")
+        clauses: list[str] = [self._identity_clause(norm_player, norm_account)]
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
@@ -270,6 +274,7 @@ class VictoriaLogsBackend(LogBackend):
         level: str | None = None,
         server_id: str | None = None,
         node_id: str | None = None,
+        search_stack: bool = True,
         limit: int = 100,
     ) -> dict[str, Any]:
         has_logger = bool(logger_or_class and logger_or_class.strip())
@@ -284,7 +289,11 @@ class VictoriaLogsBackend(LogBackend):
         if has_logger:
             clauses.append(f"logger:~{quote_logsql(str(logger_or_class).strip())}")
         if has_keyword:
-            clauses.append(quote_logsql(str(keyword).strip()))
+            kw = quote_logsql(str(keyword).strip())
+            if search_stack:
+                clauses.append(f"(_msg:{kw} OR stack:{kw} OR err_class:{kw})")
+            else:
+                clauses.append(f"_msg:{kw}")
         if level and level.strip():
             clauses.append(f"level:={quote_logsql(level.strip().upper())}")
         if server_id and server_id.strip():
@@ -346,11 +355,7 @@ class VictoriaLogsBackend(LogBackend):
         norm_account = str(account_id).strip() if account_id is not None and str(account_id).strip() else None
         if not norm_player and not norm_account:
             raise ValueError("locate_player_nodes 至少需要提供 player_id 或 account_id 之一")
-        clauses: list[str] = []
-        if norm_player:
-            clauses.append(f"player_id:={quote_logsql(norm_player)}")
-        if norm_account:
-            clauses.append(f"account_id:={quote_logsql(norm_account)}")
+        clauses: list[str] = [self._identity_clause(norm_player, norm_account)]
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)

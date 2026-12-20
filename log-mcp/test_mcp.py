@@ -145,6 +145,11 @@ class LogMcpTest(unittest.TestCase):
         )
         self.assertEqual(mask_sensitive("token: zzz123"), "token: ***")
         self.assertEqual(mask_sensitive("Processing login token[user1 pass123]"), "Processing login token[***]")
+        self.assertEqual(mask_sensitive('"Authorization": "Basic dXNlcjpwYXNz"'), '"Authorization": "Basic ***"')
+        self.assertEqual(mask_sensitive("Authorization: Digest abc123"), "Authorization: Digest ***")
+        self.assertEqual(mask_sensitive("passportSessionId=998877"), "passportSessionId=***")
+        self.assertEqual(mask_sensitive('"sessionId":"sid_123"'), '"sessionId":"***"')
+        self.assertEqual(mask_sensitive("session_id[abc]"), "session_id[***]")
 
     def test_time_window_guardrails(self) -> None:
         with self.assertRaises(ValueError):
@@ -244,6 +249,28 @@ class LogMcpTest(unittest.TestCase):
         ln_acc = call_tool(self.backend, "locate_player_nodes", {"account_id": "acc_9527"})
         self.assertEqual(ln_acc["account_id"], "acc_9527")
         self.assertIn('account_id:="acc_9527"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+
+        # 同时传 player_id 和 account_id 时用 OR 关联无 player_id 的登录服日志
+        call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "account_id": "acc_1"})
+        self.assertIn(
+            '(player_id:="10086" OR (account_id:="acc_1" AND player_id:=""))',
+            _MockVictoriaLogsHandler.last_requests[-1]["query"],
+        )
+        call_tool(self.backend, "locate_player_nodes", {"player_id": "10086", "account_id": "acc_1"})
+        self.assertIn(
+            '(player_id:="10086" OR (account_id:="acc_1" AND player_id:=""))',
+            _MockVictoriaLogsHandler.last_requests[-1]["query"],
+        )
+
+        # 验证 search_by_code_anchor 默认检索 _msg/stack/err_class，可关闭 search_stack
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "NullPointerException"})
+        self.assertIn(
+            '(_msg:"NullPointerException" OR stack:"NullPointerException" OR err_class:"NullPointerException")',
+            _MockVictoriaLogsHandler.last_requests[-1]["query"],
+        )
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "search_stack": False})
+        self.assertIn('_msg:"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        self.assertNotIn('stack:"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
     def test_all_six_tools(self) -> None:
         h = call_tool(self.backend, "log_health", {})
