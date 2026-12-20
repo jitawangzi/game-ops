@@ -185,12 +185,39 @@ function Format-NodeBanner {
     return "$($NodeProfile['NodeId']) [$covered] ($(Get-SshTarget -Profile $NodeProfile), $($NodeProfile['AccessMode']))"
 }
 
+function Get-SyncOpsTargetNodes {
+    param([switch]$Quiet)
+    $explicitRole = -not [string]::IsNullOrWhiteSpace($Role) -and ($Role -ine 'all')
+    if ($explicitRole) {
+        return Get-UniqueNodeProfiles -Profile $profile -Roles @($Role.ToLowerInvariant()) -Access 'rw' -Node $Node -AllowImplicitMulti:$false
+    }
+
+    $roles = @('loginserver', 'gameserver', 'crossserver')
+    $rawLogNodes = Get-RawNodeList -Profile $profile -Role 'logserver'
+    if ($rawLogNodes.Count -gt 0) {
+        $hasWritableLogServer = $true
+        if ($profile.IsProduction) {
+            $hasWritableLogServer = $false
+            foreach ($ln in $rawLogNodes) {
+                $hasRw = ($ln.ContainsKey('SshHostRw') -and -not [string]::IsNullOrWhiteSpace([string]$ln['SshHostRw'])) -or
+                         ($ln.ContainsKey('SshHost') -and -not [string]::IsNullOrWhiteSpace([string]$ln['SshHost']))
+                if ($hasRw) { $hasWritableLogServer = $true; break }
+            }
+        }
+        if ($hasWritableLogServer) {
+            $roles += 'logserver'
+        } elseif (-not $Quiet) {
+            Write-OpsLog -Level 'INFO' -Message "环境 [$Env] 的 logserver 仅配置只读通道 (SshHostRo)，默认 sync-ops 已自动跳过"
+        }
+    }
+
+    return Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti
+}
+
 function Resolve-ActionTargetPreview {
     switch ($Action) {
         'sync-ops' {
-            $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
-            $allowMulti = ([string]::IsNullOrWhiteSpace($Role) -or $Role -ieq 'all')
-            return ,@(Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti:$allowMulti)
+            return ,@(Get-SyncOpsTargetNodes -Quiet)
         }
         'deploy-agent' {
             $normSvc = Resolve-NormalizedService -Service $Service
@@ -212,6 +239,11 @@ function Resolve-ActionTargetPreview {
                 $allTargets += Resolve-NodeProfiles -Profile $profile -Role $svc -Access 'rw' -Node $Node
             }
             return ,@($allTargets)
+        }
+        { $_ -in @('vector-start', 'vector-stop', 'vector-restart') } {
+            $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
+            $allowMulti = [string]::IsNullOrWhiteSpace($Role) -or ($Role -ieq 'all')
+            return ,@(Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti:$allowMulti)
         }
         'rollback' {
             $normSvc = Resolve-NormalizedService -Service $Service
@@ -292,9 +324,7 @@ switch ($Action) {
     }
 
     'sync-ops' {
-        $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
-        $allowMulti = ([string]::IsNullOrWhiteSpace($Role) -or $Role -ieq 'all')
-        $targets = Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti:$allowMulti
+        $targets = Get-SyncOpsTargetNodes
         if ($targets.Count -eq 0) {
             throw "环境 [$Env] 未找到任何可同步的目标节点"
         }
@@ -465,7 +495,7 @@ switch ($Action) {
         foreach ($np in $logNodes) {
             $vlogsUrl = if ($np.ContainsKey('VictoriaLogsUrl') -and $np['VictoriaLogsUrl']) { [string]$np['VictoriaLogsUrl'] } else { '' }
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $cmd = "if [ -x '$nodeRemoteBin/victorialogs.sh' ]; then bash '$nodeRemoteBin/victorialogs.sh' status --env '$Env'; fi; curl -sf http://127.0.0.1:9428/health && echo ' [OK] /health reachable' || echo ' [WARN] /health unreachable'"
+            $cmd = "if [ -f '$nodeRemoteBin/victorialogs.sh' ]; then bash '$nodeRemoteBin/victorialogs.sh' status --env '$Env'; bash '$nodeRemoteBin/victorialogs.sh' health --env '$Env'; else echo '[WARN] 未找到 $nodeRemoteBin/victorialogs.sh，请先执行 sync-ops'; exit 1; fi"
             Write-OpsLog -Level 'STEP' -Message "查询 [vlogs-status] -> $(Format-NodeBanner -NodeProfile $np) $vlogsUrl"
             Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun -AllowFailure
         }

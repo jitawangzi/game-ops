@@ -64,21 +64,45 @@ def _clamp_limit(raw_limit: Any, default: int = 100) -> int:
     return max(1, min(val, _MAX_LIMIT))
 
 
+def _parse_iso_time(raw: str, field_name: str) -> datetime:
+    """解析 ISO-8601 / RFC3339 时间字符串（兼容末尾 Z），缺省时区视为 UTC。"""
+    normalized = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        raise ValueError(f"非法时间格式 {field_name}={raw!r}，请使用 ISO-8601 / RFC3339 格式") from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple[str, str]:
     default_start, default_end = _default_window(default_hours)
     start = str(args.get("start_time") or default_start).strip()
     end = str(args.get("end_time") or default_end).strip()
+    start_dt = _parse_iso_time(start, "start_time")
+    end_dt = _parse_iso_time(end, "end_time")
+    delta = end_dt - start_dt
+    if delta <= timedelta(0):
+        raise ValueError(f"时间窗非法: end_time ({end}) 必须晚于 start_time ({start})")
+    max_delta = timedelta(hours=_MAX_WINDOW_HOURS)
+    if delta > max_delta:
+        raise ValueError(
+            f"时间窗超过上限: 当前 {delta.total_seconds() / 3600:.2f}h，最大允许 {_MAX_WINDOW_HOURS}h（7天）"
+        )
     return start, end
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "log_health",
-        "description": "检查集中日志库连通性，并按 env / service / node_id / log_type 统计当前可查日志流数量。",
+        "description": "检查集中日志库连通性，并按 env / service / node_id / log_type 统计指定时间窗（默认近 24h）内的可查日志流数量。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "env": {"type": "string", "description": "可选环境名，例如 test 或 prod"},
+                "start_time": {"type": "string", "description": "可选开始时间（ISO-8601 或 RFC3339，默认近 24h）"},
+                "end_time": {"type": "string", "description": "可选结束时间（ISO-8601 或 RFC3339，默认当前时间）"},
             },
         },
     },
@@ -120,7 +144,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "search_by_code_anchor",
-        "description": "从源码中的 Logger/类名或关键日志文案反查全服命中日志，适合 AI 读代码后直接搜证据。",
+        "description": "从源码中的 Logger/类名或关键日志文案反查全服命中日志（logger_or_class 与 keyword 至少填一个），适合 AI 读代码后直接搜证据。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -171,7 +195,8 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
     """统一分发只读工具调用。"""
     args = arguments or {}
     if name == "log_health":
-        return backend.health(env=args.get("env"))
+        start, end = _resolve_time_window(args, default_hours=24)
+        return backend.health(env=args.get("env"), start_time=start, end_time=end)
     if name == "get_player_timeline":
         player_id = str(args.get("player_id") or "").strip()
         if not player_id:
@@ -199,10 +224,14 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             limit=_clamp_limit(args.get("limit"), 200),
         )
     if name == "search_by_code_anchor":
+        logger_or_class = str(args.get("logger_or_class") or "").strip() or None
+        keyword = str(args.get("keyword") or "").strip() or None
+        if not logger_or_class and not keyword:
+            raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
         start, end = _resolve_time_window(args)
         return backend.search_by_code_anchor(
-            logger_or_class=args.get("logger_or_class"),
-            keyword=args.get("keyword"),
+            logger_or_class=logger_or_class,
+            keyword=keyword,
             start_time=start,
             end_time=end,
             env=args.get("env"),

@@ -7,12 +7,16 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .base import LogBackend
 
-_SECRET_PATTERN = re.compile(
-    r"(?i)(password|passwd|token|secret|paysign|sessionkey|authorization)=([^&\s,;\"']+)"
+_SECRET_KV_PATTERN = re.compile(
+    r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|authorization)"?\s*[:=]\s*"?(?:Bearer\s+)?)([^&\s,;"\'\}]+)'
+)
+_SECRET_BRACKET_PATTERN = re.compile(
+    r"(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key)\[)([^\]]+)"
 )
 _MAX_STACK_CHARS = 1500
 _MAX_MSG_CHARS = 1000
@@ -25,8 +29,9 @@ def quote_logsql(value: str) -> str:
 
 
 def mask_sensitive(text: str) -> str:
-    """对常见凭据字段做只读返回前脱敏。"""
-    return _SECRET_PATTERN.sub(r"\1=***", text)
+    """对常见凭据字段（key=val / JSON "key":"val" / key: val / Bearer / key[...]）做只读返回前脱敏。"""
+    masked = _SECRET_KV_PATTERN.sub(r"\1***", text)
+    return _SECRET_BRACKET_PATTERN.sub(r"\1***", masked)
 
 
 def _normalize_entry(raw: dict[str, Any]) -> dict[str, Any]:
@@ -146,16 +151,26 @@ class VictoriaLogsBackend(LogBackend):
         effective = env.strip() if env else self.default_env
         return f"env:{quote_logsql(effective)}" if effective else None
 
-    def health(self, env: str | None = None) -> dict[str, Any]:
+    def health(
+        self,
+        env: str | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+    ) -> dict[str, Any]:
         health_text = self._http_get("/health").strip()
+        if not start_time or not end_time:
+            now = datetime.now(timezone.utc)
+            end_time = end_time or now.isoformat().replace("+00:00", "Z")
+            start_time = start_time or (now - timedelta(hours=24)).isoformat().replace("+00:00", "Z")
         filters = [self._env_filter(env)]
         base_q = " AND ".join(f for f in filters if f) or "*"
         stats_q = f"{base_q} | stats by (env, service, node_id, log_type) count() as cnt"
-        rows = self._query_ndjson(stats_q, limit=100)
+        rows = self._query_ndjson(stats_q, start_time=start_time, end_time=end_time, limit=100)
         return {
             "backend": "victorialogs",
             "url": self.base_url,
             "status": health_text or "OK",
+            "window": {"start": start_time, "end": end_time},
             "streams": rows,
         }
 
@@ -169,6 +184,7 @@ class VictoriaLogsBackend(LogBackend):
         levels: list[str] | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
+        safe_limit = max(1, min(limit, 500))
         clauses = [f"player_id:{quote_logsql(str(player_id).strip())}"]
         env_clause = self._env_filter(env)
         if env_clause:
@@ -179,8 +195,8 @@ class VictoriaLogsBackend(LogBackend):
             valid_levels = [quote_logsql(lv.strip().upper()) for lv in levels if lv and lv.strip()]
             if valid_levels:
                 clauses.append(f"level:({ ' OR '.join(valid_levels) })")
-        query = f"{' AND '.join(clauses)} | sort by (_time) asc"
-        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=limit)
+        query = f"{' AND '.join(clauses)} | sort by (_time) asc limit {safe_limit}"
+        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
         entries = [_normalize_entry(r) for r in raw_rows]
         return {
             "query": query,
@@ -197,12 +213,13 @@ class VictoriaLogsBackend(LogBackend):
         env: str | None = None,
         limit: int = 200,
     ) -> dict[str, Any]:
+        safe_limit = max(1, min(limit, 500))
         clauses = [f"trace_id:{quote_logsql(trace_id.strip())}"]
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
-        query = f"{' AND '.join(clauses)} | sort by (_time) asc"
-        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=limit)
+        query = f"{' AND '.join(clauses)} | sort by (_time) asc limit {safe_limit}"
+        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
         entries = [_normalize_entry(r) for r in raw_rows]
         return {
             "query": query,
@@ -222,20 +239,25 @@ class VictoriaLogsBackend(LogBackend):
         server_id: str | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
+        has_logger = bool(logger_or_class and logger_or_class.strip())
+        has_keyword = bool(keyword and keyword.strip())
+        if not has_logger and not has_keyword:
+            raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
+        safe_limit = max(1, min(limit, 500))
         clauses: list[str] = ['log_type:"app"']
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
-        if logger_or_class and logger_or_class.strip():
-            clauses.append(f"logger:~{quote_logsql(logger_or_class.strip())}")
-        if keyword and keyword.strip():
-            clauses.append(quote_logsql(keyword.strip()))
+        if has_logger:
+            clauses.append(f"logger:~{quote_logsql(str(logger_or_class).strip())}")
+        if has_keyword:
+            clauses.append(quote_logsql(str(keyword).strip()))
         if level and level.strip():
             clauses.append(f"level:{quote_logsql(level.strip().upper())}")
         if server_id and server_id.strip():
             clauses.append(f"server_id:{quote_logsql(server_id.strip())}")
-        query = f"{' AND '.join(clauses)} | sort by (_time) desc"
-        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=limit)
+        query = f"{' AND '.join(clauses)} | sort by (_time) desc limit {safe_limit}"
+        raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
         entries = [_normalize_entry(r) for r in raw_rows]
         return {
             "query": query,
@@ -264,7 +286,7 @@ class VictoriaLogsBackend(LogBackend):
         query = (
             f"{' AND '.join(clauses)} "
             f"| stats by (service, node_id, level, logger, err_class) count() as cnt, max(_time) as last_seen "
-            f"| sort by (cnt) desc | limit {safe_limit}"
+            f"| sort by (cnt) desc limit {safe_limit}"
         )
         rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
         return {

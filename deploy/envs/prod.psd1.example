@@ -31,11 +31,12 @@
             SshHostRo = 'prod-s1-cross-ro'
             SshHostRw = 'prod-s1-cross-rw'
         }
-        # 独立日志服：仅配 SshHostRo，物理禁止任何写操作
+        # 独立日志服：默认仅配 SshHostRo（物理禁止写操作）；如需远程同步/运维 VictoriaLogs 可另配独立 SshHostRw
         logserver = @{
-            Id        = 'log-1'
-            SshHostRo = 'prod-s1-log-ro'
-            LogRoot   = '/data/game-logs'
+            Id              = 'log-1'
+            SshHostRo       = 'prod-s1-log-ro'
+            LogRoot         = '/data/game-logs'
+            VictoriaLogsUrl = 'http://172.17.34.50:9428'
         }
         # 生产环境禁止配置 loadgen，杜绝压测指向线上
     }

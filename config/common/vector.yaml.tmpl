@@ -13,6 +13,8 @@ sources:
       - "__GAME_LOG_GLOB__"
     read_from: beginning
     ignore_older_secs: 604800
+    fingerprint:
+      strategy: device_and_inode
 
   # 2. BI 业务流水只读旁路采集（ASCII 0x01 分隔，排除高频心跳 heart）
   bi_cylog:
@@ -52,7 +54,8 @@ transforms:
       if exists(.msg_name) && .msg_name != null { .msg_name = to_string!(.msg_name) }
       if exists(.msg) && .msg != null {
         msg_str = to_string!(.msg)
-        msg_str = replace(msg_str, r'(?i)(password|token|secret|paysign)=[^&\s,;]+', "${1}=***")
+        msg_str = replace(msg_str, r'(?i)("?(?:password|passwd|pwd|token|secret|paysign|session_?key|authorization)"?\s*[:=]\s*"?(?:Bearer\s+)?)[^&\s,;"\x27\}]+', "${1}***")
+        msg_str = replace(msg_str, r'(?i)((?:password|passwd|pwd|token|secret|paysign|session_?key)\[)[^\]]+', "${1}***")
         .msg = msg_str
       } else {
         .msg = ""
@@ -72,10 +75,18 @@ transforms:
       node_id = if exists(node_match.node_id) { string!(node_match.node_id) } else { "unknown" }
       parts = split(raw, r'\x01')
       raw_ts = string(parts[0]) ?? ""
-      event_name = string(parts[3]) ?? ""
-      server_id = string(parts[6]) ?? ""
-      account_id = string(parts[8]) ?? ""
-      player_id = string(parts[9]) ?? ""
+      if match(file_path, r'(?:/|\\)serverevent\.log\.') {
+        # GameLogger.serverEvent() 为 9 列格式: ts|appKey|sdkVersion|system|adChannel|sdkDeviceId|accountId|eventId|version
+        event_name = "serverevent"
+        server_id = node_id
+        account_id = string(parts[6]) ?? ""
+        player_id = ""
+      } else {
+        event_name = string(parts[3]) ?? ""
+        server_id = string(parts[6]) ?? ""
+        account_id = string(parts[8]) ?? ""
+        player_id = string(parts[9]) ?? ""
+      }
       ts_iso = format_timestamp!(now(), "%Y-%m-%dT%H:%M:%S%.3f+08:00")
       if raw_ts != "" {
         parsed_ts, ts_err = parse_timestamp(raw_ts + "+08:00", "%Y-%m-%d %H:%M:%S%z")
@@ -114,6 +125,6 @@ sinks:
       max_events: 500
       timeout_secs: 1
     buffer:
-      type: memory
-      max_events: 10000
-      when_full: drop_newest
+      type: __VECTOR_BUFFER_TYPE__
+      __VECTOR_BUFFER_LIMIT_LINE__
+      when_full: __VECTOR_BUFFER_WHEN_FULL__

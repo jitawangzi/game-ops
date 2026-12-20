@@ -48,6 +48,18 @@ VEC_TMPL="${OPS_ROOT}/config/common/vector.yaml.tmpl"
 VLOGS_URL="${VICTORIALOGS_URL:-http://127.0.0.1:9428}"
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
 BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
+VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( [[ "${IS_PRODUCTION:-0}" == "1" ]] && echo disk || echo memory )}"
+VEC_BUFFER_WHEN_FULL="${VECTOR_BUFFER_WHEN_FULL:-drop_newest}"
+if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
+    VEC_BUFFER_MAX_SIZE="${VECTOR_BUFFER_MAX_SIZE:-536870912}"
+    if [[ "$VEC_BUFFER_MAX_SIZE" -lt 268435488 ]]; then
+        log_warn "VECTOR_BUFFER_MAX_SIZE=${VEC_BUFFER_MAX_SIZE} 小于 Vector disk buffer 最小要求 268435488，已自动调整"
+        VEC_BUFFER_MAX_SIZE=268435488
+    fi
+    VEC_BUFFER_LIMIT_LINE="max_size: ${VEC_BUFFER_MAX_SIZE}"
+else
+    VEC_BUFFER_LIMIT_LINE="max_events: ${VECTOR_BUFFER_MAX_EVENTS:-10000}"
+fi
 
 render_config() {
     [[ -f "$VEC_TMPL" ]] || die "未找到 Vector 配置模板: ${VEC_TMPL}"
@@ -58,6 +70,9 @@ render_config() {
         -e "s|__BI_LOG_GLOB__|${BI_LOG_GLOB}|g" \
         -e "s|__OPS_ENV__|${OPS_ENV}|g" \
         -e "s|__VICTORIALOGS_URL__|${VLOGS_URL}|g" \
+        -e "s|__VECTOR_BUFFER_TYPE__|${VEC_BUFFER_TYPE}|g" \
+        -e "s|__VECTOR_BUFFER_LIMIT_LINE__|${VEC_BUFFER_LIMIT_LINE}|g" \
+        -e "s|__VECTOR_BUFFER_WHEN_FULL__|${VEC_BUFFER_WHEN_FULL}|g" \
         "$VEC_TMPL" > "$VEC_CFG"
 }
 

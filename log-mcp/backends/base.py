@@ -10,8 +10,13 @@ class LogBackend(ABC):
     """日志存储后端抽象基类。切换存储时仅需新增实现类并在工厂中注册。"""
 
     @abstractmethod
-    def health(self, env: str | None = None) -> dict[str, Any]:
-        """检查后端连通性并返回基础服务统计。"""
+    def health(
+        self,
+        env: str | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+    ) -> dict[str, Any]:
+        """检查后端连通性并返回指定时间窗内的基础服务统计。"""
 
     @abstractmethod
     def get_player_timeline(

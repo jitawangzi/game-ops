@@ -20,7 +20,7 @@ from server import call_tool, handle_rpc_request
 
 
 class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
-    last_queries: list[str] = []
+    last_requests: list[dict[str, str]] = []
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -30,7 +30,14 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
         if parsed.path == "/select/logsql/query":
             qs = parse_qs(parsed.query)
             q = (qs.get("query") or [""])[0]
-            _MockVictoriaLogsHandler.last_queries.append(q)
+            _MockVictoriaLogsHandler.last_requests.append(
+                {
+                    "query": q,
+                    "start": (qs.get("start") or [""])[0],
+                    "end": (qs.get("end") or [""])[0],
+                    "limit": (qs.get("limit") or [""])[0],
+                }
+            )
             if "stats by (env, service, node_id, log_type)" in q:
                 self._send(
                     200,
@@ -97,6 +104,73 @@ class LogMcpTest(unittest.TestCase):
     def test_quote_and_mask(self) -> None:
         self.assertEqual(quote_logsql('a"b\\c'), '"a\\"b\\\\c"')
         self.assertEqual(mask_sensitive("token=abc&password=123"), "token=***&password=***")
+        self.assertEqual(
+            mask_sensitive('{"password":"secret1","token": "tok2","authorization":"Bearer jwt123"}'),
+            '{"password":"***","token": "***","authorization":"Bearer ***"}',
+        )
+        self.assertEqual(mask_sensitive("token: zzz123"), "token: ***")
+        self.assertEqual(mask_sensitive("Processing login token[user1 pass123]"), "Processing login token[***]")
+
+    def test_time_window_guardrails(self) -> None:
+        with self.assertRaises(ValueError):
+            call_tool(
+                self.backend,
+                "get_player_timeline",
+                {
+                    "player_id": "10086",
+                    "start_time": "2026-12-01T00:00:00Z",
+                    "end_time": "2026-12-10T00:00:00Z",
+                },
+            )
+        with self.assertRaises(ValueError):
+            call_tool(
+                self.backend,
+                "get_player_timeline",
+                {
+                    "player_id": "10086",
+                    "start_time": "2026-12-20T10:00:00Z",
+                    "end_time": "2026-12-20T10:00:00Z",
+                },
+            )
+        with self.assertRaises(ValueError):
+            call_tool(
+                self.backend,
+                "get_player_timeline",
+                {
+                    "player_id": "10086",
+                    "start_time": "not-a-timestamp",
+                    "end_time": "2026-12-20T10:00:00Z",
+                },
+            )
+        ok = call_tool(
+            self.backend,
+            "get_player_timeline",
+            {
+                "player_id": "10086",
+                "start_time": "2026-12-20T00:00:00+08:00",
+                "end_time": "2026-12-20T12:00:00Z",
+            },
+        )
+        self.assertEqual(ok["count"], 1)
+
+    def test_search_anchor_and_topn_limit(self) -> None:
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "search_by_code_anchor", {})
+
+        _MockVictoriaLogsHandler.last_requests.clear()
+        h = call_tool(self.backend, "log_health", {})
+        self.assertIn("window", h)
+        self.assertTrue(_MockVictoriaLogsHandler.last_requests[-1]["start"])
+        self.assertTrue(_MockVictoriaLogsHandler.last_requests[-1]["end"])
+
+        call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "limit": 25})
+        self.assertIn("sort by (_time) asc limit 25", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+
+        call_tool(self.backend, "get_trace_detail", {"trace_id": "abcdef0123456789", "limit": 40})
+        self.assertIn("sort by (_time) asc limit 40", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "limit": 15})
+        self.assertIn("sort by (_time) desc limit 15", _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
     def test_all_six_tools(self) -> None:
         h = call_tool(self.backend, "log_health", {})

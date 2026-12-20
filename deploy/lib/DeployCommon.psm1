@@ -890,6 +890,7 @@ Export-ModuleMember -Function @(
     'Resolve-NormalizedService',
     'Get-DeployProfile',
     'Get-DeployEnvList',
+    'Get-RawNodeList',
     'Resolve-NodeProfiles',
     'Get-UniqueNodeProfiles',
     'Get-SshTarget',
