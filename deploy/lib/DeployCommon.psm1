@@ -655,16 +655,24 @@ function Sync-OpsToRemote {
             throw "本地 tar 打包 game-ops 失败 (ExitCode=$LASTEXITCODE)"
         }
 
-        $remoteTmp = "/tmp/game_ops_sync_$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss')).tar.gz"
+        $randSuffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+        $remoteTmp = "/tmp/game_ops_sync_$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))_${randSuffix}.tar.gz"
         Invoke-RemoteScp -Profile $Profile -LocalPath $tarPath -RemotePath $remoteTmp -Interactive:$Interactive
+
+        $qRemoteTmp = ConvertTo-BashSingleQuoted -Value $remoteTmp
+        $qRemoteOps = ConvertTo-BashSingleQuoted -Value $remoteOps
+        $qRemoteBin = ConvertTo-BashSingleQuoted -Value "$remoteOps/bin"
+        $qRemoteLib = ConvertTo-BashSingleQuoted -Value "$remoteOps/lib"
+        $qInitScript = ConvertTo-BashSingleQuoted -Value "$remoteOps/bin/init-host.sh"
+        $qEnvName = ConvertTo-BashSingleQuoted -Value $envName
 
         $remoteCmd = @(
             "set -euo pipefail",
-            "mkdir -p '$remoteOps'",
-            "tar -xzf '$remoteTmp' -C '$remoteOps'",
-            "rm -f '$remoteTmp'",
-            "find '$remoteOps/bin' '$remoteOps/lib' -type f -name '*.sh' -exec chmod +x {} +",
-            "bash '$remoteOps/bin/init-host.sh' --env '$envName'"
+            "trap ""rm -f $qRemoteTmp"" EXIT",
+            "mkdir -p $qRemoteOps",
+            "tar -xzf $qRemoteTmp -C $qRemoteOps",
+            "find $qRemoteBin $qRemoteLib -type f -name '*.sh' -exec chmod +x {} +",
+            "bash $qInitScript --env $qEnvName"
         ) -join '; '
 
         Invoke-RemoteSsh -Profile $Profile -Command $remoteCmd -Interactive:$Interactive

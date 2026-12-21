@@ -36,9 +36,23 @@ done
 
 load_ops_config "" "$ENV_NAME"
 
+assert_no_control_chars() {
+    local name="$1"
+    local val="$2"
+    if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+        die "${name} 包含非法换行或回车控制字符，已中止操作以防 curl/命令行配置注入"
+    fi
+}
+
+regex_escape() {
+    printf '%s' "$1" | sed 's/[][\.^$*+?(){}|]/\\&/g'
+}
+
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
 fi
+assert_no_control_chars "VICTORIALOGS_AUTH_USER" "${VICTORIALOGS_AUTH_USER:-}"
+assert_no_control_chars "VICTORIALOGS_AUTH_PASS" "${VICTORIALOGS_AUTH_PASS:-}"
 
 VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
 VLOGS_BIN="${VLOGS_HOME}/bin/victoria-logs-prod"
@@ -57,6 +71,16 @@ else
     VLOGS_LISTEN="${VICTORIALOGS_LISTEN}"
 fi
 VLOGS_RETENTION="${VICTORIALOGS_RETENTION:-14d}"
+VLOGS_MAX_DISK="${VICTORIALOGS_MAX_DISK:-}"
+if [[ -n "$VLOGS_MAX_DISK" && ! "$VLOGS_MAX_DISK" =~ ^[0-9]+([KkMmGgTt][iI]?[Bb]?)?$ ]]; then
+    die "VICTORIALOGS_MAX_DISK 格式非法（示例: 50GiB / 20GB / 10737418240），当前值: ${VLOGS_MAX_DISK}"
+fi
+VLOGS_MEMORY_ALLOWED_PERCENT="${VICTORIALOGS_MEMORY_ALLOWED_PERCENT:-}"
+if [[ -n "$VLOGS_MEMORY_ALLOWED_PERCENT" ]]; then
+    if [[ ! "$VLOGS_MEMORY_ALLOWED_PERCENT" =~ ^[0-9]+$ ]] || [[ "$VLOGS_MEMORY_ALLOWED_PERCENT" -lt 1 || "$VLOGS_MEMORY_ALLOWED_PERCENT" -gt 100 ]]; then
+        die "VICTORIALOGS_MEMORY_ALLOWED_PERCENT 必须是 1..100 的整数，当前值: ${VLOGS_MEMORY_ALLOWED_PERCENT}"
+    fi
+fi
 
 # 推导本机健康检查 host 与 port：绑定全网卡或通配端口时回落 127.0.0.1，绑定具体内网 IP/端口时直连对应地址
 VLOGS_LISTEN_HOST="${VLOGS_LISTEN%:*}"
@@ -117,7 +141,9 @@ get_vlogs_pid() {
         fi
     fi
     # Linux /proc/<pid>/comm 截断为 15 字符（victoria-logs-p），pgrep -x "victoria-logs-prod" 无法命中；直接锚定完整二进制路径
-    pgrep -o -f "^${VLOGS_BIN}([[:space:]]|$)" || return 1
+    local escaped_bin
+    escaped_bin="$(regex_escape "$VLOGS_BIN")"
+    pgrep -o -f "^${escaped_bin}([[:space:]]|$)" || return 1
 }
 
 do_start() {
@@ -132,6 +158,12 @@ do_start() {
 
     rotate_daemon_log
     local extra_args=()
+    if [[ -n "$VLOGS_MAX_DISK" ]]; then
+        extra_args+=("-retention.maxDiskSpaceUsageBytes=${VLOGS_MAX_DISK}")
+    fi
+    if [[ -n "$VLOGS_MEMORY_ALLOWED_PERCENT" ]]; then
+        extra_args+=("-memory.allowedPercent=${VLOGS_MEMORY_ALLOWED_PERCENT}")
+    fi
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
         local auth_pass_file="${VLOGS_HOME}/.http_auth_pass"
         # VictoriaLogs 仅支持 -httpAuth.password 通过 file:// 读取；-httpAuth.username 不支持 file://
@@ -149,7 +181,7 @@ do_start() {
         extra_args+=("-httpAuth.username=${VICTORIALOGS_AUTH_USER}" "-httpAuth.password=file://${auth_pass_file}")
     fi
 
-    log_info "启动 VictoriaLogs (listen=${VLOGS_LISTEN}, retention=${VLOGS_RETENTION}, data=${VLOGS_DATA})..."
+    log_info "启动 VictoriaLogs (listen=${VLOGS_LISTEN}, retention=${VLOGS_RETENTION}, max_disk=${VLOGS_MAX_DISK:-unlimited}, mem_pct=${VLOGS_MEMORY_ALLOWED_PERCENT:-default}, data=${VLOGS_DATA})..."
     nohup "$VLOGS_BIN" \
         "-storageDataPath=${VLOGS_DATA}" \
         "-retentionPeriod=${VLOGS_RETENTION}" \
@@ -202,8 +234,18 @@ do_stop() {
     done
 
     kill -KILL "$pid" 2>/dev/null || true
-    rm -f "$VLOGS_PID_FILE"
-    log_warn "VictoriaLogs 超时后已强制停止"
+    local j=0
+    while [[ "$j" -lt 5 ]]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$VLOGS_PID_FILE"
+            log_warn "VictoriaLogs 超时后已强制停止"
+            return 0
+        fi
+        sleep 1
+        j=$((j + 1))
+    done
+    log_error "VictoriaLogs 强制停止失败，进程仍存活 (PID: ${pid})"
+    return 1
 }
 
 do_status() {

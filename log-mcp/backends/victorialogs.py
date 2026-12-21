@@ -15,14 +15,20 @@ from typing import Any
 
 from .base import LogBackend
 
-_SECRET_QUOTED_KV_PATTERN = re.compile(
-    r'(?i)((?:\\?")?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|pay_?sign|session_?key|passport_?session_?id|session_?id|js_?code|jsapi_?ticket|ticket|authorization)(?:\\?")?\s*(?:[:=]|%3[dD])\s*\\?"(?:(?:Bearer|Basic|Digest)\s+)?)((?:[^"\\\r\n]|\\[^"\r\n])+)'
+_SECRET_ESCAPED_QUOTED_KV_PATTERN = re.compile(
+    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*\\"(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^"\\\r\n]|\\[^"\r\n])+)'
+)
+_SECRET_DOUBLE_QUOTED_KV_PATTERN = re.compile(
+    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*"(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^"\\\r\n]|\\[^\r\n])+)'
+)
+_SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
+    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*\'(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^\'\\\r\n]|\\[^\r\n])+)'
 )
 _SECRET_KV_PATTERN = re.compile(
-    r'(?i)((?:\\?")?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|pay_?sign|session_?key|passport_?session_?id|session_?id|js_?code|jsapi_?ticket|ticket|authorization)(?:\\?")?\s*(?:[:=]|%3[dD])\s*(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\\\}\)\]]+)'
+    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^&\s,;"\'\\\}\)\]%]|%[^2\s&]|%2[^6\s&])+)'
 )
 _SECRET_BRACKET_PATTERN = re.compile(
-    r"(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|pay_?sign|session_?key|passport_?session_?id|session_?id|js_?code|jsapi_?ticket|ticket)\[)([^\]]+)"
+    r"(?i)((?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket)\[)([^\]]+)"
 )
 _RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
 _MAX_STACK_CHARS = 1500
@@ -43,8 +49,10 @@ def quote_logsql(value: str) -> str:
 
 
 def mask_sensitive(text: str) -> str:
-    """对常见凭据字段（普通/转义 JSON "key":"val" / key=val / key: val / Bearer / key[...]）做只读返回前脱敏。"""
-    masked = _SECRET_QUOTED_KV_PATTERN.sub(r"\1***", text)
+    """对常见凭据字段（普通/转义双引号、单引号、URL 编码、KV、Bearer 与方括号格式）做只读返回前脱敏。"""
+    masked = _SECRET_ESCAPED_QUOTED_KV_PATTERN.sub(r"\1***", text)
+    masked = _SECRET_DOUBLE_QUOTED_KV_PATTERN.sub(r"\1***", masked)
+    masked = _SECRET_SINGLE_QUOTED_KV_PATTERN.sub(r"\1***", masked)
     masked = _SECRET_KV_PATTERN.sub(r"\1***", masked)
     return _SECRET_BRACKET_PATTERN.sub(r"\1***", masked)
 
@@ -153,7 +161,16 @@ class VictoriaLogsBackend(LogBackend):
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
                 return self._read_bounded_response(resp)
         except urllib.error.HTTPError as exc:
-            body = exc.read(4096).decode("utf-8", errors="replace")[:400]
+            with exc:
+                raw_err = exc.read(65536)
+                encoding = (exc.headers.get("Content-Encoding") or "").lower() if exc.headers else ""
+                if "gzip" in encoding and raw_err:
+                    try:
+                        with gzip.GzipFile(fileobj=io.BytesIO(raw_err)) as gz:
+                            raw_err = gz.read(4096)
+                    except (gzip.BadGzipFile, EOFError, OSError, zlib.error):
+                        pass
+                body = raw_err.decode("utf-8", errors="replace")[:400]
             raise RuntimeError(f"VictoriaLogs HTTP {exc.code}: {body}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"VictoriaLogs 连接失败 ({self.base_url}): {exc.reason}") from exc

@@ -103,6 +103,8 @@ def _default_window(hours: int = 24) -> tuple[str, str]:
 
 
 def _clamp_limit(raw_limit: Any, default: int = 100, max_limit: int = _MAX_LIMIT) -> int:
+    if isinstance(raw_limit, bool):
+        raise ValueError(f"非法 limit 参数: 必须为整数，收到 bool ({raw_limit!r})")
     try:
         val = int(raw_limit) if raw_limit is not None else default
     except (TypeError, ValueError):
@@ -124,8 +126,10 @@ def _parse_iso_time(raw: str, field_name: str) -> datetime:
 
 def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple[str, str]:
     default_start, default_end = _default_window(default_hours)
-    start = str(args.get("start_time") or default_start).strip()
-    end = str(args.get("end_time") or default_end).strip()
+    raw_start = args.get("start_time")
+    raw_end = args.get("end_time")
+    start = str(raw_start).strip() if raw_start is not None and str(raw_start).strip() else default_start
+    end = str(raw_end).strip() if raw_end is not None and str(raw_end).strip() else default_end
     start_dt = _parse_iso_time(start, "start_time")
     end_dt = _parse_iso_time(end, "end_time")
     delta = end_dt - start_dt
@@ -384,11 +388,16 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
             "error": {"code": -32600, "message": "Invalid Request: expected JSON object"},
         }
     method = req.get("method")
-    req_id = req.get("id")
-
-    # 通知无 id，无需响应
-    if req_id is None:
+    # 严格按 JSON-RPC 2.0 区分通知（无 id 键）与畸形请求（"id": null）
+    if "id" not in req:
         return None
+    req_id = req.get("id")
+    if req_id is None:
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: id must not be null"},
+        }
 
     raw_params = req.get("params")
     if raw_params is not None and not isinstance(raw_params, dict):
@@ -454,26 +463,36 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
 
 def run_stdio_server(backend: LogBackend) -> None:
     """运行标准 stdio 行分隔 JSON-RPC MCP 服务循环。"""
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except json.JSONDecodeError as exc:
-            err_resp = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: {exc}"},
-            }
-            sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
-            continue
+    for stream in (sys.stdin, sys.stdout):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except json.JSONDecodeError as exc:
+                err_resp = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                }
+                sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+                continue
 
-        resp = handle_rpc_request(backend, req)
-        if resp is not None:
-            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            resp = handle_rpc_request(backend, req)
+            if resp is not None:
+                sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+    except BrokenPipeError:
+        return
 
 
 if __name__ == "__main__":

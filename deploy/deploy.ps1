@@ -407,12 +407,17 @@ switch ($Action) {
                 $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
                 $remotePkgDir = "$($np['RemotePackageDir'])/$svc"
                 $remotePkgPath = "$remotePkgDir/$pkgName"
+                $qRemotePkgDir = ConvertTo-BashSingleQuoted -Value $remotePkgDir
+                $qRemotePkgPath = ConvertTo-BashSingleQuoted -Value $remotePkgPath
+                $qReleaseSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/release.sh"
+                $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+                $qSvc = ConvertTo-BashSingleQuoted -Value $svc
                 Write-OpsLog -Level 'STEP' -Message "========== 部署服务: $svc -> $(Format-NodeBanner -NodeProfile $np) (Mode=$Mode) =========="
 
-                Invoke-RemoteSsh -Profile $np -Command "mkdir -p '$remotePkgDir'" -Interactive:$useInteractiveSsh -DryRun:$DryRun
+                Invoke-RemoteSsh -Profile $np -Command "mkdir -p $qRemotePkgDir" -Interactive:$useInteractiveSsh -DryRun:$DryRun
                 Invoke-RemoteScp -Profile $np -LocalPath $localPkg -RemotePath $remotePkgPath -Interactive:$useInteractiveSsh -DryRun:$DryRun
 
-                $relFlags = @($svc, '--env', $Env, '--package', "'$remotePkgPath'")
+                $relFlags = @($qSvc, '--env', $qEnv, '--package', $qRemotePkgPath)
                 if ($effectiveCleanLib) { $relFlags += '--clean-lib' }
                 if ($RunSql)            { $relFlags += '--run-sql' }
                 if ($NoBackup)          { $relFlags += '--no-backup' }
@@ -420,7 +425,7 @@ switch ($Action) {
                 if ($ForceStop)         { $relFlags += '--force-stop' }
                 if ($SyncLog4j2)        { $relFlags += '--sync-log4j2' }
 
-                $cmd = "bash '$nodeRemoteBin/release.sh' $($relFlags -join ' ')"
+                $cmd = "bash $qReleaseSh $($relFlags -join ' ')"
                 Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun
             }
         }
@@ -437,9 +442,12 @@ switch ($Action) {
             }
             foreach ($np in $targets) {
                 $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-                $flags = @($svc, $Action, '--env', $Env)
+                $qServerCtl = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/serverctl.sh"
+                $qSvc = ConvertTo-BashSingleQuoted -Value $svc
+                $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+                $flags = @($qSvc, $Action, '--env', $qEnv)
                 if ($ForceStop -and $Action -in @('stop', 'restart')) { $flags += '--force' }
-                $cmd = "bash '$nodeRemoteBin/serverctl.sh' $($flags -join ' ')"
+                $cmd = "bash $qServerCtl $($flags -join ' ')"
                 Write-OpsLog -Level 'STEP' -Message "执行 [$Action] $svc -> $(Format-NodeBanner -NodeProfile $np)"
                 Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun
             }
@@ -459,12 +467,15 @@ switch ($Action) {
             }
             foreach ($np in $targets) {
                 $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-                $flags = @($svc, $Action, '--env', $Env)
+                $qServerCtl = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/serverctl.sh"
+                $qSvc = ConvertTo-BashSingleQuoted -Value $svc
+                $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+                $flags = @($qSvc, $Action, '--env', $qEnv)
                 if ($Action -eq 'logs') {
                     $flags += @('--lines', "$Lines")
                     if ($Follow) { $flags += '--follow' }
                 }
-                $cmd = "bash '$nodeRemoteBin/serverctl.sh' $($flags -join ' ')"
+                $cmd = "bash $qServerCtl $($flags -join ' ')"
                 $allowFail = ($Action -eq 'status')
                 Write-OpsLog -Level 'STEP' -Message "查询 [$Action] $svc -> $(Format-NodeBanner -NodeProfile $np)"
                 Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun -AllowFailure:$allowFail
@@ -483,7 +494,9 @@ switch ($Action) {
         }
         foreach ($np in $targets) {
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $cmd = "bash '$nodeRemoteBin/vectorctl.sh' $vecAction --env '$Env'"
+            $qVecCtl = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/vectorctl.sh"
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+            $cmd = "bash $qVecCtl $vecAction --env $qEnv"
             Write-OpsLog -Level 'STEP' -Message "执行 [vector-$vecAction] -> $(Format-NodeBanner -NodeProfile $np)"
             $allowFail = ($vecAction -eq 'status')
             Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun -AllowFailure:$allowFail
@@ -498,7 +511,10 @@ switch ($Action) {
         foreach ($np in $logNodes) {
             $vlogsUrl = if ($np.ContainsKey('VictoriaLogsUrl') -and $np['VictoriaLogsUrl']) { [string]$np['VictoriaLogsUrl'] } else { '' }
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $cmd = "if [ -f '$nodeRemoteBin/victorialogs.sh' ]; then bash '$nodeRemoteBin/victorialogs.sh' status --env '$Env'; bash '$nodeRemoteBin/victorialogs.sh' health --env '$Env'; else echo '[WARN] 未找到 $nodeRemoteBin/victorialogs.sh，请先执行 sync-ops'; exit 1; fi"
+            $qVlogsSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/victorialogs.sh"
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+            $qWarn = ConvertTo-BashSingleQuoted -Value "[WARN] 未找到 $nodeRemoteBin/victorialogs.sh，请先执行 sync-ops"
+            $cmd = "if [ -f $qVlogsSh ]; then bash $qVlogsSh status --env $qEnv; bash $qVlogsSh health --env $qEnv; else echo $qWarn; exit 1; fi"
             Write-OpsLog -Level 'STEP' -Message "查询 [vlogs-status] -> $(Format-NodeBanner -NodeProfile $np) $vlogsUrl"
             Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun -AllowFailure
         }
@@ -554,8 +570,11 @@ switch ($Action) {
             }
             foreach ($np in $targets) {
                 $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+                $qRestoreSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/restore.sh"
+                $qSvc = ConvertTo-BashSingleQuoted -Value $svc
+                $qEnv = ConvertTo-BashSingleQuoted -Value $Env
                 Write-OpsLog -Level 'STEP' -Message "列出备份 [$svc] -> $(Format-NodeBanner -NodeProfile $np)"
-                Invoke-RemoteSsh -Profile $np -Command "bash '$nodeRemoteBin/restore.sh' $svc --env $Env --list" -DryRun:$DryRun
+                Invoke-RemoteSsh -Profile $np -Command "bash $qRestoreSh $qSvc --env $qEnv --list" -DryRun:$DryRun
             }
         }
     }
@@ -569,12 +588,16 @@ switch ($Action) {
         }
         foreach ($np in $targets) {
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $flags = @($normSvc, '--env', $Env, '--yes', '--start')
+            $qRestoreSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/restore.sh"
+            $qSvc = ConvertTo-BashSingleQuoted -Value $normSvc
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+            $flags = @($qSvc, '--env', $qEnv, '--yes', '--start')
             if (-not [string]::IsNullOrWhiteSpace($BackupFile)) {
-                $flags += @('--file', "'$BackupFile'")
+                $qBackup = ConvertTo-BashSingleQuoted -Value $BackupFile
+                $flags += @('--file', $qBackup)
             }
             Write-OpsLog -Level 'STEP' -Message "回滚服务 [$normSvc] -> $(Format-NodeBanner -NodeProfile $np)"
-            Invoke-RemoteSsh -Profile $np -Command "bash '$nodeRemoteBin/restore.sh' $($flags -join ' ')" -Interactive:$useInteractiveSsh -DryRun:$DryRun
+            Invoke-RemoteSsh -Profile $np -Command "bash $qRestoreSh $($flags -join ' ')" -Interactive:$useInteractiveSsh -DryRun:$DryRun
         }
     }
 
@@ -587,13 +610,17 @@ switch ($Action) {
         }
         $np = $targets[0]
         $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
+        $qProfileSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/profile.sh"
+        $qSvc = ConvertTo-BashSingleQuoted -Value $normSvc
+        $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+        $qSettings = ConvertTo-BashSingleQuoted -Value $ProfileSettings
 
-        $flags = @($normSvc, 'capture', '--env', $Env, '--duration', "$Duration", '--settings', $ProfileSettings)
-        if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', "'$Tag'") }
-        if (-not [string]::IsNullOrWhiteSpace($MethodTiming)) { $flags += @('--method-timing', "'$MethodTiming'") }
+        $flags = @($qSvc, 'capture', '--env', $qEnv, '--duration', "$Duration", '--settings', $qSettings)
+        if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', (ConvertTo-BashSingleQuoted -Value $Tag)) }
+        if (-not [string]::IsNullOrWhiteSpace($MethodTiming)) { $flags += @('--method-timing', (ConvertTo-BashSingleQuoted -Value $MethodTiming)) }
         if ($NoCpuTime) { $flags += '--no-cpu-time' }
 
-        $cmd = "bash '$nodeRemoteBin/profile.sh' $($flags -join ' ')"
+        $cmd = "bash $qProfileSh $($flags -join ' ')"
         if ($DryRun) {
             Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun
             break
@@ -632,9 +659,12 @@ switch ($Action) {
         if ($targets.Count -eq 0) { throw "环境 [$Env] 未配置服务 [$normSvc] 的目标节点" }
         foreach ($np in $targets) {
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $flags = @($normSvc, 'vthreads', '--env', $Env)
-            if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', "'$Tag'") }
-            $cmd = "bash '$nodeRemoteBin/profile.sh' $($flags -join ' ')"
+            $qProfileSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/profile.sh"
+            $qSvc = ConvertTo-BashSingleQuoted -Value $normSvc
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+            $flags = @($qSvc, 'vthreads', '--env', $qEnv)
+            if (-not [string]::IsNullOrWhiteSpace($Tag)) { $flags += @('--tag', (ConvertTo-BashSingleQuoted -Value $Tag)) }
+            $cmd = "bash $qProfileSh $($flags -join ' ')"
             Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun
         }
     }
@@ -646,7 +676,10 @@ switch ($Action) {
         if ($targets.Count -eq 0) { throw "环境 [$Env] 未配置服务 [$normSvc] 的目标节点" }
         foreach ($np in $targets) {
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $cmd = "bash '$nodeRemoteBin/profile.sh' $normSvc heap-histo --env $Env"
+            $qProfileSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/profile.sh"
+            $qSvc = ConvertTo-BashSingleQuoted -Value $normSvc
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+            $cmd = "bash $qProfileSh $qSvc heap-histo --env $qEnv"
             Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun
         }
     }
@@ -658,7 +691,10 @@ switch ($Action) {
         if ($targets.Count -eq 0) { throw "环境 [$Env] 未配置服务 [$normSvc] 的目标节点" }
         foreach ($np in $targets) {
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $cmd = "bash '$nodeRemoteBin/profile.sh' $normSvc list --env $Env"
+            $qProfileSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/profile.sh"
+            $qSvc = ConvertTo-BashSingleQuoted -Value $normSvc
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+            $cmd = "bash $qProfileSh $qSvc list --env $qEnv"
             Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun
         }
     }
@@ -670,7 +706,10 @@ switch ($Action) {
         $targets = Get-MiddlewareTargetNodes -Access $access -AllowImplicitMulti:$isReadOnlyMw
         foreach ($np in $targets) {
             $nodeRemoteBin = "$($np['RemoteOpsRoot'])/bin"
-            $cmd = "bash '$nodeRemoteBin/middleware.sh' $Component $mwAction --env $Env"
+            $qMwSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/middleware.sh"
+            $qComp = ConvertTo-BashSingleQuoted -Value $Component
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
+            $cmd = "bash $qMwSh $qComp $mwAction --env $qEnv"
             Write-OpsLog -Level 'STEP' -Message "中间件 [$mwAction] ($Component) -> $(Format-NodeBanner -NodeProfile $np)"
             Invoke-RemoteSsh -Profile $np -Command $cmd -Interactive:$useInteractiveSsh -DryRun:$DryRun -AllowFailure:$isReadOnlyMw
         }

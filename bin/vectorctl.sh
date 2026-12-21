@@ -36,9 +36,24 @@ done
 
 load_ops_config "" "$ENV_NAME"
 
+assert_no_control_chars() {
+    local name="$1"
+    local val="$2"
+    if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+        die "${name} 包含非法换行或回车控制字符，已中止操作以防 YAML/curl 配置注入"
+    fi
+}
+
+regex_escape() {
+    printf '%s' "$1" | sed 's/[][\.^$*+?(){}|]/\\&/g'
+}
+
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
 fi
+assert_no_control_chars "VICTORIALOGS_AUTH_USER" "${VICTORIALOGS_AUTH_USER:-}"
+assert_no_control_chars "VICTORIALOGS_AUTH_PASS" "${VICTORIALOGS_AUTH_PASS:-}"
+assert_no_control_chars "VICTORIALOGS_AUTH_TOKEN" "${VICTORIALOGS_AUTH_TOKEN:-}"
 
 VEC_HOME="${VECTOR_HOME:-/server/vector}"
 VEC_BIN="${VEC_HOME}/bin/vector"
@@ -77,6 +92,9 @@ fi
 VEC_API_HEALTH_URL="http://${VEC_API_HEALTH_HOST}:${VEC_API_HEALTH_PORT}/health"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     VEC_BUFFER_MAX_SIZE="${VECTOR_BUFFER_MAX_SIZE:-536870912}"
+    if [[ ! "$VEC_BUFFER_MAX_SIZE" =~ ^[0-9]+$ ]]; then
+        die "VECTOR_BUFFER_MAX_SIZE 必须为纯字节整数（如 536870912），当前值: ${VEC_BUFFER_MAX_SIZE}"
+    fi
     if [[ "$VEC_BUFFER_MAX_SIZE" -lt 268435488 ]]; then
         log_warn "VECTOR_BUFFER_MAX_SIZE=${VEC_BUFFER_MAX_SIZE} 小于 Vector disk buffer 最小要求 268435488，已自动调整"
         VEC_BUFFER_MAX_SIZE=268435488
@@ -185,7 +203,9 @@ get_vector_pid() {
             fi
         fi
     fi
-    pgrep -o -f "^${VEC_BIN} --config" || return 1
+    local escaped_bin
+    escaped_bin="$(regex_escape "$VEC_BIN")"
+    pgrep -o -f "^${escaped_bin} --config" || return 1
 }
 
 do_validate() {
@@ -209,25 +229,57 @@ do_start() {
         return 0
     fi
 
-    render_config "$VEC_CFG"
-    if ! "$VEC_BIN" validate --no-environment "$VEC_CFG"; then
-        log_error "Vector 配置校验失败，已中止启动: ${VEC_CFG}"
+    # 先渲染至临时文件并校验通过后再原子覆盖正式 vector.yaml，防止损坏配置覆盖线上可用配置
+    mkdir -p "$VEC_CFG_DIR"
+    local tmp_cfg
+    tmp_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.start.XXXXXX.yaml")"
+    if ! (
+        trap 'rm -f "$tmp_cfg"' EXIT
+        render_config "$tmp_cfg"
+        "$VEC_BIN" validate --no-environment "$tmp_cfg"
+        chmod 600 "$tmp_cfg"
+        mv -f "$tmp_cfg" "$VEC_CFG"
+        trap - EXIT
+    ); then
+        log_error "Vector 配置校验失败，已中止启动并保留原配置: ${VEC_CFG}"
         return 1
     fi
+
     rotate_daemon_log
     log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG}, log_level=${VEC_LOG_LEVEL})..."
     VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
     pid=$!
     echo "$pid" > "$VEC_PID_FILE"
 
-    sleep 2
-    if ! kill -0 "$pid" 2>/dev/null; then
-        log_error "Vector 启动失败，最近日志："
-        tail -n 40 "$VEC_LOG_FILE" >&2 || true
-        rm -f "$VEC_PID_FILE"
+    if [[ "$VEC_API_ENABLED" == "true" ]]; then
+        local i=0
+        while [[ "$i" -lt 10 ]]; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+                log_error "Vector 启动失败，最近日志："
+                tail -n 40 "$VEC_LOG_FILE" >&2 || true
+                rm -f "$VEC_PID_FILE"
+                return 1
+            fi
+            if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
+                log_info "Vector 启动完成且 API 就绪 (PID: ${pid})"
+                return 0
+            fi
+            sleep 1
+            i=$((i + 1))
+        done
+        log_error "Vector 启动后 API 健康检查超时 (${VEC_API_HEALTH_URL})；进程仍在后台运行 (PID: ${pid})，日志: ${VEC_LOG_FILE}"
+        tail -n 20 "$VEC_LOG_FILE" >&2 || true
         return 1
+    else
+        sleep 2
+        if ! kill -0 "$pid" 2>/dev/null; then
+            log_error "Vector 启动失败，最近日志："
+            tail -n 40 "$VEC_LOG_FILE" >&2 || true
+            rm -f "$VEC_PID_FILE"
+            return 1
+        fi
+        log_info "Vector 启动完成 (PID: ${pid})"
     fi
-    log_info "Vector 启动完成 (PID: ${pid})"
 }
 
 do_stop() {
@@ -252,8 +304,18 @@ do_stop() {
     done
 
     kill -KILL "$pid" 2>/dev/null || true
-    rm -f "$VEC_PID_FILE"
-    log_warn "Vector 超时后已强制停止"
+    local j=0
+    while [[ "$j" -lt 5 ]]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$VEC_PID_FILE"
+            log_warn "Vector 超时后已强制停止"
+            return 0
+        fi
+        sleep 1
+        j=$((j + 1))
+    done
+    log_error "Vector 强制停止失败，进程仍存活 (PID: ${pid})"
+    return 1
 }
 
 do_status() {
@@ -305,7 +367,7 @@ do_health() {
 case "$ACTION" in
     start)    do_start ;;
     stop)     do_stop ;;
-    restart)  do_stop; do_start ;;
+    restart)  do_validate && do_stop && do_start ;;
     status)   do_status ;;
     health)   do_health ;;
     validate) do_validate ;;

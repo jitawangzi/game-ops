@@ -103,6 +103,9 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                     + "\n",
                 )
                 return
+            if "GZIP_HTTP_ERROR" in q:
+                self._send(500, "backend gzip boom 中文错误")
+                return
             if "MULTI_ROWS" in q:
                 rows = [
                     {
@@ -208,7 +211,7 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(mask_sensitive("password%3dxyz999"), "password%3d***")
         self.assertEqual(
             mask_sensitive("redirect=https%3A%2F%2Fa.b%3Ftoken%3Dsec123%26u%3D1"),
-            "redirect=https%3A%2F%2Fa.b%3Ftoken%3D***",
+            "redirect=https%3A%2F%2Fa.b%3Ftoken%3D***%26u%3D1",
         )
         # 转义 JSON 与带空格的引号值必须完整脱敏且不破坏转义结构
         self.assertEqual(
@@ -234,6 +237,27 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(
             mask_sensitive('sessionId: "sid with space"\njsCode: "jc_99"\npaySign: "ps_88"\nitemId: 5'),
             'sessionId: "***"\njsCode: "***"\npaySign: "***"\nitemId: 5',
+        )
+        # 单引号、JSON 内嵌转义引号、URL 编码 %3A/%26、连字符 Header、微信支付/Cookie 与裸 signature 豁免
+        self.assertEqual(
+            mask_sensitive("password='secret123' {'token': 'abc 123', 'u': 'a'}"),
+            "password='***' {'token': '***', 'u': 'a'}",
+        )
+        self.assertEqual(
+            mask_sensitive(r'{"password":"foo\"bar","u":"a"}'),
+            '{"password":"***","u":"a"}',
+        )
+        self.assertEqual(
+            mask_sensitive(r'{"password":"\"secret\""}'),
+            '{"password":"***"}',
+        )
+        self.assertEqual(
+            mask_sensitive("token%3Asecret123%26u%3D1 Authorization%3ABearer%20jwt123%26x=1 X-Api-Key: sk-123456"),
+            "token%3A***%26u%3D1 Authorization%3ABearer%20***%26x=1 X-Api-Key: ***",
+        )
+        self.assertEqual(
+            mask_sensitive('pay_sig="ps123" api_v3_key="v3k" encodingAesKey="aes1" Set-Cookie: sid=abc; HttpOnly signature: "我是菜鸟"'),
+            'pay_sig="***" api_v3_key="***" encodingAesKey="***" Set-Cookie: ***; HttpOnly signature: "我是菜鸟"',
         )
         self.assertEqual(escape_re2_literal("VertxThirdPartyConfirmReq$WechatAuthHandler"), r"VertxThirdPartyConfirmReq\$WechatAuthHandler")
         self.assertEqual(escape_re2_literal("Foo[1](bar)"), r"Foo\[1\]\(bar\)")
@@ -654,28 +678,120 @@ class LogMcpTest(unittest.TestCase):
             content = fh.read()
 
         patterns = re.findall(r"replace\((?:msg_str|stack_str),\s*r'([^']+)',\s*\"\$\{1\}\*\*\*\"\)", content)
-        self.assertEqual(len(patterns), 6, f"expected 6 redaction regexes (.msg/.stack x 3), got {len(patterns)}")
-        self.assertEqual(patterns[0], patterns[3], ".msg 与 .stack 的引号 KV 脱敏正则不一致")
-        self.assertEqual(patterns[1], patterns[4], ".msg 与 .stack 的非引号 KV 脱敏正则不一致")
-        self.assertEqual(patterns[2], patterns[5], ".msg 与 .stack 的方括号脱敏正则不一致")
+        self.assertEqual(len(patterns), 10, f"expected 10 redaction regexes (.msg/.stack x 5), got {len(patterns)}")
+        for i in range(5):
+            self.assertEqual(patterns[i], patterns[i + 5], f".msg 与 .stack 的第 {i + 1} 条脱敏正则不一致")
 
-        vec_quoted_kv = patterns[0].replace(r"\x27", r"\'")
-        vec_kv = patterns[1].replace(r"\x27", r"\'")
-        vec_bracket = patterns[2].replace(r"\x27", r"\'")
+        vec_escaped_dq = patterns[0].replace(r"\x27", r"\'")
+        vec_dq = patterns[1].replace(r"\x27", r"\'")
+        vec_sq = patterns[2].replace(r"\x27", r"\'")
+        vec_kv = patterns[3].replace(r"\x27", r"\'")
+        vec_bracket = patterns[4].replace(r"\x27", r"\'")
 
         # Python 正则把值段包成了第 2 个捕获组 (...)，去掉外层括号后应与 VRL 正则逐字符一致
-        py_quoted_kv = vl_mod._SECRET_QUOTED_KV_PATTERN.pattern.replace(
+        py_escaped_dq = vl_mod._SECRET_ESCAPED_QUOTED_KV_PATTERN.pattern.replace(
             ")((?:[^\"\\\\\\r\\n]|\\\\[^\"\\r\\n])+)",
             ")(?:[^\"\\\\\\r\\n]|\\\\[^\"\\r\\n])+",
         )
+        py_dq = vl_mod._SECRET_DOUBLE_QUOTED_KV_PATTERN.pattern.replace(
+            ")((?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])+)",
+            ")(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])+",
+        )
+        py_sq = vl_mod._SECRET_SINGLE_QUOTED_KV_PATTERN.pattern.replace(
+            ")((?:[^\\'\\\\\\r\\n]|\\\\[^\\r\\n])+)",
+            ")(?:[^\\'\\\\\\r\\n]|\\\\[^\\r\\n])+",
+        )
         py_kv = vl_mod._SECRET_KV_PATTERN.pattern.replace(
-            ")([^&\\s,;\"\\'\\\\\\}\\)\\]]+)",
-            ")[^&\\s,;\"\\'\\\\\\}\\)\\]]+",
+            ")((?:[^&\\s,;\"\\'\\\\\\}\\)\\]%]|%[^2\\s&]|%2[^6\\s&])+)",
+            ")(?:[^&\\s,;\"\\'\\\\\\}\\)\\]%]|%[^2\\s&]|%2[^6\\s&])+",
         )
         py_bracket = vl_mod._SECRET_BRACKET_PATTERN.pattern.replace(")([^\\]]+)", ")[^\\]]+")
-        self.assertEqual(vec_quoted_kv, py_quoted_kv)
+        self.assertEqual(vec_escaped_dq, py_escaped_dq)
+        self.assertEqual(vec_dq, py_dq)
+        self.assertEqual(vec_sq, py_sq)
         self.assertEqual(vec_kv, py_kv)
         self.assertEqual(vec_bracket, py_bracket)
+
+    def test_http_gzip_error_and_decompressed_limit(self) -> None:
+        # 验证 gzip 压缩的 500 错误体能正确解压为可读 UTF-8，而不是乱码
+        with self.assertRaises(RuntimeError) as ctx:
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "GZIP_HTTP_ERROR"})
+        self.assertIn("VictoriaLogs HTTP 500", str(ctx.exception))
+        self.assertIn("backend gzip boom 中文错误", str(ctx.exception))
+
+        # 验证压缩体未超限但解压后超 _MAX_RESPONSE_BYTES 时被拦截
+        class _FakeGzipResp:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+                self.headers = {"Content-Encoding": "gzip"}
+
+            def read(self, size: int = -1) -> bytes:
+                return self._payload[:size] if size >= 0 else self._payload
+
+        compressed_big = gzip.compress(b"A" * 2048)
+        self.assertLess(len(compressed_big), 128)
+        with mock.patch.object(vl_mod, "_MAX_RESPONSE_BYTES", 128):
+            with self.assertRaises(RuntimeError) as ctx2:
+                self.backend._read_bounded_response(_FakeGzipResp(compressed_big))
+            self.assertIn("解压后响应体超过上限", str(ctx2.exception))
+
+    def test_order_asc_desc_blank_window_bool_limit_and_jsonrpc_null_id(self) -> None:
+        # order=asc / desc 排序行为
+        _MockVictoriaLogsHandler.last_requests.clear()
+        tl_asc = call_tool(self.backend, "get_player_timeline", {"account_id": "MULTI_ROWS", "order": "asc", "limit": 2})
+        self.assertIn("sort by (_time) asc limit 3", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        self.assertEqual(tl_asc["entries"][0]["msg"], "MULTI_ROWS_3")
+        self.assertEqual(tl_asc["entries"][1]["msg"], "MULTI_ROWS_2")
+
+        tl_desc = call_tool(self.backend, "get_player_timeline", {"account_id": "MULTI_ROWS", "order": "desc", "limit": 2})
+        self.assertIn("sort by (_time) desc limit 3", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        self.assertEqual(tl_desc["entries"][0]["msg"], "MULTI_ROWS_3")
+        self.assertEqual(tl_desc["entries"][1]["msg"], "MULTI_ROWS_2")
+
+        # 纯空白时间窗回退默认 24h
+        ok_blank = call_tool(self.backend, "log_health", {"start_time": "   ", "end_time": "  "})
+        self.assertEqual(ok_blank["status"], "OK")
+
+        # limit 拒绝 bool（防止 limit=True 静默变 1）
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "limit": True})
+
+        # JSON-RPC 2.0：无 id 通知返回 None；"id": null 返回 -32600；非法 JSON 返回 -32700
+        self.assertIsNone(handle_rpc_request(self.backend, {"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        null_id_resp = handle_rpc_request(self.backend, {"jsonrpc": "2.0", "id": None, "method": "ping"})
+        assert null_id_resp is not None
+        self.assertEqual(null_id_resp["error"]["code"], -32600)
+
+        env = os.environ.copy()
+        env["LOG_BACKEND"] = "victorialogs"
+        env["LOG_BACKEND_URL"] = f"http://127.0.0.1:{self.port}"
+        env["LOG_DEFAULT_ENV"] = "test"
+        frames = (
+            "{bad json\n"
+            + json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": None, "method": "ping"})
+            + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"})
+            + "\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, os.path.join(_SCRIPT_DIR, "server.py")],
+            input=frames,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=10,
+            check=True,
+        )
+        out_lines = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        # 通知帧不输出，应有 3 条响应：-32700、-32600、id=9 的正常结果
+        self.assertEqual(len(out_lines), 3)
+        self.assertEqual(out_lines[0]["error"]["code"], -32700)
+        self.assertEqual(out_lines[1]["error"]["code"], -32600)
+        self.assertEqual(out_lines[2]["id"], 9)
+        self.assertEqual(out_lines[2]["result"], {})
 
 
 if __name__ == "__main__":

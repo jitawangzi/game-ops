@@ -22,6 +22,14 @@ def main() -> None:
 
     backend = build_backend()
     tool_args = json.loads(args.args_json)
+    if not isinstance(tool_args, dict):
+        raise ValueError(f"args_json 必须是 JSON 对象，收到 {type(tool_args).__name__}")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
     result = call_tool(backend, args.tool, tool_args)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
