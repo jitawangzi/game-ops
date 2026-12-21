@@ -319,8 +319,14 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
     raise ValueError(f"未知工具: {name}")
 
 
-def handle_rpc_request(backend: LogBackend, req: dict[str, Any]) -> dict[str, Any] | None:
+def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
     """处理单条 MCP JSON-RPC 2.0 消息；通知类消息返回 None。"""
+    if not isinstance(req, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: expected JSON object"},
+        }
     method = req.get("method")
     req_id = req.get("id")
     params = req.get("params") or {}

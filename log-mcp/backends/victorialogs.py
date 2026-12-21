@@ -15,7 +15,7 @@ from typing import Any
 from .base import LogBackend
 
 _SECRET_KV_PATTERN = re.compile(
-    r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}]+)'
+    r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}\)\]]+)'
 )
 _SECRET_BRACKET_PATTERN = re.compile(
     r"(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)([^\]]+)"
@@ -108,7 +108,7 @@ class VictoriaLogsBackend(LogBackend):
             "Accept-Encoding": "gzip",
         }
         if self.auth_header:
-            if ":" in self.auth_header:
+            if re.match(r"^[A-Za-z0-9-]+:\s+\S", self.auth_header):
                 k, v = self.auth_header.split(":", 1)
                 headers[k.strip()] = v.strip()
             elif re.match(r"^(?i:Bearer|Basic|Digest)\s+", self.auth_header):
@@ -375,7 +375,7 @@ class VictoriaLogsBackend(LogBackend):
         query = (
             f"{' AND '.join(clauses)} "
             f"| stats by (service, node_id, level, logger, err_class) "
-            f"count() as cnt, max(_time) as last_seen, any(_msg) as sample_msg, any(trace_id) as sample_trace_id "
+            f"count() as cnt, max(_time) as last_seen, any(_msg) as sample_msg, any(trace_id) if (trace_id:*) as sample_trace_id "
             f"| sort by (cnt) desc limit {safe_limit}"
         )
         rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)

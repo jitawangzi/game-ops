@@ -173,6 +173,8 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(mask_sensitive("secretKey=sk_123&apiKey=ak_456&appSecret=as_789"), "secretKey=***&apiKey=***&appSecret=***")
         self.assertEqual(mask_sensitive('"privateKey":"pk_abc","js_code":"jc_1","ticket":"tk_2","jsapiTicket":"jt_3","accessToken":"at_4"'),
                          '"privateKey":"***","js_code":"***","ticket":"***","jsapiTicket":"***","accessToken":"***"')
+        self.assertEqual(mask_sensitive("User(token=abc123)"), "User(token=***)")
+        self.assertEqual(mask_sensitive("Payload[secret=xyz789]"), "Payload[secret=***]")
         self.assertEqual(escape_re2_literal("VertxThirdPartyConfirmReq$WechatAuthHandler"), r"VertxThirdPartyConfirmReq\$WechatAuthHandler")
         self.assertEqual(escape_re2_literal("Foo[1](bar)"), r"Foo\[1\]\(bar\)")
 
@@ -367,6 +369,10 @@ class LogMcpTest(unittest.TestCase):
             VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="X-Api-Key: secret")._headers()["X-Api-Key"],
             "secret",
         )
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="key_id:secret")._headers()["Authorization"],
+            "Bearer key_id:secret",
+        )
 
         from server import build_backend
         with mock.patch.dict(
@@ -408,7 +414,7 @@ class LogMcpTest(unittest.TestCase):
 
         ag = call_tool(self.backend, "aggregate_errors", {})
         self.assertEqual(ag["count"], 1)
-        self.assertIn("any(_msg) as sample_msg, any(trace_id) as sample_trace_id", ag["query"])
+        self.assertIn("any(_msg) as sample_msg, any(trace_id) if (trace_id:*) as sample_trace_id", ag["query"])
         self.assertIn("token=***", ag["groups"][0]["sample_msg"])
         self.assertTrue(ag["groups"][0]["sample_msg"].endswith("...(truncated)"))
         self.assertEqual(ag["groups"][0]["sample_trace_id"], "tr_agg_001")
@@ -426,7 +432,9 @@ class LogMcpTest(unittest.TestCase):
         env["LOG_BACKEND_URL"] = f"http://127.0.0.1:{self.port}"
         env["LOG_DEFAULT_ENV"] = "test"
         requests = (
-            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+            "[]\n"
+            + '"ping"\n'
+            + json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
             + "\n"
             + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             + "\n"
@@ -443,9 +451,11 @@ class LogMcpTest(unittest.TestCase):
             check=True,
         )
         lines = [json.loads(line) for line in proc.stdout.strip().splitlines()]
-        self.assertEqual(len(lines), 3)
-        self.assertEqual(len(lines[1]["result"]["tools"]), 6)
-        self.assertFalse(lines[2]["result"]["isError"])
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0]["error"]["code"], -32600)
+        self.assertEqual(lines[1]["error"]["code"], -32600)
+        self.assertEqual(len(lines[3]["result"]["tools"]), 6)
+        self.assertFalse(lines[4]["result"]["isError"])
 
 
 if __name__ == "__main__":

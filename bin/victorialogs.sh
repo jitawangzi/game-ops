@@ -112,7 +112,7 @@ get_vlogs_pid() {
             fi
         fi
     fi
-    pgrep -f "victoria-logs-prod" | head -n 1 || return 1
+    pgrep -f "${VLOGS_BIN} " | head -n 1 || pgrep -x "victoria-logs-prod" | head -n 1 || return 1
 }
 
 do_start() {
@@ -164,7 +164,8 @@ do_start() {
         i=$((i + 1))
     done
 
-    log_error "VictoriaLogs 健康检查超时 (${VLOGS_HEALTH_URL})"
+    log_error "VictoriaLogs 健康检查超时 (${VLOGS_HEALTH_URL})；注意进程仍在后台运行 (PID: ${pid})，日志: ${VLOGS_LOG_FILE}，排查配置后请先执行 stop 再 start"
+    tail -n 20 "$VLOGS_LOG_FILE" >&2 || true
     return 1
 }
 
