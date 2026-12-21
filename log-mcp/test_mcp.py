@@ -42,6 +42,13 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                 }
             )
             if "stats by (env, service, node_id, log_type)" in q:
+                if 'env:="many_streams"' in q:
+                    many = [
+                        {"env": "many_streams", "service": "gameserver", "node_id": f"game_{i}", "log_type": "app", "cnt": "1"}
+                        for i in range(101)
+                    ]
+                    self._send(200, "\n".join(json.dumps(r) for r in many) + "\n")
+                    return
                 self._send(
                     200,
                     json.dumps({"env": "test", "service": "gameserver", "node_id": "game_test", "log_type": "app", "cnt": "12"})
@@ -49,6 +56,21 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                 )
                 return
             if "stats by (service, node_id, level, logger, err_class)" in q:
+                if 'node_id:="many_errors"' in q:
+                    many_err = [
+                        {
+                            "service": "gameserver",
+                            "node_id": "many_errors",
+                            "level": "ERROR",
+                            "logger": f"Logger{i}",
+                            "cnt": str(10 - i),
+                            "last_seen": "2026-12-20T09:05:00Z",
+                            "sample_msg": f"err {i}",
+                        }
+                        for i in range(3)
+                    ]
+                    self._send(200, "\n".join(json.dumps(r) for r in many_err) + "\n")
+                    return
                 long_sample = "token=topsecret999 " + ("x" * 450)
                 self._send(
                     200,
@@ -68,6 +90,13 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                 )
                 return
             if "stats by (env, service, node_id, server_id, log_type)" in q:
+                if 'player_id:="many_nodes"' in q:
+                    many_nodes = [
+                        {"env": "test", "service": "gameserver", "node_id": f"node_{i}", "server_id": f"s{i}", "cnt": "1"}
+                        for i in range(101)
+                    ]
+                    self._send(200, "\n".join(json.dumps(r) for r in many_nodes) + "\n")
+                    return
                 self._send(
                     200,
                     json.dumps({"env": "test", "service": "gameserver", "node_id": "game_test", "server_id": "s1", "cnt": "5"})
@@ -348,9 +377,9 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(_MockVictoriaLogsHandler.last_requests[-1]["start"], "2026-12-20T10:00:00Z")
         self.assertEqual(_MockVictoriaLogsHandler.last_requests[-1]["end"], "2026-12-20T12:00:00Z")
 
-        # 验证 aggregate_errors 在 server.py 层即钳制 limit 上限为 100
+        # 验证 aggregate_errors 在 server.py 层即钳制 limit 上限为 100（内部多查 1 条做 truncated 检测）
         call_tool(self.backend, "aggregate_errors", {"limit": 500})
-        self.assertIn("limit 100", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        self.assertIn("limit 101", _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
     def test_response_size_guard(self) -> None:
         with mock.patch.object(vl_mod, "_MAX_RESPONSE_BYTES", 32):
@@ -501,6 +530,102 @@ class LogMcpTest(unittest.TestCase):
         )
         assert bad_args is not None
         self.assertEqual(bad_args["error"]["code"], -32602)
+
+    def test_levels_and_string_type_validation(self) -> None:
+        # levels 误传字符串/非字符串元素/非列表时必须显式报错，不能按字符拆分静默查空
+        for bad_levels in ("ERROR", ["ERROR", 123], [""], ["  "], {"level": "ERROR"}):
+            with self.assertRaises(ValueError):
+                call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "levels": bad_levels})
+        with self.assertRaises(ValueError):
+            self.backend.get_player_timeline(player_id="10086", levels="ERROR")  # type: ignore[arg-type]
+
+        # 字符串参数类型防守
+        for tool_name, bad_args in (
+            ("log_health", {"env": ["test"]}),
+            ("log_health", {"env": 123}),
+            ("get_player_timeline", {"player_id": True}),
+            ("get_player_timeline", {"player_id": "10086", "env": {"a": 1}}),
+            ("search_by_code_anchor", {"keyword": "login", "node_id": 123}),
+            ("search_by_code_anchor", {"keyword": "login", "level": ["ERROR"]}),
+            ("aggregate_errors", {"server_id": ["s1"]}),
+        ):
+            with self.assertRaises(ValueError):
+                call_tool(self.backend, tool_name, bad_args)
+
+        # player_id / server_id 仍兼容整型 ID（防 LLM 传数字 ID 失败）
+        tl = call_tool(self.backend, "get_player_timeline", {"player_id": 10086})
+        self.assertEqual(tl["player_id"], "10086")
+        sc = call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "server_id": 1})
+        self.assertIn('server_id:="1"', sc["query"])
+
+    def test_stats_truncation_detection_and_aggregate_description(self) -> None:
+        from server import TOOL_DEFINITIONS
+
+        agg_def = next(t for t in TOOL_DEFINITIONS if t["name"] == "aggregate_errors")
+        self.assertIn("独立取样", agg_def["description"])
+
+        h_ok = call_tool(self.backend, "log_health", {})
+        self.assertFalse(h_ok["truncated"])
+        h_trunc = call_tool(self.backend, "log_health", {"env": "many_streams"})
+        self.assertTrue(h_trunc["truncated"])
+        self.assertEqual(len(h_trunc["streams"]), 100)
+
+        ag_ok = call_tool(self.backend, "aggregate_errors", {"limit": 5})
+        self.assertFalse(ag_ok["truncated"])
+        ag_trunc = call_tool(self.backend, "aggregate_errors", {"node_id": "many_errors", "limit": 2})
+        self.assertTrue(ag_trunc["truncated"])
+        self.assertEqual(ag_trunc["count"], 2)
+        self.assertEqual(len(ag_trunc["groups"]), 2)
+
+        ln_ok = call_tool(self.backend, "locate_player_nodes", {"player_id": "10086"})
+        self.assertFalse(ln_ok["truncated"])
+        self.assertIn("| sort by (last_seen) desc", ln_ok["query"])
+        ln_trunc = call_tool(self.backend, "locate_player_nodes", {"player_id": "many_nodes"})
+        self.assertTrue(ln_trunc["truncated"])
+        self.assertEqual(len(ln_trunc["nodes"]), 100)
+
+        # 验证半配置 Basic Auth 显式报错而非静默降级无鉴权
+        from server import build_backend
+
+        for env_patch in (
+            {"LOG_BACKEND": "victorialogs", "LOG_AUTH_HEADER": "", "LOG_AUTH_USER": "ops", "LOG_AUTH_PASS": ""},
+            {"LOG_BACKEND": "victorialogs", "LOG_AUTH_HEADER": "", "LOG_AUTH_USER": "", "LOG_AUTH_PASS": "secret"},
+        ):
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                with self.assertRaises(ValueError):
+                    build_backend()
+
+        # 直接调用后端时，整型 server_id 也能正常归一化不抛 AttributeError
+        direct = self.backend.search_by_code_anchor(
+            logger_or_class=None,
+            keyword="login",
+            start_time="2026-12-20T00:00:00Z",
+            end_time="2026-12-20T12:00:00Z",
+            server_id=1001,  # type: ignore[arg-type]
+        )
+        self.assertIn('server_id:="1001"', direct["query"])
+
+    def test_mask_regex_synced_with_vector_template(self) -> None:
+        import re
+
+        tmpl_path = os.path.normpath(os.path.join(_SCRIPT_DIR, "..", "config", "common", "vector.yaml.tmpl"))
+        self.assertTrue(os.path.isfile(tmpl_path), f"missing vector template: {tmpl_path}")
+        with open(tmpl_path, "r", encoding="utf-8") as fh:
+            content = fh.read()
+
+        patterns = re.findall(r"replace\((?:msg_str|stack_str),\s*r'([^']+)',\s*\"\$\{1\}\*\*\*\"\)", content)
+        self.assertEqual(len(patterns), 4, f"expected 4 redaction regexes (.msg/.stack x 2), got {len(patterns)}")
+        self.assertEqual(patterns[0], patterns[2], ".msg 与 .stack 的 KV 脱敏正则不一致")
+        self.assertEqual(patterns[1], patterns[3], ".msg 与 .stack 的方括号脱敏正则不一致")
+
+        vec_kv = patterns[0].replace(r"\x27", r"\'")
+        vec_bracket = patterns[1].replace(r"\x27", r"\'")
+
+        # Python 正则把值段包成了第 2 个捕获组 (...)，去掉外层括号后应与 VRL 正则逐字符一致
+        py_kv = vl_mod._SECRET_KV_PATTERN.pattern.replace(")([^&\\s,;\"\\'\\}\\)\\]]+)", ")[^&\\s,;\"\\'\\}\\)\\]]+")
+        py_bracket = vl_mod._SECRET_BRACKET_PATTERN.pattern.replace(")([^\\]]+)", ")[^\\]]+")
+        self.assertEqual(vec_kv, py_kv)
+        self.assertEqual(vec_bracket, py_bracket)
 
 
 if __name__ == "__main__":

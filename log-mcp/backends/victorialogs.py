@@ -183,8 +183,17 @@ class VictoriaLogsBackend(LogBackend):
                 continue
         return items
 
+    def _norm_opt_str(self, value: Any, field_name: str) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, (bool, list, dict)):
+            raise ValueError(f"非法 {field_name} 参数: 必须为标量字符串，收到 {type(value).__name__}")
+        text = str(value).strip()
+        return text or None
+
     def _env_filter(self, env: str | None) -> str | None:
-        effective = env.strip() if env else self.default_env
+        norm_env = self._norm_opt_str(env, "env")
+        effective = norm_env if norm_env else self.default_env
         return f"env:={quote_logsql(effective)}" if effective else None
 
     def health(
@@ -201,12 +210,17 @@ class VictoriaLogsBackend(LogBackend):
         filters = [self._env_filter(env)]
         base_q = " AND ".join(f for f in filters if f) or "*"
         stats_q = f"{base_q} | stats by (env, service, node_id, log_type) count() as cnt"
-        rows = self._query_ndjson(stats_q, start_time=start_time, end_time=end_time, limit=100)
+        max_streams = 100
+        rows = self._query_ndjson(stats_q, start_time=start_time, end_time=end_time, limit=max_streams + 1)
+        truncated = len(rows) > max_streams
+        if truncated:
+            rows = rows[:max_streams]
         return {
             "backend": "victorialogs",
             "url": self.base_url,
             "status": health_text or "OK",
             "window": {"start": start_time, "end": end_time},
+            "truncated": truncated,
             "streams": rows,
         }
 
@@ -245,8 +259,14 @@ class VictoriaLogsBackend(LogBackend):
             clauses.append(env_clause)
         if not include_bi:
             clauses.append('log_type:="app"')
-        if levels:
-            valid_levels = [quote_logsql(lv.strip().upper()) for lv in levels if lv and lv.strip()]
+        if levels is not None:
+            if not isinstance(levels, list):
+                raise ValueError(f"非法 levels 参数: 必须为字符串数组，收到 {type(levels).__name__}")
+            valid_levels: list[str] = []
+            for idx, lv in enumerate(levels):
+                if not isinstance(lv, str) or not lv.strip():
+                    raise ValueError(f"非法 levels[{idx}] 参数: 必须为非空字符串，收到 {lv!r}")
+                valid_levels.append(quote_logsql(lv.strip().upper()))
             if len(valid_levels) == 1:
                 clauses.append(f"level:={valid_levels[0]}")
             elif valid_levels:
@@ -341,12 +361,15 @@ class VictoriaLogsBackend(LogBackend):
                 clauses.append(f"(_msg{op}{kw_expr} OR stack{op}{kw_expr} OR err_class{op}{kw_expr})")
             else:
                 clauses.append(f"_msg{op}{kw_expr}")
-        if level and level.strip():
-            clauses.append(f"level:={quote_logsql(level.strip().upper())}")
-        if server_id and server_id.strip():
-            clauses.append(f"server_id:={quote_logsql(server_id.strip())}")
-        if node_id and node_id.strip():
-            clauses.append(f"node_id:={quote_logsql(node_id.strip())}")
+        norm_level = self._norm_opt_str(level, "level")
+        if norm_level:
+            clauses.append(f"level:={quote_logsql(norm_level.upper())}")
+        norm_server_id = self._norm_opt_str(server_id, "server_id")
+        if norm_server_id:
+            clauses.append(f"server_id:={quote_logsql(norm_server_id)}")
+        norm_node_id = self._norm_opt_str(node_id, "node_id")
+        if norm_node_id:
+            clauses.append(f"node_id:={quote_logsql(norm_node_id)}")
         query = f"{' AND '.join(clauses)} | sort by (_time) desc limit {safe_limit + 1}"
         raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit + 1)
         truncated = len(raw_rows) > safe_limit
@@ -373,18 +396,23 @@ class VictoriaLogsBackend(LogBackend):
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
-        if node_id and node_id.strip():
-            clauses.append(f"node_id:={quote_logsql(node_id.strip())}")
-        if server_id and server_id.strip():
-            clauses.append(f"server_id:={quote_logsql(server_id.strip())}")
+        norm_node_id = self._norm_opt_str(node_id, "node_id")
+        if norm_node_id:
+            clauses.append(f"node_id:={quote_logsql(norm_node_id)}")
+        norm_server_id = self._norm_opt_str(server_id, "server_id")
+        if norm_server_id:
+            clauses.append(f"server_id:={quote_logsql(norm_server_id)}")
         safe_limit = max(1, min(limit, 100))
         query = (
             f"{' AND '.join(clauses)} "
             f"| stats by (service, node_id, level, logger, err_class) "
             f"count() as cnt, max(_time) as last_seen, any(_msg) as sample_msg, any(trace_id) if (trace_id:*) as sample_trace_id "
-            f"| sort by (cnt) desc limit {safe_limit}"
+            f"| sort by (cnt) desc limit {safe_limit + 1}"
         )
-        rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit)
+        rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit + 1)
+        truncated = len(rows) > safe_limit
+        if truncated:
+            rows = rows[:safe_limit]
         groups: list[dict[str, Any]] = []
         for row in rows:
             item = dict(row)
@@ -402,6 +430,7 @@ class VictoriaLogsBackend(LogBackend):
         return {
             "query": query,
             "count": len(groups),
+            "truncated": truncated,
             "groups": groups,
         }
 
@@ -424,11 +453,17 @@ class VictoriaLogsBackend(LogBackend):
         query = (
             f"{' AND '.join(clauses)} "
             f"| stats by (env, service, node_id, server_id, log_type) "
-            f"count() as cnt, min(_time) as first_seen, max(_time) as last_seen"
+            f"count() as cnt, min(_time) as first_seen, max(_time) as last_seen "
+            f"| sort by (last_seen) desc"
         )
-        rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=100)
+        max_nodes = 100
+        rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=max_nodes + 1)
+        truncated = len(rows) > max_nodes
+        if truncated:
+            rows = rows[:max_nodes]
         result: dict[str, Any] = {
             "query": query,
+            "truncated": truncated,
             "nodes": rows,
         }
         if norm_player:

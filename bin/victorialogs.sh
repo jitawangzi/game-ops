@@ -36,6 +36,10 @@ done
 
 load_ops_config "" "$ENV_NAME"
 
+if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
+    die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
+fi
+
 VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
 VLOGS_BIN="${VLOGS_HOME}/bin/victoria-logs-prod"
 VLOGS_DATA="${VLOGS_HOME}/data"
@@ -95,9 +99,9 @@ curl_health() {
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
         local esc_cred
         esc_cred="$(curl_config_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
-        printf 'user = "%s"\n' "$esc_cred" | curl -sf -K - "$VLOGS_HEALTH_URL" >/dev/null 2>&1
+        printf 'user = "%s"\n' "$esc_cred" | curl -sf --connect-timeout 2 --max-time 5 -K - "$VLOGS_HEALTH_URL" >/dev/null 2>&1
     else
-        curl -sf "$VLOGS_HEALTH_URL" >/dev/null 2>&1
+        curl -sf --connect-timeout 2 --max-time 5 "$VLOGS_HEALTH_URL" >/dev/null 2>&1
     fi
 }
 
@@ -113,7 +117,7 @@ get_vlogs_pid() {
         fi
     fi
     # Linux /proc/<pid>/comm 截断为 15 字符（victoria-logs-p），pgrep -x "victoria-logs-prod" 无法命中；直接锚定完整二进制路径
-    pgrep -f "^${VLOGS_BIN}([[:space:]]|$)" | head -n 1 || return 1
+    pgrep -o -f "^${VLOGS_BIN}([[:space:]]|$)" || return 1
 }
 
 do_start() {

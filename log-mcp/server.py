@@ -77,6 +77,8 @@ def build_backend() -> LogBackend:
     if not auth_header:
         auth_user = os.environ.get("LOG_AUTH_USER", "").strip()
         auth_pass = os.environ.get("LOG_AUTH_PASS", "")
+        if bool(auth_user) != bool(auth_pass):
+            raise ValueError("LOG_AUTH_USER 与 LOG_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权")
         if auth_user and auth_pass:
             token = base64.b64encode(f"{auth_user}:{auth_pass}".encode("utf-8")).decode("ascii")
             auth_header = f"Authorization: Basic {token}"
@@ -220,7 +222,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "aggregate_errors",
-        "description": "按 service / node_id / level / logger / err_class 聚合 WARN/ERROR 日志次数、最近出现时间，并附带脱敏截断后的 sample_msg 与 sample_trace_id。",
+        "description": "按 service / node_id / level / logger / err_class 聚合 WARN/ERROR 日志次数、最近出现时间，并附带脱敏截断后的 sample_msg 与 sample_trace_id（注意：sample_msg 与 sample_trace_id 为 LogsQL 各列独立取样，二者未必出自同一条日志）。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -250,34 +252,71 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
+def _parse_optional_str(
+    args: dict[str, Any],
+    key: str,
+    *,
+    allow_int: bool = False,
+) -> str | None:
+    """严格校验可选字符串参数；allow_int=True 时兼容数字 ID（拒绝 bool/list/dict）。"""
+    raw = args.get(key)
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ValueError(f"非法参数 {key}: 必须为字符串，收到 bool ({raw!r})")
+    if isinstance(raw, str):
+        text = raw.strip()
+        return text or None
+    if allow_int and isinstance(raw, int):
+        return str(raw)
+    raise ValueError(f"非法参数 {key}: 必须为字符串，收到 {type(raw).__name__}")
+
+
+def _parse_levels(raw: Any) -> list[str] | None:
+    """严格校验 levels 必须为非空字符串数组，避免误传字符串被按字符拆解静默查空。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError(
+            f"非法参数 levels: 必须为字符串数组（如 [\"WARN\", \"ERROR\"]），收到 {type(raw).__name__}"
+        )
+    parsed: list[str] = []
+    for idx, item in enumerate(raw):
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"非法参数 levels[{idx}]: 必须为非空字符串，收到 {item!r}")
+        parsed.append(item.strip())
+    return parsed or None
+
+
 def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
     """统一分发只读工具调用。"""
     args = arguments or {}
     if name == "log_health":
         start, end = _resolve_time_window(args, default_hours=24)
-        return backend.health(env=args.get("env"), start_time=start, end_time=end)
+        return backend.health(env=_parse_optional_str(args, "env"), start_time=start, end_time=end)
     if name == "get_player_timeline":
-        player_id = str(args.get("player_id") or "").strip() or None
-        account_id = str(args.get("account_id") or "").strip() or None
+        player_id = _parse_optional_str(args, "player_id", allow_int=True)
+        account_id = _parse_optional_str(args, "account_id", allow_int=True)
         if not player_id and not account_id:
             raise ValueError("缺少必填参数: player_id 或 account_id 至少提供其一")
-        order = str(args.get("order") or "latest").strip().lower()
+        order = (_parse_optional_str(args, "order") or "latest").lower()
         if order not in ("latest", "asc", "desc"):
             raise ValueError(f"非法 order 参数: {order!r}，允许值为 latest / asc / desc")
+        levels = _parse_levels(args.get("levels"))
         start, end = _resolve_time_window(args)
         return backend.get_player_timeline(
             player_id=player_id,
             account_id=account_id,
             start_time=start,
             end_time=end,
-            env=args.get("env"),
+            env=_parse_optional_str(args, "env"),
             include_bi=_parse_bool(args.get("include_bi"), False),
-            levels=args.get("levels"),
+            levels=levels,
             limit=_clamp_limit(args.get("limit"), 100),
             order=order,
         )
     if name == "get_trace_detail":
-        trace_id = str(args.get("trace_id") or "").strip()
+        trace_id = _parse_optional_str(args, "trace_id")
         if not trace_id:
             raise ValueError("缺少必填参数: trace_id")
         start, end = _resolve_time_window(args, default_hours=48)
@@ -285,15 +324,15 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             trace_id=trace_id,
             start_time=start,
             end_time=end,
-            env=args.get("env"),
+            env=_parse_optional_str(args, "env"),
             limit=_clamp_limit(args.get("limit"), 200),
         )
     if name == "search_by_code_anchor":
-        logger_or_class = str(args.get("logger_or_class") or "").strip() or None
-        keyword = str(args.get("keyword") or "").strip() or None
+        logger_or_class = _parse_optional_str(args, "logger_or_class")
+        keyword = _parse_optional_str(args, "keyword")
         if not logger_or_class and not keyword:
             raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
-        match_mode = str(args.get("match_mode") or "auto").strip().lower()
+        match_mode = (_parse_optional_str(args, "match_mode") or "auto").lower()
         if match_mode not in ("auto", "word", "substring"):
             raise ValueError(f"非法 match_mode 参数: {match_mode!r}，允许值为 auto / word / substring")
         start, end = _resolve_time_window(args)
@@ -302,10 +341,10 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             keyword=keyword,
             start_time=start,
             end_time=end,
-            env=args.get("env"),
-            level=args.get("level"),
-            server_id=args.get("server_id"),
-            node_id=args.get("node_id"),
+            env=_parse_optional_str(args, "env"),
+            level=_parse_optional_str(args, "level"),
+            server_id=_parse_optional_str(args, "server_id", allow_int=True),
+            node_id=_parse_optional_str(args, "node_id"),
             search_stack=_parse_bool(args.get("search_stack"), True),
             limit=_clamp_limit(args.get("limit"), 100),
             match_mode=match_mode,
@@ -315,14 +354,14 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
         return backend.aggregate_errors(
             start_time=start,
             end_time=end,
-            env=args.get("env"),
-            node_id=args.get("node_id"),
-            server_id=args.get("server_id"),
+            env=_parse_optional_str(args, "env"),
+            node_id=_parse_optional_str(args, "node_id"),
+            server_id=_parse_optional_str(args, "server_id", allow_int=True),
             limit=_clamp_limit(args.get("limit"), 30, _MAX_AGGREGATE_LIMIT),
         )
     if name == "locate_player_nodes":
-        player_id = str(args.get("player_id") or "").strip() or None
-        account_id = str(args.get("account_id") or "").strip() or None
+        player_id = _parse_optional_str(args, "player_id", allow_int=True)
+        account_id = _parse_optional_str(args, "account_id", allow_int=True)
         if not player_id and not account_id:
             raise ValueError("缺少必填参数: player_id 或 account_id 至少提供其一")
         start, end = _resolve_time_window(args)
@@ -331,7 +370,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             account_id=account_id,
             start_time=start,
             end_time=end,
-            env=args.get("env"),
+            env=_parse_optional_str(args, "env"),
         )
     raise ValueError(f"未知工具: {name}")
 

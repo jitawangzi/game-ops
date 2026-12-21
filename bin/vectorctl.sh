@@ -36,6 +36,10 @@ done
 
 load_ops_config "" "$ENV_NAME"
 
+if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
+    die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
+fi
+
 VEC_HOME="${VECTOR_HOME:-/server/vector}"
 VEC_BIN="${VEC_HOME}/bin/vector"
 VEC_DATA="${VEC_HOME}/data"
@@ -56,6 +60,18 @@ VEC_BUFFER_WHEN_FULL="${VECTOR_BUFFER_WHEN_FULL:-drop_newest}"
 VEC_LOG_LEVEL="${VECTOR_LOG_LEVEL:-warn}"
 VEC_API_ENABLED="${VECTOR_API_ENABLED:-true}"
 VEC_API_ADDRESS="${VECTOR_API_ADDRESS:-127.0.0.1:8686}"
+VEC_API_HOST="${VEC_API_ADDRESS%:*}"
+if [[ -z "$VEC_API_HOST" || "$VEC_API_HOST" == "0.0.0.0" || "$VEC_API_HOST" == "[::]" ]]; then
+    VEC_API_HEALTH_HOST="127.0.0.1"
+else
+    VEC_API_HEALTH_HOST="$VEC_API_HOST"
+fi
+if [[ "$VEC_API_ADDRESS" == *:* ]]; then
+    VEC_API_HEALTH_PORT="${VEC_API_ADDRESS##*:}"
+else
+    VEC_API_HEALTH_PORT="8686"
+fi
+VEC_API_HEALTH_URL="http://${VEC_API_HEALTH_HOST}:${VEC_API_HEALTH_PORT}/health"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     VEC_BUFFER_MAX_SIZE="${VECTOR_BUFFER_MAX_SIZE:-536870912}"
     if [[ "$VEC_BUFFER_MAX_SIZE" -lt 268435488 ]]; then
@@ -97,10 +113,11 @@ render_config() {
     [[ -f "$VEC_TMPL" ]] || die "未找到 Vector 配置模板: ${VEC_TMPL}"
     mkdir -p "$VEC_DATA" "$target_dir" "$VEC_LOG_DIR"
     # 同目录 mktemp + umask 077 写入后原子 mv -f，防止覆盖既有 0644 文件时保留宽松权限或留下半截配置
-    local tmp_out
+    local tmp_stage tmp_out
+    tmp_stage="$(mktemp "${target_dir}/.vector.stage.XXXXXX")"
     tmp_out="$(mktemp "${target_dir}/.vector.render.XXXXXX")"
     (
-        trap 'rm -f "$tmp_out"' EXIT
+        trap 'rm -f "$tmp_stage" "$tmp_out"' EXIT
         umask 077
         sed \
             -e "s|__VECTOR_DATA_DIR__|$(sed_escape "$VEC_DATA")|g" \
@@ -116,29 +133,38 @@ render_config() {
             -e "s|__VECTOR_BUFFER_TYPE__|$(sed_escape "$VEC_BUFFER_TYPE")|g" \
             -e "s|__VECTOR_BUFFER_LIMIT_LINE__|$(sed_escape "$VEC_BUFFER_LIMIT_LINE")|g" \
             -e "s|__VECTOR_BUFFER_WHEN_FULL__|$(sed_escape "$VEC_BUFFER_WHEN_FULL")|g" \
-            -e "/^__VECTOR_SINK_AUTH_BLOCK__$/d" \
-            "$VEC_TMPL" > "$tmp_out"
+            "$VEC_TMPL" > "$tmp_stage"
 
-        # 若配置了鉴权，动态追加 Vector HTTP sink auth 块（转义反斜杠与双引号）
-        if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
-            local esc_user esc_pass
-            esc_user="$(yaml_escape "$VICTORIALOGS_AUTH_USER")"
-            esc_pass="$(yaml_escape "$VICTORIALOGS_AUTH_PASS")"
-            {
-                printf '    auth:\n'
-                printf '      strategy: basic\n'
-                printf '      user: "%s"\n' "$esc_user"
-                printf '      password: "%s"\n' "$esc_pass"
-            } >> "$tmp_out"
-        elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
-            local esc_token
-            esc_token="$(yaml_escape "$VICTORIALOGS_AUTH_TOKEN")"
-            {
-                printf '    auth:\n'
-                printf '      strategy: bearer\n'
-                printf '      token: "%s"\n' "$esc_token"
-            } >> "$tmp_out"
-        fi
+        # 在占位符 __VECTOR_SINK_AUTH_BLOCK__ 处原位展开鉴权块，解除与模板末尾位置的隐式耦合
+        : > "$tmp_out"
+        local line
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            if [[ "$line" == "__VECTOR_SINK_AUTH_BLOCK__" ]]; then
+                if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
+                    local esc_user esc_pass
+                    esc_user="$(yaml_escape "$VICTORIALOGS_AUTH_USER")"
+                    esc_pass="$(yaml_escape "$VICTORIALOGS_AUTH_PASS")"
+                    {
+                        printf '    auth:\n'
+                        printf '      strategy: basic\n'
+                        printf '      user: "%s"\n' "$esc_user"
+                        printf '      password: "%s"\n' "$esc_pass"
+                    } >> "$tmp_out"
+                elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
+                    local esc_token
+                    esc_token="$(yaml_escape "$VICTORIALOGS_AUTH_TOKEN")"
+                    {
+                        printf '    auth:\n'
+                        printf '      strategy: bearer\n'
+                        printf '      token: "%s"\n' "$esc_token"
+                    } >> "$tmp_out"
+                fi
+            else
+                printf '%s\n' "$line" >> "$tmp_out"
+            fi
+        done < "$tmp_stage"
+
+        rm -f "$tmp_stage"
         chmod 600 "$tmp_out"
         mv -f "$tmp_out" "$target_cfg"
         trap - EXIT
@@ -156,7 +182,7 @@ get_vector_pid() {
             fi
         fi
     fi
-    pgrep -f "^${VEC_BIN} --config" | head -n 1 || return 1
+    pgrep -o -f "^${VEC_BIN} --config" || return 1
 }
 
 do_validate() {
@@ -164,9 +190,11 @@ do_validate() {
     mkdir -p "$VEC_CFG_DIR"
     local tmp_cfg
     tmp_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.validate.XXXXXX.yaml")"
-    trap 'rm -f "$tmp_cfg"' RETURN
-    render_config "$tmp_cfg"
-    "$VEC_BIN" validate --no-environment "$tmp_cfg"
+    (
+        trap 'rm -f "$tmp_cfg"' EXIT
+        render_config "$tmp_cfg"
+        "$VEC_BIN" validate --no-environment "$tmp_cfg"
+    )
 }
 
 do_start() {
@@ -239,13 +267,13 @@ curl_sink_health() {
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
         local esc_cred
         esc_cred="$(yaml_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
-        printf 'user = "%s"\n' "$esc_cred" | curl -sf -K - "${VLOGS_URL}/health" >/dev/null 2>&1
+        printf 'user = "%s"\n' "$esc_cred" | curl -sf --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
     elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
         local esc_token
         esc_token="$(yaml_escape "${VICTORIALOGS_AUTH_TOKEN}")"
-        printf 'header = "Authorization: Bearer %s"\n' "$esc_token" | curl -sf -K - "${VLOGS_URL}/health" >/dev/null 2>&1
+        printf 'header = "Authorization: Bearer %s"\n' "$esc_token" | curl -sf --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
     else
-        curl -sf "${VLOGS_URL}/health" >/dev/null 2>&1
+        curl -sf --connect-timeout 2 --max-time 5 "${VLOGS_URL}/health" >/dev/null 2>&1
     fi
 }
 
@@ -253,10 +281,10 @@ do_health() {
     do_status
     local rc=0
     if [[ "$VEC_API_ENABLED" == "true" ]]; then
-        if curl -sf "http://${VEC_API_ADDRESS}/health" >/dev/null 2>&1; then
-            log_info "Vector API HEALTHY (http://${VEC_API_ADDRESS}/health)"
+        if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
+            log_info "Vector API HEALTHY (${VEC_API_HEALTH_URL})"
         else
-            log_error "Vector API UNHEALTHY (http://${VEC_API_ADDRESS}/health)"
+            log_error "Vector API UNHEALTHY (${VEC_API_HEALTH_URL})"
             rc=1
         fi
     fi

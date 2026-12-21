@@ -923,6 +923,24 @@ function Test-Log4j2ConfigSync {
                 Write-OpsLog -Level 'INFO' -Message "log4j2 配置一致: $($pair.Name)"
             }
         }
+
+        $loginTpl = Join-Path $OpsRoot 'config\servers\loginserver-log4j2.xml'
+        $crossTpl = Join-Path $OpsRoot 'config\servers\crossserver-log4j2.xml'
+        if ((Test-Path $loginTpl) -and (Test-Path $crossTpl)) {
+            $loginNorm = ([System.IO.File]::ReadAllText($loginTpl, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
+            $crossNorm = ([System.IO.File]::ReadAllText($crossTpl, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
+            $loginMatch = [regex]::Match($loginNorm, '<Appenders>[\s\S]*?</Appenders>')
+            $crossMatch = [regex]::Match($crossNorm, '<Appenders>[\s\S]*?</Appenders>')
+            if (-not $loginMatch.Success -or -not $crossMatch.Success) {
+                $allSynced = $false
+                Write-OpsLog -Level 'WARN' -Message "检测到 log4j2 配置异常 [crossserver-log4j2.xml]: 无法解析 <Appenders> 区块"
+            } elseif ($loginMatch.Value -ne $crossMatch.Value) {
+                $allSynced = $false
+                Write-OpsLog -Level 'WARN' -Message "检测到 log4j2 Appenders 漂移 [crossserver-log4j2.xml]: $crossTpl 与 $loginTpl 的 <Appenders> 区块不一致"
+            } elseif ($VerboseMatch) {
+                Write-OpsLog -Level 'INFO' -Message "log4j2 Appenders 一致: crossserver-log4j2.xml vs loginserver-log4j2.xml"
+            }
+        }
     } finally {
         $sha.Dispose()
     }

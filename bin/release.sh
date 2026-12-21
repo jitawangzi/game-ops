@@ -15,6 +15,7 @@
 #   --no-backup             跳过发布前备份（仅测试调试建议）
 #   --skip-start            只安装不启动
 #   --force-stop            优雅停服超时后强杀
+#   --sync-log4j2           备份现网 log4j2.xml 并从运维模板覆盖刷新
 #   --background            后台异步执行并记录到 /server/log/<service>_release.log
 #   -h, --help              显示帮助
 #
@@ -45,6 +46,7 @@ usage() {
   --no-backup             跳过发布前备份
   --skip-start            安装完成后不启动服务
   --force-stop            优雅停服超时后强制 SIGKILL
+  --sync-log4j2           备份现网 log4j2.xml 并从运维模板覆盖刷新
   --background            后台异步执行（供 GM/游戏内触发重启）
   -h, --help              显示帮助
 EOF
