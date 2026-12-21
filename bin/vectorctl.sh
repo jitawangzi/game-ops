@@ -50,6 +50,9 @@ VEC_LOG_FILE="${VEC_LOG_DIR}/vector.log"
 VEC_PID_FILE="${VEC_HOME}/vector.pid"
 VEC_TMPL="${OPS_ROOT}/config/common/vector.yaml.tmpl"
 VLOGS_URL="${VICTORIALOGS_URL:-http://127.0.0.1:9428}"
+while [[ "$VLOGS_URL" == */ ]]; do
+    VLOGS_URL="${VLOGS_URL%/}"
+done
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
 GAME_ARCHIVE_LOG_GLOB="${VECTOR_APP_ARCHIVE_GLOB:-${APP_BASE_DIR}/*/logs/system/*/app.*.jsonl}"
 APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-86400}"
@@ -278,8 +281,10 @@ curl_sink_health() {
 }
 
 do_health() {
-    do_status
     local rc=0
+    if ! do_status; then
+        rc=1
+    fi
     if [[ "$VEC_API_ENABLED" == "true" ]]; then
         if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
             log_info "Vector API HEALTHY (${VEC_API_HEALTH_URL})"

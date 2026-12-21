@@ -15,11 +15,14 @@ from typing import Any
 
 from .base import LogBackend
 
+_SECRET_QUOTED_KV_PATTERN = re.compile(
+    r'(?i)((?:\\?")?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|pay_?sign|session_?key|passport_?session_?id|session_?id|js_?code|jsapi_?ticket|ticket|authorization)(?:\\?")?\s*(?:[:=]|%3[dD])\s*\\?"(?:(?:Bearer|Basic|Digest)\s+)?)((?:[^"\\\r\n]|\\[^"\r\n])+)'
+)
 _SECRET_KV_PATTERN = re.compile(
-    r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*(?:[:=]|%3[dD])\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}\)\]]+)'
+    r'(?i)((?:\\?")?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|pay_?sign|session_?key|passport_?session_?id|session_?id|js_?code|jsapi_?ticket|ticket|authorization)(?:\\?")?\s*(?:[:=]|%3[dD])\s*(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\\\}\)\]]+)'
 )
 _SECRET_BRACKET_PATTERN = re.compile(
-    r"(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)([^\]]+)"
+    r"(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|pay_?sign|session_?key|passport_?session_?id|session_?id|js_?code|jsapi_?ticket|ticket)\[)([^\]]+)"
 )
 _RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
 _MAX_STACK_CHARS = 1500
@@ -40,8 +43,9 @@ def quote_logsql(value: str) -> str:
 
 
 def mask_sensitive(text: str) -> str:
-    """对常见凭据字段（key=val / JSON "key":"val" / key: val / Bearer / key[...]）做只读返回前脱敏。"""
-    masked = _SECRET_KV_PATTERN.sub(r"\1***", text)
+    """对常见凭据字段（普通/转义 JSON "key":"val" / key=val / key: val / Bearer / key[...]）做只读返回前脱敏。"""
+    masked = _SECRET_QUOTED_KV_PATTERN.sub(r"\1***", text)
+    masked = _SECRET_KV_PATTERN.sub(r"\1***", masked)
     return _SECRET_BRACKET_PATTERN.sub(r"\1***", masked)
 
 
@@ -209,8 +213,8 @@ class VictoriaLogsBackend(LogBackend):
             start_time = start_time or (now - timedelta(hours=24)).isoformat().replace("+00:00", "Z")
         filters = [self._env_filter(env)]
         base_q = " AND ".join(f for f in filters if f) or "*"
-        stats_q = f"{base_q} | stats by (env, service, node_id, log_type) count() as cnt"
         max_streams = 100
+        stats_q = f"{base_q} | stats by (env, service, node_id, log_type) count() as cnt | limit {max_streams + 1}"
         rows = self._query_ndjson(stats_q, start_time=start_time, end_time=end_time, limit=max_streams + 1)
         truncated = len(rows) > max_streams
         if truncated:
@@ -346,6 +350,15 @@ class VictoriaLogsBackend(LogBackend):
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
+        norm_level = self._norm_opt_str(level, "level")
+        if norm_level:
+            clauses.append(f"level:={quote_logsql(norm_level.upper())}")
+        norm_server_id = self._norm_opt_str(server_id, "server_id")
+        if norm_server_id:
+            clauses.append(f"server_id:={quote_logsql(norm_server_id)}")
+        norm_node_id = self._norm_opt_str(node_id, "node_id")
+        if norm_node_id:
+            clauses.append(f"node_id:={quote_logsql(norm_node_id)}")
         if has_logger:
             clauses.append(f"logger:~{quote_logsql(escape_re2_literal(str(logger_or_class).strip()))}")
         if has_keyword:
@@ -361,15 +374,6 @@ class VictoriaLogsBackend(LogBackend):
                 clauses.append(f"(_msg{op}{kw_expr} OR stack{op}{kw_expr} OR err_class{op}{kw_expr})")
             else:
                 clauses.append(f"_msg{op}{kw_expr}")
-        norm_level = self._norm_opt_str(level, "level")
-        if norm_level:
-            clauses.append(f"level:={quote_logsql(norm_level.upper())}")
-        norm_server_id = self._norm_opt_str(server_id, "server_id")
-        if norm_server_id:
-            clauses.append(f"server_id:={quote_logsql(norm_server_id)}")
-        norm_node_id = self._norm_opt_str(node_id, "node_id")
-        if norm_node_id:
-            clauses.append(f"node_id:={quote_logsql(norm_node_id)}")
         query = f"{' AND '.join(clauses)} | sort by (_time) desc limit {safe_limit + 1}"
         raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit + 1)
         truncated = len(raw_rows) > safe_limit
@@ -450,13 +454,13 @@ class VictoriaLogsBackend(LogBackend):
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
+        max_nodes = 100
         query = (
             f"{' AND '.join(clauses)} "
             f"| stats by (env, service, node_id, server_id, log_type) "
             f"count() as cnt, min(_time) as first_seen, max(_time) as last_seen "
-            f"| sort by (last_seen) desc"
+            f"| sort by (last_seen) desc limit {max_nodes + 1}"
         )
-        max_nodes = 100
         rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=max_nodes + 1)
         truncated = len(rows) > max_nodes
         if truncated:

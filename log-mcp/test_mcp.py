@@ -210,6 +210,31 @@ class LogMcpTest(unittest.TestCase):
             mask_sensitive("redirect=https%3A%2F%2Fa.b%3Ftoken%3Dsec123%26u%3D1"),
             "redirect=https%3A%2F%2Fa.b%3Ftoken%3D***",
         )
+        # 转义 JSON 与带空格的引号值必须完整脱敏且不破坏转义结构
+        self.assertEqual(
+            mask_sensitive(r'sdk raw: {\"access_token\":\"secret123456\",\"openid\":\"o1\"}'),
+            r'sdk raw: {\"access_token\":\"***\",\"openid\":\"o1\"}',
+        )
+        self.assertEqual(
+            mask_sensitive(r'{\"password\":\"my secret pass\",\"user\":\"alice\"}'),
+            r'{\"password\":\"***\",\"user\":\"alice\"}',
+        )
+        self.assertEqual(
+            mask_sensitive('{"password": "my secret pass", "user": "alice"}'),
+            '{"password": "***", "user": "alice"}',
+        )
+        self.assertEqual(
+            mask_sensitive('password="my secret pass" user=alice'),
+            'password="***" user=alice',
+        )
+        self.assertEqual(
+            mask_sensitive('{"token": "", "password": "abc def"}'),
+            '{"token": "", "password": "***"}',
+        )
+        self.assertEqual(
+            mask_sensitive('sessionId: "sid with space"\njsCode: "jc_99"\npaySign: "ps_88"\nitemId: 5'),
+            'sessionId: "***"\njsCode: "***"\npaySign: "***"\nitemId: 5',
+        )
         self.assertEqual(escape_re2_literal("VertxThirdPartyConfirmReq$WechatAuthHandler"), r"VertxThirdPartyConfirmReq\$WechatAuthHandler")
         self.assertEqual(escape_re2_literal("Foo[1](bar)"), r"Foo\[1\]\(bar\)")
 
@@ -579,10 +604,25 @@ class LogMcpTest(unittest.TestCase):
 
         ln_ok = call_tool(self.backend, "locate_player_nodes", {"player_id": "10086"})
         self.assertFalse(ln_ok["truncated"])
-        self.assertIn("| sort by (last_seen) desc", ln_ok["query"])
+        self.assertIn("| sort by (last_seen) desc limit 101", ln_ok["query"])
         ln_trunc = call_tool(self.backend, "locate_player_nodes", {"player_id": "many_nodes"})
         self.assertTrue(ln_trunc["truncated"])
         self.assertEqual(len(ln_trunc["nodes"]), 100)
+
+        # 验证 log_health 与 search_by_code_anchor 的查询显式 limit 与精确过滤前置顺序
+        _MockVictoriaLogsHandler.last_requests.clear()
+        call_tool(self.backend, "log_health", {})
+        self.assertIn("| limit 101", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+
+        sc_order = call_tool(
+            self.backend,
+            "search_by_code_anchor",
+            {"logger_or_class": "PlayerHandler", "keyword": "login", "level": "ERROR", "server_id": "s1", "node_id": "g1"},
+        )
+        q_order = sc_order["query"]
+        self.assertLess(q_order.index('level:="ERROR"'), q_order.index('logger:~"PlayerHandler"'))
+        self.assertLess(q_order.index('server_id:="s1"'), q_order.index('logger:~"PlayerHandler"'))
+        self.assertLess(q_order.index('node_id:="g1"'), q_order.index('_msg:"login"'))
 
         # 验证半配置 Basic Auth 显式报错而非静默降级无鉴权
         from server import build_backend
@@ -614,16 +654,26 @@ class LogMcpTest(unittest.TestCase):
             content = fh.read()
 
         patterns = re.findall(r"replace\((?:msg_str|stack_str),\s*r'([^']+)',\s*\"\$\{1\}\*\*\*\"\)", content)
-        self.assertEqual(len(patterns), 4, f"expected 4 redaction regexes (.msg/.stack x 2), got {len(patterns)}")
-        self.assertEqual(patterns[0], patterns[2], ".msg 与 .stack 的 KV 脱敏正则不一致")
-        self.assertEqual(patterns[1], patterns[3], ".msg 与 .stack 的方括号脱敏正则不一致")
+        self.assertEqual(len(patterns), 6, f"expected 6 redaction regexes (.msg/.stack x 3), got {len(patterns)}")
+        self.assertEqual(patterns[0], patterns[3], ".msg 与 .stack 的引号 KV 脱敏正则不一致")
+        self.assertEqual(patterns[1], patterns[4], ".msg 与 .stack 的非引号 KV 脱敏正则不一致")
+        self.assertEqual(patterns[2], patterns[5], ".msg 与 .stack 的方括号脱敏正则不一致")
 
-        vec_kv = patterns[0].replace(r"\x27", r"\'")
-        vec_bracket = patterns[1].replace(r"\x27", r"\'")
+        vec_quoted_kv = patterns[0].replace(r"\x27", r"\'")
+        vec_kv = patterns[1].replace(r"\x27", r"\'")
+        vec_bracket = patterns[2].replace(r"\x27", r"\'")
 
         # Python 正则把值段包成了第 2 个捕获组 (...)，去掉外层括号后应与 VRL 正则逐字符一致
-        py_kv = vl_mod._SECRET_KV_PATTERN.pattern.replace(")([^&\\s,;\"\\'\\}\\)\\]]+)", ")[^&\\s,;\"\\'\\}\\)\\]]+")
+        py_quoted_kv = vl_mod._SECRET_QUOTED_KV_PATTERN.pattern.replace(
+            ")((?:[^\"\\\\\\r\\n]|\\\\[^\"\\r\\n])+)",
+            ")(?:[^\"\\\\\\r\\n]|\\\\[^\"\\r\\n])+",
+        )
+        py_kv = vl_mod._SECRET_KV_PATTERN.pattern.replace(
+            ")([^&\\s,;\"\\'\\\\\\}\\)\\]]+)",
+            ")[^&\\s,;\"\\'\\\\\\}\\)\\]]+",
+        )
         py_bracket = vl_mod._SECRET_BRACKET_PATTERN.pattern.replace(")([^\\]]+)", ")[^\\]]+")
+        self.assertEqual(vec_quoted_kv, py_quoted_kv)
         self.assertEqual(vec_kv, py_kv)
         self.assertEqual(vec_bracket, py_bracket)
 
