@@ -315,6 +315,46 @@ class LogMcpTest(unittest.TestCase):
                 call_tool(self.backend, "get_player_timeline", {"player_id": "10086"})
             self.assertIn("超过上限", str(ctx.exception))
 
+    def test_auth_headers_and_bool_parsing(self) -> None:
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Basic dXNlcjpwYXNz")._headers()["Authorization"],
+            "Basic dXNlcjpwYXNz",
+        )
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Bearer tok123")._headers()["Authorization"],
+            "Bearer tok123",
+        )
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="rawtok")._headers()["Authorization"],
+            "Bearer rawtok",
+        )
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="X-Api-Key: secret")._headers()["X-Api-Key"],
+            "secret",
+        )
+
+        from server import build_backend
+        with mock.patch.dict(
+            os.environ,
+            {"LOG_BACKEND": "victorialogs", "LOG_AUTH_HEADER": "", "LOG_AUTH_USER": "ops", "LOG_AUTH_PASS": "p@ss"},
+            clear=False,
+        ):
+            b = build_backend()
+            assert isinstance(b, VictoriaLogsBackend)
+            self.assertEqual(b._headers()["Authorization"], "Basic b3BzOnBAc3M=")
+
+        _MockVictoriaLogsHandler.last_requests.clear()
+        call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "include_bi": "false"})
+        self.assertIn('log_type:="app"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "include_bi": "true"})
+        self.assertNotIn('log_type:="app"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "search_stack": "0"})
+        self.assertNotIn('stack:"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "search_stack": "1"})
+        self.assertIn('stack:"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"player_id": "10086", "include_bi": "maybe"})
+
     def test_all_six_tools(self) -> None:
         h = call_tool(self.backend, "log_health", {})
         self.assertEqual(h["status"], "OK")

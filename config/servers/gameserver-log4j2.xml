@@ -110,6 +110,9 @@
 
         <Logger name="Db" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="Db"/>
+            <AppenderRef ref="Warn"/>
+            <AppenderRef ref="Error"/>
+            <AppenderRef ref="StructuredJson" level="WARN"/>
         </Logger>
 
         <!--  已处理的日志  ============================================================== start -->
@@ -292,7 +295,7 @@
         </Console>
 
         <RollingRandomAccessFile name="Stdout" fileName="${path_system}/stdout.log" filePattern="${path_system}/%d{yyyy-MM-dd}/stdout.%d{yyyy-MM-dd}-%i.log">
-            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %c{1.} - %msg%n"/>
+            <PatternLayout charset="UTF-8" pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %c{1.} - %msg%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
@@ -322,7 +325,7 @@
         </RollingRandomAccessFile>
         <RollingRandomAccessFile name="System" fileName="${path_system}/system.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/${file_system}.%d{yyyy-MM-dd}-%i.log">
-            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+            <PatternLayout charset="UTF-8" pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
@@ -338,7 +341,7 @@
         <!-- 按天滚动的错误日志文件输出 -->
         <RollingRandomAccessFile name="Error" fileName="${path_system}/err.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/err.%d{yyyy-MM-dd}-%i.log">
-            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+            <PatternLayout charset="UTF-8" pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
@@ -357,7 +360,7 @@
         <!-- 按天滚动的警告日志文件输出 -->
         <RollingRandomAccessFile name="Warn" fileName="${path_system}/warn.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/warn.%d{yyyy-MM-dd}-%i.log">
-            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+            <PatternLayout charset="UTF-8" pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
@@ -376,7 +379,7 @@
 
         <RollingRandomAccessFile name="Net" fileName="${path_system}/${file_net}.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/${file_net}.%d{yyyy-MM-dd}-%i.log">
-            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+            <PatternLayout charset="UTF-8" pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
@@ -390,7 +393,7 @@
         </RollingRandomAccessFile>
         <RollingRandomAccessFile name="Monitor" fileName="${path_system}/${file_monitor}.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/${file_monitor}.%d{yyyy-MM-dd}-%i.log">
-            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+            <PatternLayout charset="UTF-8" pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>
@@ -404,7 +407,7 @@
         </RollingRandomAccessFile>
         <RollingRandomAccessFile name="Db" fileName="${path_system}/db.log"
                                  filePattern="${path_system}/%d{yyyy-MM-dd}/db.%d{yyyy-MM-dd}-%i.log">
-            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+            <PatternLayout charset="UTF-8" pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="1024MB"/>

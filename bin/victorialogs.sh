@@ -116,14 +116,14 @@ do_start() {
     rotate_daemon_log
     local extra_args=()
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
-        local auth_user_file="${VLOGS_HOME}/.http_auth_user"
         local auth_pass_file="${VLOGS_HOME}/.http_auth_pass"
+        # VictoriaLogs 仅支持 -httpAuth.password 通过 file:// 读取；-httpAuth.username 不支持 file://
+        rm -f "${VLOGS_HOME}/.http_auth_user"
         (
             umask 077
-            printf '%s' "$VICTORIALOGS_AUTH_USER" > "$auth_user_file"
             printf '%s' "$VICTORIALOGS_AUTH_PASS" > "$auth_pass_file"
         )
-        extra_args+=("-httpAuth.username=file://${auth_user_file}" "-httpAuth.password=file://${auth_pass_file}")
+        extra_args+=("-httpAuth.username=${VICTORIALOGS_AUTH_USER}" "-httpAuth.password=file://${auth_pass_file}")
     fi
 
     log_info "启动 VictoriaLogs (listen=${VLOGS_LISTEN}, retention=${VLOGS_RETENTION}, data=${VLOGS_DATA})..."

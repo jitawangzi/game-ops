@@ -111,6 +111,8 @@ class VictoriaLogsBackend(LogBackend):
             if ":" in self.auth_header:
                 k, v = self.auth_header.split(":", 1)
                 headers[k.strip()] = v.strip()
+            elif re.match(r"^(?i:Bearer|Basic|Digest)\s+", self.auth_header):
+                headers["Authorization"] = self.auth_header
             else:
                 headers["Authorization"] = f"Bearer {self.auth_header}"
         return headers

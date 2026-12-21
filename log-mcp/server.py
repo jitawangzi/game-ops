@@ -4,12 +4,15 @@
   LOG_BACKEND      后端类型，默认 victorialogs（后续可扩展 clickhouse/sls/cls/es）
   LOG_BACKEND_URL  后端 HTTP 地址，例如 http://192.168.109.130:9428
   LOG_DEFAULT_ENV  默认环境过滤，例如 test / prod（留空则查询全部环境）
-  LOG_AUTH_HEADER  可选鉴权头，如 "Authorization: Bearer xxx" 或裸 Token
+  LOG_AUTH_HEADER  可选鉴权头，如 "Authorization: Bearer xxx"、"Basic xxx" 或裸 Token
+  LOG_AUTH_USER    可选 Basic Auth 用户名（当 LOG_AUTH_HEADER 为空时与 LOG_AUTH_PASS 组合使用）
+  LOG_AUTH_PASS    可选 Basic Auth 密码
   LOG_TIMEOUT_SEC  单次 HTTP 查询超时秒数，默认 15
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sys
@@ -30,12 +33,35 @@ _MAX_WINDOW_HOURS = 168  # 最多允许单次查询 7 天窗口，防误查拖�
 _MAX_LIMIT = 500
 
 
+def _parse_bool(raw: Any, default: bool) -> bool:
+    """严格解析布尔参数，避免字符串 "false" 被 Python bool() 误判为 True。"""
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return raw != 0
+    if isinstance(raw, str):
+        text = raw.strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off", ""):
+            return False
+    raise ValueError(f"非法布尔参数值: {raw!r}，允许值为 true / false")
+
+
 def build_backend() -> LogBackend:
     """根据环境变量创建日志查询后端实例。"""
     backend_name = os.environ.get("LOG_BACKEND", "victorialogs").strip().lower()
     base_url = os.environ.get("LOG_BACKEND_URL", "http://127.0.0.1:9428").strip()
     default_env = os.environ.get("LOG_DEFAULT_ENV", "").strip() or None
     auth_header = os.environ.get("LOG_AUTH_HEADER", "").strip() or None
+    if not auth_header:
+        auth_user = os.environ.get("LOG_AUTH_USER", "").strip()
+        auth_pass = os.environ.get("LOG_AUTH_PASS", "")
+        if auth_user and auth_pass:
+            token = base64.b64encode(f"{auth_user}:{auth_pass}".encode("utf-8")).decode("ascii")
+            auth_header = f"Authorization: Basic {token}"
     timeout_sec = int(os.environ.get("LOG_TIMEOUT_SEC", "15"))
 
     if backend_name == "victorialogs":
@@ -219,7 +245,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             start_time=start,
             end_time=end,
             env=args.get("env"),
-            include_bi=bool(args.get("include_bi", False)),
+            include_bi=_parse_bool(args.get("include_bi"), False),
             levels=args.get("levels"),
             limit=_clamp_limit(args.get("limit"), 100),
             order=order,
@@ -251,7 +277,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             level=args.get("level"),
             server_id=args.get("server_id"),
             node_id=args.get("node_id"),
-            search_stack=bool(args.get("search_stack", True)),
+            search_stack=_parse_bool(args.get("search_stack"), True),
             limit=_clamp_limit(args.get("limit"), 100),
         )
     if name == "aggregate_errors":

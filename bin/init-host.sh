@@ -111,12 +111,17 @@ install_logging_logrotate() {
 
     local vec_log="${VECTOR_HOME:-/server/vector}/logs/vector.log"
     local vlogs_log="${VICTORIALOGS_HOME:-/server/victorialogs}/logs/victorialogs.log"
+    local ops_user="${SUDO_USER:-$(id -un)}"
+    local ops_group
+    ops_group="$(id -gn "$ops_user")"
     local target="/etc/logrotate.d/game-ops-logging"
 
     local rendered
     rendered="$(sed \
         -e "s|__VECTOR_LOG_FILE__|${vec_log}|g" \
         -e "s|__VLOGS_LOG_FILE__|${vlogs_log}|g" \
+        -e "s|__OPS_USER__|${ops_user}|g" \
+        -e "s|__OPS_GROUP__|${ops_group}|g" \
         "$tmpl")"
 
     if [[ -d "/etc/logrotate.d" ]]; then
