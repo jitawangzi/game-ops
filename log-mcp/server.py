@@ -51,6 +51,23 @@ def _parse_bool(raw: Any, default: bool) -> bool:
     raise ValueError(f"非法布尔参数值: {raw!r}，允许值为 true / false")
 
 
+_MAX_TIMEOUT_SEC = 300
+
+
+def _parse_timeout_sec(raw: str | None, default: int = 15) -> int:
+    """解析并校验单次 HTTP 超时秒数，限制在 [1, 300] 秒。"""
+    text = (raw or "").strip()
+    if not text:
+        return default
+    try:
+        val = int(text)
+    except ValueError as exc:
+        raise ValueError(f"非法 LOG_TIMEOUT_SEC={raw!r}，必须是 1..{_MAX_TIMEOUT_SEC} 之间的整数") from exc
+    if not (1 <= val <= _MAX_TIMEOUT_SEC):
+        raise ValueError(f"LOG_TIMEOUT_SEC 超出范围: {val}，允许范围为 1..{_MAX_TIMEOUT_SEC}")
+    return val
+
+
 def build_backend() -> LogBackend:
     """根据环境变量创建日志查询后端实例。"""
     backend_name = os.environ.get("LOG_BACKEND", "victorialogs").strip().lower()
@@ -63,7 +80,7 @@ def build_backend() -> LogBackend:
         if auth_user and auth_pass:
             token = base64.b64encode(f"{auth_user}:{auth_pass}".encode("utf-8")).decode("ascii")
             auth_header = f"Authorization: Basic {token}"
-    timeout_sec = int(os.environ.get("LOG_TIMEOUT_SEC", "15"))
+    timeout_sec = _parse_timeout_sec(os.environ.get("LOG_TIMEOUT_SEC"))
 
     if backend_name == "victorialogs":
         return VictoriaLogsBackend(
@@ -329,11 +346,19 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
         }
     method = req.get("method")
     req_id = req.get("id")
-    params = req.get("params") or {}
 
     # 通知无 id，无需响应
     if req_id is None:
         return None
+
+    raw_params = req.get("params")
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32602, "message": "Invalid params: expected JSON object"},
+        }
+    params = raw_params or {}
 
     try:
         if method == "initialize":
@@ -347,8 +372,21 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
         elif method == "tools/list":
             result = {"tools": TOOL_DEFINITIONS}
         elif method == "tools/call":
-            tool_name = params.get("name", "")
-            tool_args = params.get("arguments") or {}
+            tool_name = params.get("name")
+            if not isinstance(tool_name, str) or not tool_name.strip():
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: tool name must be a non-empty string"},
+                }
+            raw_args = params.get("arguments")
+            if raw_args is not None and not isinstance(raw_args, dict):
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: arguments must be a JSON object"},
+                }
+            tool_args = raw_args or {}
             try:
                 data = call_tool(backend, tool_name, tool_args)
                 result = {

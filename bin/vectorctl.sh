@@ -74,14 +74,6 @@ yaml_escape() {
     printf '%s' "$val"
 }
 
-sed_escape() {
-    local val="$1"
-    val="${val//\\/\\\\}"
-    val="${val//&/\\&}"
-    val="${val//|/\\|}"
-    printf '%s' "$val"
-}
-
 rotate_daemon_log() {
     if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
         return 0
@@ -100,10 +92,15 @@ rotate_daemon_log() {
 
 render_config() {
     local target_cfg="${1:-$VEC_CFG}"
+    local target_dir
+    target_dir="$(dirname "$target_cfg")"
     [[ -f "$VEC_TMPL" ]] || die "未找到 Vector 配置模板: ${VEC_TMPL}"
-    mkdir -p "$VEC_DATA" "$VEC_CFG_DIR" "$VEC_LOG_DIR"
-    # 子 shell 内 umask 077，防止含鉴权凭据的配置文件出现短暂 0644 可读窗口
+    mkdir -p "$VEC_DATA" "$target_dir" "$VEC_LOG_DIR"
+    # 同目录 mktemp + umask 077 写入后原子 mv -f，防止覆盖既有 0644 文件时保留宽松权限或留下半截配置
+    local tmp_out
+    tmp_out="$(mktemp "${target_dir}/.vector.render.XXXXXX")"
     (
+        trap 'rm -f "$tmp_out"' EXIT
         umask 077
         sed \
             -e "s|__VECTOR_DATA_DIR__|$(sed_escape "$VEC_DATA")|g" \
@@ -120,7 +117,7 @@ render_config() {
             -e "s|__VECTOR_BUFFER_LIMIT_LINE__|$(sed_escape "$VEC_BUFFER_LIMIT_LINE")|g" \
             -e "s|__VECTOR_BUFFER_WHEN_FULL__|$(sed_escape "$VEC_BUFFER_WHEN_FULL")|g" \
             -e "/^__VECTOR_SINK_AUTH_BLOCK__$/d" \
-            "$VEC_TMPL" > "$target_cfg"
+            "$VEC_TMPL" > "$tmp_out"
 
         # 若配置了鉴权，动态追加 Vector HTTP sink auth 块（转义反斜杠与双引号）
         if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
@@ -132,7 +129,7 @@ render_config() {
                 printf '      strategy: basic\n'
                 printf '      user: "%s"\n' "$esc_user"
                 printf '      password: "%s"\n' "$esc_pass"
-            } >> "$target_cfg"
+            } >> "$tmp_out"
         elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
             local esc_token
             esc_token="$(yaml_escape "$VICTORIALOGS_AUTH_TOKEN")"
@@ -140,8 +137,11 @@ render_config() {
                 printf '    auth:\n'
                 printf '      strategy: bearer\n'
                 printf '      token: "%s"\n' "$esc_token"
-            } >> "$target_cfg"
+            } >> "$tmp_out"
         fi
+        chmod 600 "$tmp_out"
+        mv -f "$tmp_out" "$target_cfg"
+        trap - EXIT
     )
 }
 
@@ -179,9 +179,13 @@ do_start() {
     fi
 
     render_config "$VEC_CFG"
+    if ! "$VEC_BIN" validate --no-environment "$VEC_CFG"; then
+        log_error "Vector 配置校验失败，已中止启动: ${VEC_CFG}"
+        return 1
+    fi
     rotate_daemon_log
     log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG}, log_level=${VEC_LOG_LEVEL})..."
-    VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" --no-environment >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
+    VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
     pid=$!
     echo "$pid" > "$VEC_PID_FILE"
 
@@ -247,12 +251,22 @@ curl_sink_health() {
 
 do_health() {
     do_status
+    local rc=0
+    if [[ "$VEC_API_ENABLED" == "true" ]]; then
+        if curl -sf "http://${VEC_API_ADDRESS}/health" >/dev/null 2>&1; then
+            log_info "Vector API HEALTHY (http://${VEC_API_ADDRESS}/health)"
+        else
+            log_error "Vector API UNHEALTHY (http://${VEC_API_ADDRESS}/health)"
+            rc=1
+        fi
+    fi
     if curl_sink_health; then
         log_info "VictoriaLogs Sink REACHABLE (${VLOGS_URL}/health)"
-        return 0
+    else
+        log_error "VictoriaLogs Sink UNREACHABLE (${VLOGS_URL}/health)"
+        rc=1
     fi
-    log_error "VictoriaLogs Sink UNREACHABLE (${VLOGS_URL}/health)"
-    return 1
+    return "$rc"
 }
 
 case "$ACTION" in

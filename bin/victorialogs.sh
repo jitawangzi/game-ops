@@ -132,9 +132,15 @@ do_start() {
         local auth_pass_file="${VLOGS_HOME}/.http_auth_pass"
         # VictoriaLogs 仅支持 -httpAuth.password 通过 file:// 读取；-httpAuth.username 不支持 file://
         rm -f "${VLOGS_HOME}/.http_auth_user"
+        local tmp_pass
+        tmp_pass="$(mktemp "${VLOGS_HOME}/.http_auth_pass.XXXXXX")"
         (
+            trap 'rm -f "$tmp_pass"' EXIT
             umask 077
-            printf '%s' "$VICTORIALOGS_AUTH_PASS" > "$auth_pass_file"
+            printf '%s' "$VICTORIALOGS_AUTH_PASS" > "$tmp_pass"
+            chmod 600 "$tmp_pass"
+            mv -f "$tmp_pass" "$auth_pass_file"
+            trap - EXIT
         )
         extra_args+=("-httpAuth.username=${VICTORIALOGS_AUTH_USER}" "-httpAuth.password=file://${auth_pass_file}")
     fi

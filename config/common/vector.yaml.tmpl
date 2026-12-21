@@ -45,18 +45,21 @@ transforms:
         abort
       }
       . = parsed
-      .env = if exists(.env) && .env != null && to_string!(.env) != "" { to_string!(.env) } else { "__OPS_ENV__" }
-      .service = if exists(.service) && .service != null && to_string!(.service) != "" { to_string!(.service) } else { "app" }
-      .node_id = if exists(.node_id) && .node_id != null && to_string!(.node_id) != "" { to_string!(.node_id) } else { "unknown" }
+      env_val = to_string(.env) ?? ""
+      .env = if env_val != "" { env_val } else { "__OPS_ENV__" }
+      service_val = to_string(.service) ?? ""
+      .service = if service_val != "" { service_val } else { "app" }
+      node_val = to_string(.node_id) ?? ""
+      .node_id = if node_val != "" { node_val } else { "unknown" }
       .log_type = "app"
-      if exists(.player_id) && .player_id != null { .player_id = to_string!(.player_id) }
-      if exists(.server_id) && .server_id != null { .server_id = to_string!(.server_id) }
-      if exists(.account_id) && .account_id != null { .account_id = to_string!(.account_id) }
-      if exists(.trace_id) && .trace_id != null { .trace_id = to_string!(.trace_id) }
-      if exists(.msg_id) && .msg_id != null { .msg_id = to_string!(.msg_id) }
-      if exists(.msg_name) && .msg_name != null { .msg_name = to_string!(.msg_name) }
+      if exists(.player_id) && .player_id != null { .player_id = to_string(.player_id) ?? "" }
+      if exists(.server_id) && .server_id != null { .server_id = to_string(.server_id) ?? "" }
+      if exists(.account_id) && .account_id != null { .account_id = to_string(.account_id) ?? "" }
+      if exists(.trace_id) && .trace_id != null { .trace_id = to_string(.trace_id) ?? "" }
+      if exists(.msg_id) && .msg_id != null { .msg_id = to_string(.msg_id) ?? "" }
+      if exists(.msg_name) && .msg_name != null { .msg_name = to_string(.msg_name) ?? "" }
       if exists(.msg) && .msg != null {
-        msg_str = to_string!(.msg)
+        msg_str = to_string(.msg) ?? encode_json(.msg)
         msg_str = replace(msg_str, r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*(?:[:=]|%3[dD])\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}\)\]]+', "${1}***")
         msg_str = replace(msg_str, r'(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)[^\]]+', "${1}***")
         .msg = msg_str
@@ -64,7 +67,7 @@ transforms:
         .msg = ""
       }
       if exists(.stack) && .stack != null {
-        stack_str = to_string!(.stack)
+        stack_str = to_string(.stack) ?? encode_json(.stack)
         stack_str = replace(stack_str, r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*(?:[:=]|%3[dD])\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}\)\]]+', "${1}***")
         stack_str = replace(stack_str, r'(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)[^\]]+', "${1}***")
         .stack = stack_str
@@ -75,13 +78,13 @@ transforms:
     inputs:
       - bi_cylog
     source: |
-      raw = strip_whitespace(string!(.message))
+      raw = strip_whitespace(string(.message) ?? "")
       if raw == "" || raw == "null" {
         abort
       }
-      file_path = string!(.file)
+      file_path = string(.file) ?? ""
       node_match = parse_regex(file_path, r'cylog/(?P<node_id>[^/]+)/') ?? {}
-      node_id = if exists(node_match.node_id) { string!(node_match.node_id) } else { "unknown" }
+      node_id = if exists(node_match.node_id) { string(node_match.node_id) ?? "unknown" } else { "unknown" }
       parts = split(raw, r'\x01')
       raw_ts = string(parts[0]) ?? ""
       if match(file_path, r'(?:/|\\)serverevent\.log\.') {

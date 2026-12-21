@@ -884,6 +884,51 @@ function Get-LocalArtifactPath {
     }
 }
 
+function Test-Log4j2ConfigSync {
+    param(
+        [Parameter(Mandatory)][string]$OpsRoot,
+        [AllowEmptyString()][string]$GameRepoPath,
+        [switch]$VerboseMatch
+    )
+    if ([string]::IsNullOrWhiteSpace($GameRepoPath) -or -not (Test-Path $GameRepoPath)) {
+        return $true
+    }
+    $pairs = @(
+        @{
+            Name = 'gameserver-log4j2.xml'
+            Left = Join-Path $GameRepoPath 'game\src\main\resources\log4j2.xml'
+            Right = Join-Path $OpsRoot 'config\servers\gameserver-log4j2.xml'
+        },
+        @{
+            Name = 'loginserver-log4j2.xml'
+            Left = Join-Path $GameRepoPath 'login\src\main\resources\log4j2.xml'
+            Right = Join-Path $OpsRoot 'config\servers\loginserver-log4j2.xml'
+        }
+    )
+    $allSynced = $true
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($pair in $pairs) {
+            if (-not (Test-Path $pair.Left) -or -not (Test-Path $pair.Right)) {
+                continue
+            }
+            $leftNorm = ([System.IO.File]::ReadAllText($pair.Left, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
+            $rightNorm = ([System.IO.File]::ReadAllText($pair.Right, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
+            $leftHash = [BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($leftNorm)))
+            $rightHash = [BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($rightNorm)))
+            if ($leftHash -ne $rightHash) {
+                $allSynced = $false
+                Write-OpsLog -Level 'WARN' -Message "检测到 log4j2 配置漂移 [$($pair.Name)]: $($pair.Left) 与 $($pair.Right) 内容不一致（已忽略换行符差异）"
+            } elseif ($VerboseMatch) {
+                Write-OpsLog -Level 'INFO' -Message "log4j2 配置一致: $($pair.Name)"
+            }
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return $allSynced
+}
+
 Export-ModuleMember -Function @(
     'Write-OpsLog',
     'ConvertTo-BashSingleQuoted',
@@ -902,5 +947,6 @@ Export-ModuleMember -Function @(
     'Sync-OpsToRemote',
     'Sync-ConfigTables',
     'Build-GameArtifacts',
-    'Get-LocalArtifactPath'
+    'Get-LocalArtifactPath',
+    'Test-Log4j2ConfigSync'
 )

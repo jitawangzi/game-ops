@@ -311,3 +311,12 @@ ensure_java() {
     log_error "未找到可用的 Java 环境（JAVA_HOME=${JAVA_HOME:-<unset>}）"
     return 1
 }
+
+# 转义 sed 替换串中的特殊字符（\、&、|），配合 s|...|...|g 使用
+sed_escape() {
+    local val="$1"
+    val="${val//\\/\\\\}"
+    val="${val//&/\\&}"
+    val="${val//|/\\|}"
+    printf '%s' "$val"
+}

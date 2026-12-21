@@ -118,10 +118,10 @@ install_logging_logrotate() {
 
     local rendered
     rendered="$(sed \
-        -e "s|__VECTOR_LOG_FILE__|${vec_log}|g" \
-        -e "s|__VLOGS_LOG_FILE__|${vlogs_log}|g" \
-        -e "s|__OPS_USER__|${ops_user}|g" \
-        -e "s|__OPS_GROUP__|${ops_group}|g" \
+        -e "s|__VECTOR_LOG_FILE__|$(sed_escape "$vec_log")|g" \
+        -e "s|__VLOGS_LOG_FILE__|$(sed_escape "$vlogs_log")|g" \
+        -e "s|__OPS_USER__|$(sed_escape "$ops_user")|g" \
+        -e "s|__OPS_GROUP__|$(sed_escape "$ops_group")|g" \
         "$tmpl")"
 
     if [[ -d "/etc/logrotate.d" ]]; then

@@ -293,6 +293,7 @@ switch ($Action) {
         Write-OpsLog -Level 'INFO' -Message "MetaFolderPath : $($profile.MetaFolderPath) (Exists=$(Test-Path $profile.MetaFolderPath))"
         Write-OpsLog -Level 'INFO' -Message "JavaHome       : $($profile.JavaHome) (Exists=$(Test-Path (Join-Path $profile.JavaHome 'bin\java.exe')))"
         Write-OpsLog -Level 'INFO' -Message "MavenBin       : $($profile.MavenBin) (Exists=$(Test-Path $profile.MavenBin))"
+        $null = Test-Log4j2ConfigSync -OpsRoot $OpsRoot -GameRepoPath $profile.GameRepoPath -VerboseMatch
         foreach ($cmd in @('ssh', 'scp', 'tar', 'git')) {
             $found = Get-Command $cmd -ErrorAction SilentlyContinue
             if ($found) {
@@ -324,6 +325,7 @@ switch ($Action) {
     }
 
     'sync-ops' {
+        $null = Test-Log4j2ConfigSync -OpsRoot $OpsRoot -GameRepoPath $profile.GameRepoPath
         $targets = Get-SyncOpsTargetNodes
         if ($targets.Count -eq 0) {
             throw "环境 [$Env] 未找到任何可同步的目标节点"
@@ -368,6 +370,7 @@ switch ($Action) {
     }
 
     'deploy' {
+        $null = Test-Log4j2ConfigSync -OpsRoot $OpsRoot -GameRepoPath $profile.GameRepoPath
         $services = Get-TargetServiceList -Svc $Service
 
         # 提前解析所有目标节点（避免编完包才发现缺 -Node 或节点不存在）

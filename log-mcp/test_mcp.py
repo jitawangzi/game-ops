@@ -477,6 +477,31 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(len(lines[3]["result"]["tools"]), 6)
         self.assertFalse(lines[4]["result"]["isError"])
 
+    def test_timeout_validation_and_invalid_params(self) -> None:
+        from server import _parse_timeout_sec
+        self.assertEqual(_parse_timeout_sec(None), 15)
+        self.assertEqual(_parse_timeout_sec(""), 15)
+        self.assertEqual(_parse_timeout_sec("1"), 1)
+        self.assertEqual(_parse_timeout_sec("300"), 300)
+        for bad in ("0", "-5", "301", "abc"):
+            with self.assertRaises(ValueError):
+                _parse_timeout_sec(bad)
+
+        bad_params = handle_rpc_request(self.backend, {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": []})
+        assert bad_params is not None
+        self.assertEqual(bad_params["error"]["code"], -32602)
+
+        bad_name = handle_rpc_request(self.backend, {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": 123}})
+        assert bad_name is not None
+        self.assertEqual(bad_name["error"]["code"], -32602)
+
+        bad_args = handle_rpc_request(
+            self.backend,
+            {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "log_health", "arguments": ["bad"]}},
+        )
+        assert bad_args is not None
+        self.assertEqual(bad_args["error"]["code"], -32602)
+
 
 if __name__ == "__main__":
     unittest.main()
