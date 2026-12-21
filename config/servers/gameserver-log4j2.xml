@@ -3,8 +3,6 @@
 <Configuration status="WARN" shutdownHook="disable" monitorInterval="60">
 
     <Properties>
-        <Property name="shutdownCallbackRegistry">org.apache.logging.log4j.core.impl.Log4jContextFactory</Property>
-
         <Property name="path_system">${sys:SEVER_PATH}/logs/system</Property>
         <Property name="path_game">${sys:SEVER_PATH}/logs/game</Property>
         <Property name="path_cy_game">${sys:SEVER_PATH_CYLOG}</Property>
@@ -111,6 +109,9 @@
 
         <Logger name="Monitor" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="Monitor"/>
+            <AppenderRef ref="Warn"/>
+            <AppenderRef ref="Error"/>
+            <AppenderRef ref="StructuredJson" level="WARN"/>
         </Logger>
 
         <Logger name="Db" level="info" includeLocation="false" additivity="false">

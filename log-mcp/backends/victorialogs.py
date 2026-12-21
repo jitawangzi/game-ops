@@ -6,6 +6,7 @@ import gzip
 import io
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -15,26 +16,106 @@ from typing import Any
 
 from .base import LogBackend
 
+_SECRET_KEY_NAMES = (
+    r"password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|"
+    r"x[-_]?api[-_]?key|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|"
+    r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
+    r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt|credential|authorization|(?:set[-_]?)?cookie"
+)
+_SECRET_SEP = r"(?:[ \t]|%(?:25)?20)*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?20)*"
+_SECRET_AUTH_SCHEME = r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|WECHATPAY2-[A-Z0-9-]+)(?:[ \t]+|%(?:25)?20))?"
+_SECRET_UNQUOTED_VAL = r'''(?:[^&\s,;"'\\\}\)\]%]|%[^2\s&]|%2[^256\s&]|%25[^2\s&]|%252[^6\s&])+'''
+
+_SECRET_PEM_KEY_PATTERN = re.compile(
+    r"(?s)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY-----)"
+)
+_SECRET_URL_USERINFO_PATTERN = re.compile(
+    r'''([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'\\]*:)[^@\s/"'\\]+(@)'''
+)
+_SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\{{2,}}["'])?(?:{_SECRET_KEY_NAMES})(?:\\{{2,}}["'])?{_SECRET_SEP}\\{{2,}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^"\\\r\n])+'''
+)
 _SECRET_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*\\"(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^"\\\r\n]|\\[^"\r\n])+)'
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES})(?:\\?["'])?{_SECRET_SEP}\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])+'''
 )
 _SECRET_DOUBLE_QUOTED_KV_PATTERN = re.compile(
-    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*"(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^"\\\r\n]|\\[^\r\n])+)'
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES})(?:\\?["'])?{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*\'(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^\'\\\r\n]|\\[^\r\n])+)'
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES})(?:\\?["'])?{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
+)
+_SECRET_MULTI_COOKIE_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP}){_SECRET_UNQUOTED_VAL}(?:;[ \t]*[A-Za-z0-9_.-]+={_SECRET_UNQUOTED_VAL})*'''
 )
 _SECRET_KV_PATTERN = re.compile(
-    r'(?i)((?:\\?["\'])?(?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket|authorization|(?:set[-_]?)?cookie)(?:\\?["\'])?\s*(?:[:=]|%3[aAdD])\s*(?:(?:Bearer|Basic|Digest)(?:\s+|%20))?)((?:[^&\s,;"\'\\\}\)\]%]|%[^2\s&]|%2[^6\s&])+)'
+    rf'''(?i)((?:\\?["']|%22)?(?:{_SECRET_KEY_NAMES})(?:\\?["']|%22)?{_SECRET_SEP}(?:%22)?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
 )
 _SECRET_BRACKET_PATTERN = re.compile(
-    r"(?i)((?:password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|js[-_]?code|jsapi[-_]?ticket|ticket)\[)([^\]]+)"
+    rf"(?i)((?:{_SECRET_KEY_NAMES})\[)(?:[^\]\\\r\n]|\\[^\r\n])+"
 )
+_SECRET_JWT_PATTERN = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
+)
+_SECRET_BARE_BEARER_PATTERN = re.compile(
+    r"(?i)\b(Bearer(?:[ \t]+|%(?:25)?20))[A-Za-z0-9._~+/=-]{12,}"
+)
+_SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
+    r"(?i)\b(passport[_:]?session[_:]|session:)[A-Za-z0-9._-]{8,}"
+)
+
+_SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (_SECRET_PEM_KEY_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_DOUBLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_MULTI_COOKIE_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_BRACKET_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_JWT_PATTERN, "***", "***"),
+    (_SECRET_BARE_BEARER_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_BARE_SESSION_KEY_PATTERN, r"\1***", "${1}***"),
+)
+
 _RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
 _MAX_STACK_CHARS = 1500
 _MAX_MSG_CHARS = 1000
 _MAX_SAMPLE_MSG_CHARS = 400
 _MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+_READ_CHUNK_BYTES = 65536
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """禁止内部 VictoriaLogs API 自动跟随 HTTP 重定向，防止跨源泄露 Authorization/自定义鉴权头。"""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        safe_target = mask_sensitive(newurl)
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"已禁止自动重定向（防止鉴权头泄露）-> {safe_target}",
+            headers,
+            fp,
+        )
+
+
+def _validate_and_split_url(base_url: str) -> tuple[str, str]:
+    """校验 LOG_BACKEND_URL 仅允许 http/https，禁止内联 userinfo/query/fragment/控制符，返回 (request_url, display_url)。"""
+    raw = (base_url or "").strip()
+    if not raw or any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in raw):
+        raise ValueError("非法 LOG_BACKEND_URL：不能为空或包含空白/控制字符")
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"非法 LOG_BACKEND_URL 协议: {parsed.scheme!r}，仅允许 http / https")
+    if not parsed.hostname:
+        raise ValueError("非法 LOG_BACKEND_URL：缺少合法主机名")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("非法 LOG_BACKEND_URL：禁止在 URL 中内联账号密码，请改用 LOG_AUTH_USER / LOG_AUTH_PASS")
+    if parsed.query or parsed.fragment:
+        raise ValueError("非法 LOG_BACKEND_URL：不允许包含 query 参数或 fragment")
+    clean_url = raw.rstrip("/")
+    return clean_url, clean_url
 
 
 def escape_re2_literal(value: str) -> str:
@@ -43,18 +124,23 @@ def escape_re2_literal(value: str) -> str:
 
 
 def quote_logsql(value: str) -> str:
-    """将用户输入安全转义为 LogsQL 双引号字面量，防止查询语法注入。"""
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
+    """将用户输入安全转义为 LogsQL 双引号字面量，防止查询语法注入与 NUL 字节污染。"""
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\x00", " ")
+        .replace("\n", " ")
+        .replace("\r", " ")
+    )
     return f'"{escaped}"'
 
 
 def mask_sensitive(text: str) -> str:
-    """对常见凭据字段（普通/转义双引号、单引号、URL 编码、KV、Bearer 与方括号格式）做只读返回前脱敏。"""
-    masked = _SECRET_ESCAPED_QUOTED_KV_PATTERN.sub(r"\1***", text)
-    masked = _SECRET_DOUBLE_QUOTED_KV_PATTERN.sub(r"\1***", masked)
-    masked = _SECRET_SINGLE_QUOTED_KV_PATTERN.sub(r"\1***", masked)
-    masked = _SECRET_KV_PATTERN.sub(r"\1***", masked)
-    return _SECRET_BRACKET_PATTERN.sub(r"\1***", masked)
+    """对常见凭据字段（PEM/URL userinfo/引号/多值 Cookie/KV/方括号/JWT/Bearer/Redis session）做只读返回前脱敏。"""
+    masked = text
+    for pattern, repl, _ in _SECRET_RULES:
+        masked = pattern.sub(repl, masked)
+    return masked
 
 
 def _normalize_entry(raw: dict[str, Any]) -> dict[str, Any]:
@@ -110,10 +196,13 @@ class VictoriaLogsBackend(LogBackend):
         auth_header: str | None = None,
         timeout_sec: int = 15,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url, self._display_url = _validate_and_split_url(base_url)
         self.default_env = default_env.strip() if default_env else None
+        if auth_header is not None and ("\r" in auth_header or "\n" in auth_header):
+            raise ValueError("非法 LOG_AUTH_HEADER：禁止包含换行或回车控制字符")
         self.auth_header = auth_header.strip() if auth_header else None
         self.timeout_sec = timeout_sec
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
     def _headers(self) -> dict[str, str]:
         headers = {
@@ -122,33 +211,96 @@ class VictoriaLogsBackend(LogBackend):
         }
         if self.auth_header:
             # 自定义 HTTP Header 须写成 "Header-Name: value"（冒号后带空白），
-            # 以便将无空格的裸 Token（如 "key_id:secret"）安全回落为 Authorization: Bearer。
+            # 以便将无空格的裸 Token（如 "key_id:secret"）安全回落为 Authorization: Bearer；
+            # 但对无歧义的 "Authorization:Bearer/Basic/Digest ..." 仍兼容识别为 Authorization 头。
             if re.match(r"^[A-Za-z0-9-]+:\s+\S", self.auth_header):
                 k, v = self.auth_header.split(":", 1)
                 headers[k.strip()] = v.strip()
+            elif re.match(r"^(?i:Authorization):\s*(?i:Bearer|Basic|Digest)\s+\S", self.auth_header):
+                _, v = self.auth_header.split(":", 1)
+                headers["Authorization"] = v.strip()
             elif re.match(r"^(?i:Bearer|Basic|Digest)\s+", self.auth_header):
                 headers["Authorization"] = self.auth_header
             else:
                 headers["Authorization"] = f"Bearer {self.auth_header}"
         return headers
 
-    def _read_bounded_response(self, resp: Any) -> str:
-        """按上限读取 HTTP 响应体，支持 gzip 压缩并防止超大载荷撑爆 MCP 进程内存。"""
+    def _read_bounded_response(self, resp: Any, deadline: float | None = None) -> str:
+        """按字节上限与墙钟超时流式读取 HTTP 响应体，支持流式增量 gzip 解压，防止超大载荷或慢速滴水撑爆 MCP 进程。"""
         limit = _MAX_RESPONSE_BYTES
-        raw_bytes = resp.read(limit + 1)
-        if len(raw_bytes) > limit:
-            raise RuntimeError(f"VictoriaLogs 响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
         encoding = (resp.headers.get("Content-Encoding") or "").lower()
-        if "gzip" in encoding:
-            try:
-                with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
-                    decoded_bytes = gz.read(limit + 1)
-            except (gzip.BadGzipFile, EOFError, OSError, zlib.error) as exc:
-                raise RuntimeError(f"VictoriaLogs gzip 响应解压失败: {exc}") from exc
-            if len(decoded_bytes) > limit:
-                raise RuntimeError(f"VictoriaLogs 解压后响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
-            raw_bytes = decoded_bytes
-        return raw_bytes.decode("utf-8", errors="replace")
+        is_gzip = "gzip" in encoding
+        raw_total = 0
+
+        if not is_gzip:
+            chunks: list[bytes] = []
+            while True:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise RuntimeError(f"VictoriaLogs 响应读取超时（超过 {self.timeout_sec}s 总时限）")
+                to_read = min(_READ_CHUNK_BYTES, limit + 1 - raw_total)
+                chunk = resp.read(to_read)
+                if not chunk:
+                    break
+                raw_total += len(chunk)
+                if raw_total > limit:
+                    raise RuntimeError(f"VictoriaLogs 响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
+                chunks.append(chunk)
+            return b"".join(chunks).decode("utf-8", errors="replace")
+
+        decoded_chunks: list[bytes] = []
+        decoded_total = 0
+        decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        saw_any_bytes = False
+        try:
+            while True:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise RuntimeError(f"VictoriaLogs 响应读取超时（超过 {self.timeout_sec}s 总时限）")
+                chunk = resp.read(min(_READ_CHUNK_BYTES, limit + 1 - raw_total))
+                if not chunk:
+                    break
+                saw_any_bytes = True
+                raw_total += len(chunk)
+                if raw_total > limit:
+                    raise RuntimeError(f"VictoriaLogs 响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
+
+                pending = chunk
+                while pending:
+                    remaining_out = limit + 1 - decoded_total
+                    out = decomp.decompress(pending, remaining_out)
+                    if out:
+                        decoded_total += len(out)
+                        if decoded_total > limit:
+                            raise RuntimeError(f"VictoriaLogs 解压后响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
+                        decoded_chunks.append(out)
+                    if decomp.unconsumed_tail:
+                        if decoded_total >= limit:
+                            raise RuntimeError(f"VictoriaLogs 解压后响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
+                        pending = decomp.unconsumed_tail
+                    elif decomp.eof:
+                        unused = decomp.unused_data
+                        if unused:
+                            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                            pending = unused
+                        else:
+                            pending = b""
+                    else:
+                        pending = b""
+
+            if saw_any_bytes:
+                tail = decomp.flush(limit + 1 - decoded_total)
+                if tail:
+                    decoded_total += len(tail)
+                    if decoded_total > limit:
+                        raise RuntimeError(f"VictoriaLogs 解压后响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
+                    decoded_chunks.append(tail)
+                if not decomp.eof:
+                    raise EOFError("truncated gzip stream")
+        except RuntimeError:
+            raise
+        except (gzip.BadGzipFile, EOFError, OSError, zlib.error) as exc:
+            raise RuntimeError(f"VictoriaLogs gzip 响应解压失败: {exc}") from exc
+
+        return b"".join(decoded_chunks).decode("utf-8", errors="replace")
 
     def _http_get(self, path: str, params: dict[str, Any] | None = None) -> str:
         url = f"{self.base_url}{path}"
@@ -157,12 +309,13 @@ class VictoriaLogsBackend(LogBackend):
             if filtered:
                 url = f"{url}?{urllib.parse.urlencode(filtered)}"
         req = urllib.request.Request(url, headers=self._headers(), method="GET")
+        deadline = time.monotonic() + max(1, self.timeout_sec)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                return self._read_bounded_response(resp)
+            with self._opener.open(req, timeout=self.timeout_sec) as resp:
+                return self._read_bounded_response(resp, deadline=deadline)
         except urllib.error.HTTPError as exc:
             with exc:
-                raw_err = exc.read(65536)
+                raw_err = exc.read(65536) if exc.fp is not None else b""
                 encoding = (exc.headers.get("Content-Encoding") or "").lower() if exc.headers else ""
                 if "gzip" in encoding and raw_err:
                     try:
@@ -170,10 +323,14 @@ class VictoriaLogsBackend(LogBackend):
                             raw_err = gz.read(4096)
                     except (gzip.BadGzipFile, EOFError, OSError, zlib.error):
                         pass
-                body = raw_err.decode("utf-8", errors="replace")[:400]
+                raw_text = raw_err.decode("utf-8", errors="replace")[:4096]
+                if not raw_text and exc.reason:
+                    raw_text = str(exc.reason)
+                body = mask_sensitive(raw_text)[:400]
             raise RuntimeError(f"VictoriaLogs HTTP {exc.code}: {body}") from exc
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"VictoriaLogs 连接失败 ({self.base_url}): {exc.reason}") from exc
+            safe_reason = mask_sensitive(str(exc.reason))
+            raise RuntimeError(f"VictoriaLogs 连接失败 ({self._display_url}): {safe_reason}") from exc
 
     def _query_ndjson(
         self,
@@ -192,16 +349,23 @@ class VictoriaLogsBackend(LogBackend):
             },
         )
         items: list[dict[str, Any]] = []
-        for line in body.splitlines():
-            line = line.strip()
+        for idx, raw_line in enumerate(body.splitlines(), start=1):
+            line = raw_line.strip()
             if not line:
                 continue
             try:
                 parsed = json.loads(line)
-                if isinstance(parsed, dict):
-                    items.append(parsed)
-            except json.JSONDecodeError:
-                continue
+            except (json.JSONDecodeError, RecursionError) as exc:
+                sample = mask_sensitive(line[:400])[:160]
+                raise RuntimeError(
+                    f"VictoriaLogs 返回非 JSON 响应（第 {idx} 行解析失败，疑似网关/SSO 拦截或响应截断）: {sample}"
+                ) from exc
+            if not isinstance(parsed, dict):
+                sample = mask_sensitive(line[:400])[:160]
+                raise RuntimeError(
+                    f"VictoriaLogs 返回非法 NDJSON 结构（第 {idx} 行预期对象，收到 {type(parsed).__name__}）: {sample}"
+                )
+            items.append(parsed)
         return items
 
     def _norm_opt_str(self, value: Any, field_name: str) -> str | None:
@@ -231,14 +395,17 @@ class VictoriaLogsBackend(LogBackend):
         filters = [self._env_filter(env)]
         base_q = " AND ".join(f for f in filters if f) or "*"
         max_streams = 100
-        stats_q = f"{base_q} | stats by (env, service, node_id, log_type) count() as cnt | limit {max_streams + 1}"
+        stats_q = (
+            f"{base_q} | stats by (env, service, node_id, log_type) count() as cnt "
+            f"| sort by (cnt) desc limit {max_streams + 1}"
+        )
         rows = self._query_ndjson(stats_q, start_time=start_time, end_time=end_time, limit=max_streams + 1)
         truncated = len(rows) > max_streams
         if truncated:
             rows = rows[:max_streams]
         return {
             "backend": "victorialogs",
-            "url": self.base_url,
+            "url": self._display_url,
             "status": health_text or "OK",
             "window": {"start": start_time, "end": end_time},
             "truncated": truncated,
@@ -303,6 +470,7 @@ class VictoriaLogsBackend(LogBackend):
         entries = [_normalize_entry(r) for r in raw_rows]
         result: dict[str, Any] = {
             "query": query,
+            "window": {"start": start_time, "end": end_time},
             "order": effective_order,
             "count": len(entries),
             "truncated": truncated,

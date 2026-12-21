@@ -610,7 +610,9 @@ function Sync-OpsToRemote {
 
     if ($DryRun) {
         Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] 打包 bin/ lib/ config/ (LF 归一化，排除 secrets.conf) 并同步至 $remoteOps"
-        Invoke-RemoteSsh -Profile $Profile -Command "bash '$remoteOps/bin/init-host.sh' --env '$envName'" -Interactive:$Interactive -DryRun
+        $qInitScript = ConvertTo-BashSingleQuoted -Value "$remoteOps/bin/init-host.sh"
+        $qEnvName = ConvertTo-BashSingleQuoted -Value $envName
+        Invoke-RemoteSsh -Profile $Profile -Command "bash $qInitScript --env $qEnvName" -Interactive:$Interactive -DryRun
         return
     }
 
@@ -935,18 +937,63 @@ function Test-Log4j2ConfigSync {
         $loginTpl = Join-Path $OpsRoot 'config\servers\loginserver-log4j2.xml'
         $crossTpl = Join-Path $OpsRoot 'config\servers\crossserver-log4j2.xml'
         if ((Test-Path $loginTpl) -and (Test-Path $crossTpl)) {
-            $loginNorm = ([System.IO.File]::ReadAllText($loginTpl, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
-            $crossNorm = ([System.IO.File]::ReadAllText($crossTpl, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
-            $loginMatch = [regex]::Match($loginNorm, '<Appenders>[\s\S]*?</Appenders>')
-            $crossMatch = [regex]::Match($crossNorm, '<Appenders>[\s\S]*?</Appenders>')
-            if (-not $loginMatch.Success -or -not $crossMatch.Success) {
+            try {
+                [xml]$loginXml = [System.IO.File]::ReadAllText($loginTpl, [System.Text.Encoding]::UTF8)
+                [xml]$crossXml = [System.IO.File]::ReadAllText($crossTpl, [System.Text.Encoding]::UTF8)
+                $normXmlNode = {
+                    param($node)
+                    if ($null -eq $node) { return '' }
+                    return (($node.OuterXml -replace '\s+', ' ').Trim())
+                }
+                $cfgAttrs = @('status', 'shutdownHook', 'monitorInterval')
+                $crossDrifts = New-Object System.Collections.Generic.List[string]
+                foreach ($attr in $cfgAttrs) {
+                    $lv = [string]$loginXml.Configuration.GetAttribute($attr)
+                    $cv = [string]$crossXml.Configuration.GetAttribute($attr)
+                    if ($lv -ne $cv) { $crossDrifts.Add("Configuration/@$attr ($cv != $lv)") }
+                }
+                if ((& $normXmlNode $loginXml.Configuration.Properties) -ne (& $normXmlNode $crossXml.Configuration.Properties)) {
+                    $crossDrifts.Add('<Properties>')
+                }
+                if ((& $normXmlNode $loginXml.Configuration.Appenders) -ne (& $normXmlNode $crossXml.Configuration.Appenders)) {
+                    $crossDrifts.Add('<Appenders>')
+                }
+                if ((& $normXmlNode $loginXml.Configuration.Loggers.Root) -ne (& $normXmlNode $crossXml.Configuration.Loggers.Root)) {
+                    $crossDrifts.Add('<Loggers>/<Root>')
+                }
+                $allowedCrossExtraLoggers = @('org.quartz')
+                $getLoggerMap = {
+                    param($doc)
+                    $map = @{}
+                    foreach ($child in @($doc.Configuration.Loggers.ChildNodes)) {
+                        if ($child.NodeType -eq [System.Xml.XmlNodeType]::Element -and $child.LocalName -ieq 'Logger') {
+                            $name = [string]$child.GetAttribute('name')
+                            $map[$name] = (& $normXmlNode $child)
+                        }
+                    }
+                    return $map
+                }
+                $loginLoggers = & $getLoggerMap $loginXml
+                $crossLoggers = & $getLoggerMap $crossXml
+                foreach ($k in $loginLoggers.Keys) {
+                    if (-not $crossLoggers.ContainsKey($k) -or $crossLoggers[$k] -ne $loginLoggers[$k]) {
+                        $crossDrifts.Add("<Logger name='$k'>")
+                    }
+                }
+                foreach ($k in $crossLoggers.Keys) {
+                    if (-not $loginLoggers.ContainsKey($k) -and ($k -notin $allowedCrossExtraLoggers)) {
+                        $crossDrifts.Add("unexpected <Logger name='$k'>")
+                    }
+                }
+                if ($crossDrifts.Count -gt 0) {
+                    $allSynced = $false
+                    Write-OpsLog -Level 'WARN' -Message "检测到 log4j2 配置漂移 [crossserver-log4j2.xml]: 差异项 $($crossDrifts -join ', ') ($crossTpl vs $loginTpl)"
+                } elseif ($VerboseMatch) {
+                    Write-OpsLog -Level 'INFO' -Message "log4j2 配置一致 (XML DOM): crossserver-log4j2.xml vs loginserver-log4j2.xml"
+                }
+            } catch {
                 $allSynced = $false
-                Write-OpsLog -Level 'WARN' -Message "检测到 log4j2 配置异常 [crossserver-log4j2.xml]: 无法解析 <Appenders> 区块"
-            } elseif ($loginMatch.Value -ne $crossMatch.Value) {
-                $allSynced = $false
-                Write-OpsLog -Level 'WARN' -Message "检测到 log4j2 Appenders 漂移 [crossserver-log4j2.xml]: $crossTpl 与 $loginTpl 的 <Appenders> 区块不一致"
-            } elseif ($VerboseMatch) {
-                Write-OpsLog -Level 'INFO' -Message "log4j2 Appenders 一致: crossserver-log4j2.xml vs loginserver-log4j2.xml"
+                Write-OpsLog -Level 'WARN' -Message "检测到 log4j2 XML 解析失败 [crossserver-log4j2.xml]: $($_.Exception.Message)"
             }
         }
     } finally {

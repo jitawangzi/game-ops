@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -104,7 +106,21 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                 )
                 return
             if "GZIP_HTTP_ERROR" in q:
-                self._send(500, "backend gzip boom 中文错误")
+                self._send(500, "backend gzip boom 中文错误 Authorization: Bearer leak_secret_999")
+                return
+            if "HTML_200_PAGE" in q:
+                self._send(200, "<html><body>SSO Login</body></html>")
+                return
+            if "CORRUPT_NDJSON_LINE" in q:
+                self._send(200, '{"_msg":"ok"}\n{broken token=secret999\n')
+                return
+            if "EMPTY_200_RESULT" in q:
+                self._send(200, "")
+                return
+            if "REDIRECT_302" in q:
+                self.send_response(302)
+                self.send_header("Location", "http://evil.example.com/steal")
+                self.end_headers()
                 return
             if "MULTI_ROWS" in q:
                 rows = [
@@ -439,11 +455,11 @@ class LogMcpTest(unittest.TestCase):
     def test_corrupted_gzip_raises_runtime_error(self) -> None:
         class _FakeResp:
             def __init__(self, payload: bytes) -> None:
-                self._payload = payload
+                self._buf = io.BytesIO(payload)
                 self.headers = {"Content-Encoding": "gzip"}
 
             def read(self, size: int = -1) -> bytes:
-                return self._payload[:size] if size >= 0 else self._payload
+                return self._buf.read(size)
 
         for payload in (b"not-a-gzip-payload", gzip.compress(b"hello world")[:10]):
             with self.assertRaises(RuntimeError) as ctx:
@@ -633,10 +649,10 @@ class LogMcpTest(unittest.TestCase):
         self.assertTrue(ln_trunc["truncated"])
         self.assertEqual(len(ln_trunc["nodes"]), 100)
 
-        # 验证 log_health 与 search_by_code_anchor 的查询显式 limit 与精确过滤前置顺序
+        # 验证 log_health 与 search_by_code_anchor 的查询显式排序 limit 与精确过滤前置顺序
         _MockVictoriaLogsHandler.last_requests.clear()
         call_tool(self.backend, "log_health", {})
-        self.assertIn("| limit 101", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        self.assertIn("| sort by (cnt) desc limit 101", _MockVictoriaLogsHandler.last_requests[-1]["query"])
 
         sc_order = call_tool(
             self.backend,
@@ -677,56 +693,47 @@ class LogMcpTest(unittest.TestCase):
         with open(tmpl_path, "r", encoding="utf-8") as fh:
             content = fh.read()
 
-        patterns = re.findall(r"replace\((?:msg_str|stack_str),\s*r'([^']+)',\s*\"\$\{1\}\*\*\*\"\)", content)
-        self.assertEqual(len(patterns), 10, f"expected 10 redaction regexes (.msg/.stack x 5), got {len(patterns)}")
-        for i in range(5):
-            self.assertEqual(patterns[i], patterns[i + 5], f".msg 与 .stack 的第 {i + 1} 条脱敏正则不一致")
-
-        vec_escaped_dq = patterns[0].replace(r"\x27", r"\'")
-        vec_dq = patterns[1].replace(r"\x27", r"\'")
-        vec_sq = patterns[2].replace(r"\x27", r"\'")
-        vec_kv = patterns[3].replace(r"\x27", r"\'")
-        vec_bracket = patterns[4].replace(r"\x27", r"\'")
-
-        # Python 正则把值段包成了第 2 个捕获组 (...)，去掉外层括号后应与 VRL 正则逐字符一致
-        py_escaped_dq = vl_mod._SECRET_ESCAPED_QUOTED_KV_PATTERN.pattern.replace(
-            ")((?:[^\"\\\\\\r\\n]|\\\\[^\"\\r\\n])+)",
-            ")(?:[^\"\\\\\\r\\n]|\\\\[^\"\\r\\n])+",
-        )
-        py_dq = vl_mod._SECRET_DOUBLE_QUOTED_KV_PATTERN.pattern.replace(
-            ")((?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])+)",
-            ")(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])+",
-        )
-        py_sq = vl_mod._SECRET_SINGLE_QUOTED_KV_PATTERN.pattern.replace(
-            ")((?:[^\\'\\\\\\r\\n]|\\\\[^\\r\\n])+)",
-            ")(?:[^\\'\\\\\\r\\n]|\\\\[^\\r\\n])+",
-        )
-        py_kv = vl_mod._SECRET_KV_PATTERN.pattern.replace(
-            ")((?:[^&\\s,;\"\\'\\\\\\}\\)\\]%]|%[^2\\s&]|%2[^6\\s&])+)",
-            ")(?:[^&\\s,;\"\\'\\\\\\}\\)\\]%]|%[^2\\s&]|%2[^6\\s&])+",
-        )
-        py_bracket = vl_mod._SECRET_BRACKET_PATTERN.pattern.replace(")([^\\]]+)", ")[^\\]]+")
-        self.assertEqual(vec_escaped_dq, py_escaped_dq)
-        self.assertEqual(vec_dq, py_dq)
-        self.assertEqual(vec_sq, py_sq)
-        self.assertEqual(vec_kv, py_kv)
-        self.assertEqual(vec_bracket, py_bracket)
+        expected_count = len(vl_mod._SECRET_RULES)
+        for var_name in ("msg_str", "stack_str", "bi_msg"):
+            found = re.findall(rf"replace\({var_name},\s*r'([^']+)',\s*\"([^\"]+)\"\)", content)
+            self.assertEqual(
+                len(found),
+                expected_count,
+                f"expected {expected_count} redaction regexes for {var_name}, got {len(found)}",
+            )
+            for idx, ((vrl_pat, vrl_repl), (py_pat, _, expected_vrl_repl)) in enumerate(
+                zip(found, vl_mod._SECRET_RULES), start=1
+            ):
+                normalized_vrl = vrl_pat.replace(r"\x27", "'")
+                self.assertEqual(
+                    normalized_vrl,
+                    py_pat.pattern,
+                    f"{var_name} 第 {idx} 条脱敏正则与 victorialogs.py 不一致",
+                )
+                self.assertEqual(
+                    vrl_repl,
+                    expected_vrl_repl,
+                    f"{var_name} 第 {idx} 条替换模板与 victorialogs.py 不一致",
+                )
 
     def test_http_gzip_error_and_decompressed_limit(self) -> None:
-        # 验证 gzip 压缩的 500 错误体能正确解压为可读 UTF-8，而不是乱码
+        # 验证 gzip 压缩的 500 错误体能正确解压为可读 UTF-8，且脱敏敏感凭据
         with self.assertRaises(RuntimeError) as ctx:
             call_tool(self.backend, "search_by_code_anchor", {"keyword": "GZIP_HTTP_ERROR"})
-        self.assertIn("VictoriaLogs HTTP 500", str(ctx.exception))
-        self.assertIn("backend gzip boom 中文错误", str(ctx.exception))
+        err_msg = str(ctx.exception)
+        self.assertIn("VictoriaLogs HTTP 500", err_msg)
+        self.assertIn("backend gzip boom 中文错误", err_msg)
+        self.assertNotIn("leak_secret_999", err_msg)
+        self.assertIn("Authorization: Bearer ***", err_msg)
 
-        # 验证压缩体未超限但解压后超 _MAX_RESPONSE_BYTES 时被拦截
+        # 验证压缩体未超限但解压后超 _MAX_RESPONSE_BYTES 时被流式拦截
         class _FakeGzipResp:
             def __init__(self, payload: bytes) -> None:
-                self._payload = payload
+                self._buf = io.BytesIO(payload)
                 self.headers = {"Content-Encoding": "gzip"}
 
             def read(self, size: int = -1) -> bytes:
-                return self._payload[:size] if size >= 0 else self._payload
+                return self._buf.read(size)
 
         compressed_big = gzip.compress(b"A" * 2048)
         self.assertLess(len(compressed_big), 128)
@@ -734,6 +741,194 @@ class LogMcpTest(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx2:
                 self.backend._read_bounded_response(_FakeGzipResp(compressed_big))
             self.assertIn("解压后响应体超过上限", str(ctx2.exception))
+
+        # 验证墙钟总超时保护
+        class _SlowResp:
+            headers: dict[str, str] = {}
+
+            def read(self, size: int = -1) -> bytes:
+                return b"x"
+
+        with self.assertRaises(RuntimeError) as ctx3:
+            self.backend._read_bounded_response(_SlowResp(), deadline=time.monotonic() - 1.0)
+        self.assertIn("超时", str(ctx3.exception))
+
+    def test_round14_security_redaction_http_and_jsonrpc_hardening(self) -> None:
+        # 1. URL 协议白名单与禁止内联 userinfo
+        for bad_url in (
+            "file:///etc/passwd",
+            "ftp://127.0.0.1:9428",
+            "http://127.0.0.1:9428/query?a=1",
+            "http://127.0.0.1:9428#frag",
+            "http://127.0.0.1:9428\r\nX-Inject: 1",
+            f"http://admin:SuperSecretPass@127.0.0.1:{self.port}",
+            "",
+        ):
+            with self.assertRaises(ValueError) as bad_url_err:
+                VictoriaLogsBackend(bad_url)
+            self.assertNotIn("SuperSecretPass", str(bad_url_err.exception))
+        # 反代子路径合法保留
+        subpath_backend = VictoriaLogsBackend("http://127.0.0.1:9428/vlogs/")
+        self.assertEqual(subpath_backend.base_url, "http://127.0.0.1:9428/vlogs")
+
+        # URLError 异常中的凭据同样经过脱敏
+        dead_backend = VictoriaLogsBackend("http://127.0.0.1:1", timeout_sec=1)
+        with mock.patch.object(
+            dead_backend._opener,
+            "open",
+            side_effect=vl_mod.urllib.error.URLError("dial tcp https://admin:SuperSecretPass@10.0.0.1:9428 refused"),
+        ):
+            with self.assertRaises(RuntimeError) as url_err:
+                dead_backend.health()
+        self.assertNotIn("SuperSecretPass", str(url_err.exception))
+        self.assertIn("https://admin:***@10.0.0.1:9428", str(url_err.exception))
+
+        # 2. 禁止 302 跨源重定向（防 Authorization 泄露）
+        authed_backend = VictoriaLogsBackend(f"http://127.0.0.1:{self.port}", auth_header="Bearer top_secret_tok")
+        with self.assertRaises(RuntimeError) as redir_err:
+            call_tool(authed_backend, "search_by_code_anchor", {"keyword": "REDIRECT_302"})
+        self.assertIn("HTTP 302", str(redir_err.exception))
+        self.assertIn("禁止自动重定向", str(redir_err.exception))
+
+        # 3. HTTP 200 非 JSON / HTML / 损坏行报错且脱敏；空响应仍正常返回 []
+        empty_res = call_tool(self.backend, "search_by_code_anchor", {"keyword": "EMPTY_200_RESULT"})
+        self.assertEqual(empty_res["count"], 0)
+        with self.assertRaises(RuntimeError) as html_err:
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "HTML_200_PAGE"})
+        self.assertIn("非 JSON", str(html_err.exception))
+        with self.assertRaises(RuntimeError) as corrupt_err:
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "CORRUPT_NDJSON_LINE"})
+        self.assertIn("非 JSON", str(corrupt_err.exception))
+        self.assertNotIn("secret999", str(corrupt_err.exception))
+
+        # 4. 新增脱敏规则 + 误伤保护
+        self.assertEqual(
+            mask_sensitive("Cookie: session_id=abc123; sid=xyz789; user=bob, ip=1.2.3.4"),
+            "Cookie: ***, ip=1.2.3.4",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; HttpOnly"),
+            "Set-Cookie: ***; HttpOnly",
+        )
+        self.assertEqual(
+            mask_sensitive("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "***",
+        )
+        self.assertEqual(
+            mask_sensitive("Bearer abcdef1234567890 and Bearer token expired and Basic authentication failed"),
+            "Bearer *** and Bearer token expired and Basic authentication failed",
+        )
+        self.assertEqual(
+            mask_sensitive("https://admin:hunter2@api.internal/v1/login redis://:supersecretpass@10.0.0.5:6379/0"),
+            "https://admin:***@api.internal/v1/login redis://:***@10.0.0.5:6379/0",
+        )
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADAN\n-----END PRIVATE KEY-----"),
+            "-----BEGIN PRIVATE KEY-----***-----END PRIVATE KEY-----",
+        )
+        self.assertEqual(
+            mask_sensitive("HGET session:abcdef1234567890 player session: closed"),
+            "HGET session:*** player session: closed",
+        )
+        self.assertEqual(
+            mask_sensitive(r'{\\"token\\":\\"secret123\\",\\"u\\":\\"a\\"} {\"password\":\"foo\\\"bar\",\"u\":\"a\"}'),
+            r'{\\"token\\":\\"***\\",\\"u\\":\\"a\\"} {\"password\":\"***\",\"u\":\"a\"}',
+        )
+        self.assertEqual(
+            mask_sensitive("token%253Dsecret123%2526u%253D1 token%20%3D%20secret123 %22token%22%3A%22secret123%22"),
+            "token%253D***%2526u%253D1 token%20%3D%20*** %22token%22%3A%22***%22",
+        )
+        self.assertEqual(
+            mask_sensitive(r"authorization[Bearer secret123] token[abc\]def] Authorization: Token mytok999"),
+            "authorization[***] token[***] Authorization: Token ***",
+        )
+
+        # 5. quote_logsql NUL 过滤 & Authorization:Bearer 无空格兼容（保留 key_id:secret 契约）
+        self.assertNotIn("\x00", quote_logsql("abc\x00def"))
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Authorization:Bearer tok123")._headers()["Authorization"],
+            "Bearer tok123",
+        )
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Bearer ok\r\nEvil: 1")
+
+        # 6. _clamp_limit / _parse_bool / call_tool 非法参数与未知键拦截
+        from server import TOOL_DEFINITIONS, _clamp_limit, _parse_bool
+
+        for tool_def in TOOL_DEFINITIONS:
+            self.assertFalse(tool_def["inputSchema"].get("additionalProperties", True))
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"playerId": "10086"})
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "log_health", [1])  # type: ignore[arg-type]
+        for bad_lim in (float("inf"), float("nan"), 3.9, True):
+            with self.assertRaises(ValueError):
+                _clamp_limit(bad_lim)
+        for bad_bool in (float("nan"), float("inf"), 2, 0.5):
+            with self.assertRaises(ValueError):
+                _parse_bool(bad_bool, False)
+
+        # 7. LOG_DEFAULT_TZ 解析无时区时间戳
+        _MockVictoriaLogsHandler.last_requests.clear()
+        with mock.patch.dict(os.environ, {"LOG_DEFAULT_TZ": "+08:00"}, clear=False):
+            tl_tz = call_tool(
+                self.backend,
+                "get_player_timeline",
+                {
+                    "player_id": "10086",
+                    "start_time": "2026-12-20T14:00:00",
+                    "end_time": "2026-12-20T16:00:00",
+                },
+            )
+            self.assertEqual(tl_tz["window"]["start"], "2026-12-20T06:00:00Z")
+            self.assertEqual(tl_tz["window"]["end"], "2026-12-20T08:00:00Z")
+
+        # 8. JSON-RPC 2.0 严格校验 + stdio 超长行排空与深层递归保护
+        for bad_req in (
+            {},
+            {"id": 1, "method": "ping"},
+            {"jsonrpc": "1.0", "id": 1, "method": "ping"},
+            {"jsonrpc": "2.0", "id": True, "method": "ping"},
+            {"jsonrpc": "2.0", "id": [1], "method": "ping"},
+            {"jsonrpc": "2.0", "id": 1.5, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 1, "method": 123},
+        ):
+            r = handle_rpc_request(self.backend, bad_req)
+            assert r is not None
+            self.assertEqual(r["error"]["code"], -32600, f"expected -32600 for {bad_req!r}, got {r!r}")
+
+        env = os.environ.copy()
+        env["LOG_BACKEND"] = "victorialogs"
+        env["LOG_BACKEND_URL"] = f"http://127.0.0.1:{self.port}"
+        deep_json = "[" * 2000 + "]" * 2000
+        nan_json = '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"limit":NaN}}'
+        oversized = '{"jsonrpc":"2.0","id":1,"method":"ping","pad":"' + ("A" * (1024 * 1024 + 128)) + '"}'
+        frames = (
+            nan_json
+            + "\n"
+            + deep_json
+            + "\n"
+            + oversized
+            + "\n"
+            + '{"jsonrpc":"2.0","id":42,"method":"ping"}\n'
+        )
+        proc = subprocess.run(
+            [sys.executable, os.path.join(_SCRIPT_DIR, "server.py")],
+            input=frames,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=15,
+            check=True,
+        )
+        out_lines = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(len(out_lines), 4)
+        self.assertEqual(out_lines[0]["error"]["code"], -32700)
+        self.assertIn(out_lines[1]["error"]["code"], (-32700, -32600))
+        self.assertEqual(out_lines[2]["error"]["code"], -32600)
+        self.assertEqual(out_lines[3]["id"], 42)
+        self.assertEqual(out_lines[3]["result"], {})
 
     def test_order_asc_desc_blank_window_bool_limit_and_jsonrpc_null_id(self) -> None:
         # order=asc / desc 排序行为

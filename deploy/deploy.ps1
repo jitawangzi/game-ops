@@ -314,11 +314,18 @@ switch ($Action) {
             $covered = @($np['CoveredRoles'])
             $isBizHost = [bool]($covered | Where-Object { $_ -in @('loginserver', 'gameserver', 'crossserver', 'middleware') })
             Write-OpsLog -Level 'STEP' -Message "========== 远程宿主机体检: $(Format-NodeBanner -NodeProfile $np) =========="
+            $qEnv = ConvertTo-BashSingleQuoted -Value $Env
             if ($isBizHost) {
-                $remoteCheck = "echo `"Host: `$(hostname) | User: `$(id -un) | Kernel: `$(uname -r)`"; df -h '$($np['RemoteBaseDir'])' 2>/dev/null || df -h /; if [ -x '$nodeRemoteBin/middleware.sh' ]; then '$nodeRemoteBin/middleware.sh' all doctor --env '$Env' || true; '$nodeRemoteBin/serverctl.sh' all status --env '$Env' || true; else echo '[WARN] 远程尚未同步 game-ops ($($np['RemoteOpsRoot'])) 或当前账号无执行权限'; fi"
+                $qBaseDir = ConvertTo-BashSingleQuoted -Value ([string]$np['RemoteBaseDir'])
+                $qMw = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/middleware.sh"
+                $qSvc = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/serverctl.sh"
+                $qWarnOps = ConvertTo-BashSingleQuoted -Value "[WARN] 远程尚未同步 game-ops ($($np['RemoteOpsRoot'])) 或当前账号无执行权限"
+                $remoteCheck = "echo `"Host: `$(hostname) | User: `$(id -un) | Kernel: `$(uname -r)`"; df -h $qBaseDir 2>/dev/null || df -h /; if [ -x $qMw ]; then $qMw all doctor --env $qEnv || true; $qSvc all status --env $qEnv || true; else echo $qWarnOps; fi"
             } else {
                 $checkDir = if ($np.ContainsKey('LogRoot') -and $np['LogRoot']) { [string]$np['LogRoot'] } else { [string]$np['RemoteBaseDir'] }
-                $remoteCheck = "echo `"Host: `$(hostname) | User: `$(id -un) | Kernel: `$(uname -r)`"; df -h '$checkDir' 2>/dev/null || df -h /; ls -ld '$checkDir' 2>/dev/null || echo '[WARN] 目录不存在或无访问权限: $checkDir'"
+                $qCheckDir = ConvertTo-BashSingleQuoted -Value $checkDir
+                $qWarnDir = ConvertTo-BashSingleQuoted -Value "[WARN] 目录不存在或无访问权限: $checkDir"
+                $remoteCheck = "echo `"Host: `$(hostname) | User: `$(id -un) | Kernel: `$(uname -r)`"; df -h $qCheckDir 2>/dev/null || df -h /; ls -ld $qCheckDir 2>/dev/null || echo $qWarnDir"
             }
             Invoke-RemoteSsh -Profile $np -Command $remoteCheck -DryRun:$DryRun -AllowFailure
         }
@@ -363,7 +370,8 @@ switch ($Action) {
         }
         foreach ($np in $targets) {
             Write-OpsLog -Level 'STEP' -Message "上传 hotupdate-1.0.jar -> $(Format-NodeBanner -NodeProfile $np)"
-            Invoke-RemoteSsh -Profile $np -Command "mkdir -p '$($np['RemoteAgentDir'])'" -Interactive:$useInteractiveSsh -DryRun:$DryRun
+            $qAgentDir = ConvertTo-BashSingleQuoted -Value ([string]$np['RemoteAgentDir'])
+            Invoke-RemoteSsh -Profile $np -Command "mkdir -p $qAgentDir" -Interactive:$useInteractiveSsh -DryRun:$DryRun
             Invoke-RemoteScp -Profile $np -LocalPath $agentJar -RemotePath "$($np['RemoteAgentDir'])/hotupdate-1.0.jar" -Interactive:$useInteractiveSsh -DryRun:$DryRun
             Write-OpsLog -Level 'INFO' -Message "hotupdate-1.0.jar 已部署至 $($np['RemoteAgentDir'])/hotupdate-1.0.jar"
         }
@@ -549,11 +557,12 @@ switch ($Action) {
                 "-name '*.log'"
             }
 
+            $qWarnMissing = ConvertTo-BashSingleQuoted -Value "[WARN] 日志目录不存在: $logRoot"
             if (-not [string]::IsNullOrWhiteSpace($Pattern)) {
                 $qPattern = ConvertTo-BashSingleQuoted -Value $Pattern
-                $remoteCmd = "if [ ! -d $qRoot ]; then echo '[WARN] 日志目录不存在: $logRoot'; exit 1; fi; files=`$(find $qRoot -maxdepth 3 -type f $nameExpr -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 10 | cut -d' ' -f2-); if [ -z `"`$files`" ]; then echo '[WARN] 未找到匹配日志文件'; exit 0; fi; echo `"`$files`" | xargs -r grep -n -E -H -C $safeCtx -- $qPattern 2>/dev/null | tail -n $safeMax"
+                $remoteCmd = "if [ ! -d $qRoot ]; then echo $qWarnMissing; exit 1; fi; files=`$(find $qRoot -maxdepth 3 -type f $nameExpr -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 10 | cut -d' ' -f2-); if [ -z `"`$files`" ]; then echo '[WARN] 未找到匹配日志文件'; exit 0; fi; echo `"`$files`" | xargs -r -d '\n' grep -n -E -H -C $safeCtx -- $qPattern 2>/dev/null | tail -n $safeMax"
             } else {
-                $remoteCmd = "if [ ! -d $qRoot ]; then echo '[WARN] 日志目录不存在: $logRoot'; exit 1; fi; target=`$(find $qRoot -maxdepth 3 -type f $nameExpr -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-); if [ -z `"`$target`" ]; then echo '[WARN] 未找到匹配日志文件'; exit 0; fi; echo `"[FILE] `$target`"; tail -n $safeLines -- `"`$target`""
+                $remoteCmd = "if [ ! -d $qRoot ]; then echo $qWarnMissing; exit 1; fi; target=`$(find $qRoot -maxdepth 3 -type f $nameExpr -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-); if [ -z `"`$target`" ]; then echo '[WARN] 未找到匹配日志文件'; exit 0; fi; echo `"[FILE] `$target`"; tail -n $safeLines -- `"`$target`""
             }
 
             Write-OpsLog -Level 'STEP' -Message "只读日志查询 -> $(Format-NodeBanner -NodeProfile $np) | Dir=$logRoot"

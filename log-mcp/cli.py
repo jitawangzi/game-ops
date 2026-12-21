@@ -20,10 +20,16 @@ def main() -> None:
     parser.add_argument("args_json", nargs="?", default="{}", help="JSON 格式的工具参数")
     args = parser.parse_args()
 
-    backend = build_backend()
-    tool_args = json.loads(args.args_json)
+    try:
+        tool_args = json.loads(args.args_json)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        print(f"参数 args_json 解析失败: {exc}", file=sys.stderr)
+        sys.exit(2)
     if not isinstance(tool_args, dict):
-        raise ValueError(f"args_json 必须是 JSON 对象，收到 {type(tool_args).__name__}")
+        print(f"args_json 必须是 JSON 对象，收到 {type(tool_args).__name__}", file=sys.stderr)
+        sys.exit(2)
+
+    backend = build_backend()
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if callable(reconfigure):
         try:

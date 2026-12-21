@@ -51,8 +51,15 @@ regex_escape() {
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
 fi
+if [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" && -z "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
+    log_warn "检测到配置了 VICTORIALOGS_AUTH_TOKEN 但未配置 Basic Auth：VictoriaLogs 原生仅支持 Basic Auth，Bearer Token 须依赖前置 vmauth/Nginx 反代验签；如直连暴露请改配 VICTORIALOGS_AUTH_USER/PASS"
+fi
 assert_no_control_chars "VICTORIALOGS_AUTH_USER" "${VICTORIALOGS_AUTH_USER:-}"
 assert_no_control_chars "VICTORIALOGS_AUTH_PASS" "${VICTORIALOGS_AUTH_PASS:-}"
+VLOGS_START_TIMEOUT_SEC="${VICTORIALOGS_START_TIMEOUT_SEC:-45}"
+if [[ ! "$VLOGS_START_TIMEOUT_SEC" =~ ^[0-9]+$ || "$VLOGS_START_TIMEOUT_SEC" -lt 1 ]]; then
+    die "VICTORIALOGS_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VLOGS_START_TIMEOUT_SEC}"
+fi
 
 VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
 VLOGS_BIN="${VLOGS_HOME}/bin/victoria-logs-prod"
@@ -129,21 +136,37 @@ curl_health() {
     fi
 }
 
-get_vlogs_pid() {
-    if [[ -f "$VLOGS_PID_FILE" ]]; then
+list_vlogs_pids() {
+    local escaped_bin
+    escaped_bin="$(regex_escape "$VLOGS_BIN")"
+    local -a pids=()
+    mapfile -t pids < <(pgrep -f "^${escaped_bin}([[:space:]]|$)" 2>/dev/null || true)
+    if [[ ${#pids[@]} -eq 0 && -f "$VLOGS_PID_FILE" ]]; then
         local pid
         pid="$(tr -dc '0-9' < "$VLOGS_PID_FILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             if tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "victoria-logs-prod"; then
-                printf '%s\n' "$pid"
-                return 0
+                pids=("$pid")
             fi
         fi
     fi
-    # Linux /proc/<pid>/comm 截断为 15 字符（victoria-logs-p），pgrep -x "victoria-logs-prod" 无法命中；直接锚定完整二进制路径
-    local escaped_bin
-    escaped_bin="$(regex_escape "$VLOGS_BIN")"
-    pgrep -o -f "^${escaped_bin}([[:space:]]|$)" || return 1
+    if [[ ${#pids[@]} -gt 0 ]]; then
+        printf '%s\n' "${pids[@]}"
+    fi
+}
+
+get_vlogs_pid() {
+    local -a pids=()
+    mapfile -t pids < <(list_vlogs_pids)
+    if [[ ${#pids[@]} -eq 1 ]]; then
+        printf '%s\n' "${pids[0]}"
+        return 0
+    fi
+    if [[ ${#pids[@]} -gt 1 ]]; then
+        log_error "检测到多个 VictoriaLogs 实例同时运行 (PIDs: ${pids[*]})，请先执行 stop 清理后再操作"
+        return 2
+    fi
+    return 1
 }
 
 do_start() {
@@ -151,9 +174,18 @@ do_start() {
     mkdir -p "$VLOGS_DATA" "$VLOGS_LOG_DIR"
 
     local pid=""
-    if pid="$(get_vlogs_pid)"; then
-        log_warn "VictoriaLogs 已在运行中 (PID: ${pid}, Port: ${VLOGS_PORT})"
-        return 0
+    local pid_rc=0
+    pid="$(get_vlogs_pid)" || pid_rc=$?
+    if [[ "$pid_rc" -eq 2 ]]; then
+        return 1
+    fi
+    if [[ "$pid_rc" -eq 0 && -n "$pid" ]]; then
+        if curl_health; then
+            log_warn "VictoriaLogs 已在运行中且健康 (PID: ${pid}, Port: ${VLOGS_PORT})"
+            return 0
+        fi
+        log_error "VictoriaLogs 进程存活 (PID: ${pid}) 但健康检查未通过 (${VLOGS_HEALTH_URL})；请排查日志或先执行 stop 再 start"
+        return 1
     fi
 
     rotate_daemon_log
@@ -192,7 +224,7 @@ do_start() {
     echo "$pid" > "$VLOGS_PID_FILE"
 
     local i=0
-    while [[ "$i" -lt 20 ]]; do
+    while [[ "$i" -lt "$VLOGS_START_TIMEOUT_SEC" ]]; do
         if ! kill -0 "$pid" 2>/dev/null; then
             log_error "VictoriaLogs 启动失败，最近日志："
             tail -n 30 "$VLOGS_LOG_FILE" >&2 || true
@@ -207,24 +239,39 @@ do_start() {
         i=$((i + 1))
     done
 
-    log_error "VictoriaLogs 健康检查超时 (${VLOGS_HEALTH_URL})；注意进程仍在后台运行 (PID: ${pid})，日志: ${VLOGS_LOG_FILE}，排查配置后请先执行 stop 再 start"
+    log_error "VictoriaLogs 健康检查超时 (${VLOGS_START_TIMEOUT_SEC}s, ${VLOGS_HEALTH_URL})；注意进程仍在后台运行 (PID: ${pid})，日志: ${VLOGS_LOG_FILE}，若数据恢复仍在进行请稍后检查 health 或先执行 stop 再 start"
     tail -n 20 "$VLOGS_LOG_FILE" >&2 || true
     return 1
 }
 
 do_stop() {
-    local pid=""
-    if ! pid="$(get_vlogs_pid)"; then
+    local -a pids=()
+    mapfile -t pids < <(list_vlogs_pids)
+    if [[ ${#pids[@]} -eq 0 ]]; then
         rm -f "$VLOGS_PID_FILE"
         log_info "VictoriaLogs 未运行"
         return 0
     fi
+    if [[ ${#pids[@]} -gt 1 ]]; then
+        log_warn "检测到多个 VictoriaLogs 实例 (${pids[*]})，将逐一全部停止"
+    fi
 
-    log_info "停止 VictoriaLogs (PID: ${pid})..."
-    kill -TERM "$pid" 2>/dev/null || true
+    local p
+    for p in "${pids[@]}"; do
+        log_info "停止 VictoriaLogs (PID: ${p})..."
+        kill -TERM "$p" 2>/dev/null || true
+    done
+
     local i=0
+    local -a alive=()
     while [[ "$i" -lt 20 ]]; do
-        if ! kill -0 "$pid" 2>/dev/null; then
+        alive=()
+        for p in "${pids[@]}"; do
+            if kill -0 "$p" 2>/dev/null; then
+                alive+=("$p")
+            fi
+        done
+        if [[ ${#alive[@]} -eq 0 ]]; then
             rm -f "$VLOGS_PID_FILE"
             log_info "VictoriaLogs 已停止"
             return 0
@@ -233,26 +280,40 @@ do_stop() {
         i=$((i + 1))
     done
 
-    kill -KILL "$pid" 2>/dev/null || true
+    for p in "${alive[@]}"; do
+        kill -KILL "$p" 2>/dev/null || true
+    done
     local j=0
     while [[ "$j" -lt 5 ]]; do
-        if ! kill -0 "$pid" 2>/dev/null; then
+        local -a still_alive=()
+        for p in "${alive[@]}"; do
+            if kill -0 "$p" 2>/dev/null; then
+                still_alive+=("$p")
+            fi
+        done
+        if [[ ${#still_alive[@]} -eq 0 ]]; then
             rm -f "$VLOGS_PID_FILE"
             log_warn "VictoriaLogs 超时后已强制停止"
             return 0
         fi
+        alive=("${still_alive[@]}")
         sleep 1
         j=$((j + 1))
     done
-    log_error "VictoriaLogs 强制停止失败，进程仍存活 (PID: ${pid})"
+    log_error "VictoriaLogs 强制停止失败，仍有进程存活 (PIDs: ${alive[*]})"
     return 1
 }
 
 do_status() {
     local pid=""
-    if pid="$(get_vlogs_pid)"; then
+    local pid_rc=0
+    pid="$(get_vlogs_pid)" || pid_rc=$?
+    if [[ "$pid_rc" -eq 0 && -n "$pid" ]]; then
         log_info "VictoriaLogs RUNNING (PID: ${pid}, Listen: ${VLOGS_LISTEN}, Retention: ${VLOGS_RETENTION})"
         return 0
+    fi
+    if [[ "$pid_rc" -eq 2 ]]; then
+        return 2
     fi
     log_info "VictoriaLogs STOPPED (Home: ${VLOGS_HOME})"
     return 1
@@ -270,7 +331,7 @@ do_health() {
 case "$ACTION" in
     start)   do_start ;;
     stop)    do_stop ;;
-    restart) do_stop; do_start ;;
+    restart) do_stop && do_start ;;
     status)  do_status ;;
     health)  do_health ;;
     logs)    [[ -f "$VLOGS_LOG_FILE" ]] && tail -n "$LINES" "$VLOGS_LOG_FILE" || log_warn "日志文件不存在: ${VLOGS_LOG_FILE}" ;;

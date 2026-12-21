@@ -78,6 +78,10 @@ VEC_BUFFER_WHEN_FULL="${VECTOR_BUFFER_WHEN_FULL:-drop_newest}"
 VEC_LOG_LEVEL="${VECTOR_LOG_LEVEL:-warn}"
 VEC_API_ENABLED="${VECTOR_API_ENABLED:-true}"
 VEC_API_ADDRESS="${VECTOR_API_ADDRESS:-127.0.0.1:8686}"
+VEC_START_TIMEOUT_SEC="${VECTOR_START_TIMEOUT_SEC:-15}"
+if [[ ! "$VEC_START_TIMEOUT_SEC" =~ ^[0-9]+$ || "$VEC_START_TIMEOUT_SEC" -lt 1 ]]; then
+    die "VECTOR_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VEC_START_TIMEOUT_SEC}"
+fi
 VEC_API_HOST="${VEC_API_ADDRESS%:*}"
 if [[ -z "$VEC_API_HOST" || "$VEC_API_HOST" == "0.0.0.0" || "$VEC_API_HOST" == "[::]" ]]; then
     VEC_API_HEALTH_HOST="127.0.0.1"
@@ -132,6 +136,19 @@ render_config() {
     local target_dir
     target_dir="$(dirname "$target_cfg")"
     [[ -f "$VEC_TMPL" ]] || die "未找到 Vector 配置模板: ${VEC_TMPL}"
+    assert_no_control_chars "VECTOR_DATA_DIR" "$VEC_DATA"
+    assert_no_control_chars "VECTOR_API_ENABLED" "$VEC_API_ENABLED"
+    assert_no_control_chars "VECTOR_API_ADDRESS" "$VEC_API_ADDRESS"
+    assert_no_control_chars "VECTOR_APP_LOG_GLOB" "$GAME_LOG_GLOB"
+    assert_no_control_chars "VECTOR_APP_ARCHIVE_GLOB" "$GAME_ARCHIVE_LOG_GLOB"
+    assert_no_control_chars "VECTOR_APP_IGNORE_OLDER_SECS" "$APP_IGNORE_OLDER_SECS"
+    assert_no_control_chars "VECTOR_TIMEZONE_OFFSET" "$VEC_TZ_OFFSET"
+    assert_no_control_chars "VECTOR_BI_LOG_GLOB" "$BI_LOG_GLOB"
+    assert_no_control_chars "OPS_ENV" "$OPS_ENV"
+    assert_no_control_chars "VICTORIALOGS_URL" "$VLOGS_URL"
+    assert_no_control_chars "VECTOR_BUFFER_TYPE" "$VEC_BUFFER_TYPE"
+    assert_no_control_chars "VECTOR_BUFFER_LIMIT_LINE" "$VEC_BUFFER_LIMIT_LINE"
+    assert_no_control_chars "VECTOR_BUFFER_WHEN_FULL" "$VEC_BUFFER_WHEN_FULL"
     mkdir -p "$VEC_DATA" "$target_dir" "$VEC_LOG_DIR"
     # 同目录 mktemp + umask 077 写入后原子 mv -f，防止覆盖既有 0644 文件时保留宽松权限或留下半截配置
     local tmp_stage tmp_out
@@ -192,20 +209,37 @@ render_config() {
     )
 }
 
-get_vector_pid() {
-    if [[ -f "$VEC_PID_FILE" ]]; then
+list_vector_pids() {
+    local escaped_bin
+    escaped_bin="$(regex_escape "$VEC_BIN")"
+    local -a pids=()
+    mapfile -t pids < <(pgrep -f "^${escaped_bin} --config" 2>/dev/null || true)
+    if [[ ${#pids[@]} -eq 0 && -f "$VEC_PID_FILE" ]]; then
         local pid
         pid="$(tr -dc '0-9' < "$VEC_PID_FILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             if tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "vector"; then
-                printf '%s\n' "$pid"
-                return 0
+                pids=("$pid")
             fi
         fi
     fi
-    local escaped_bin
-    escaped_bin="$(regex_escape "$VEC_BIN")"
-    pgrep -o -f "^${escaped_bin} --config" || return 1
+    if [[ ${#pids[@]} -gt 0 ]]; then
+        printf '%s\n' "${pids[@]}"
+    fi
+}
+
+get_vector_pid() {
+    local -a pids=()
+    mapfile -t pids < <(list_vector_pids)
+    if [[ ${#pids[@]} -eq 1 ]]; then
+        printf '%s\n' "${pids[0]}"
+        return 0
+    fi
+    if [[ ${#pids[@]} -gt 1 ]]; then
+        log_error "检测到多个 Vector 实例同时运行 (PIDs: ${pids[*]})，请先执行 stop 清理后再操作"
+        return 2
+    fi
+    return 1
 }
 
 do_validate() {
@@ -220,11 +254,62 @@ do_validate() {
     )
 }
 
+start_vector_with_existing_config() {
+    rotate_daemon_log
+    log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG}, log_level=${VEC_LOG_LEVEL})..."
+    VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
+    local pid=$!
+    echo "$pid" > "$VEC_PID_FILE"
+
+    if [[ "$VEC_API_ENABLED" == "true" ]]; then
+        local i=0
+        while [[ "$i" -lt "$VEC_START_TIMEOUT_SEC" ]]; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+                log_error "Vector 启动失败，最近日志："
+                tail -n 40 "$VEC_LOG_FILE" >&2 || true
+                rm -f "$VEC_PID_FILE"
+                return 1
+            fi
+            if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
+                log_info "Vector 启动完成且 API 就绪 (PID: ${pid})"
+                return 0
+            fi
+            sleep 1
+            i=$((i + 1))
+        done
+        log_error "Vector 启动后 API 健康检查超时 (${VEC_START_TIMEOUT_SEC}s, ${VEC_API_HEALTH_URL})；进程仍在后台运行 (PID: ${pid})，日志: ${VEC_LOG_FILE}"
+        tail -n 20 "$VEC_LOG_FILE" >&2 || true
+        return 1
+    else
+        sleep 2
+        if ! kill -0 "$pid" 2>/dev/null; then
+            log_error "Vector 启动失败，最近日志："
+            tail -n 40 "$VEC_LOG_FILE" >&2 || true
+            rm -f "$VEC_PID_FILE"
+            return 1
+        fi
+        log_info "Vector 启动完成 (PID: ${pid})"
+    fi
+}
+
 do_start() {
     [[ -x "$VEC_BIN" ]] || die "未找到 Vector 可执行文件: ${VEC_BIN}"
 
     local pid=""
-    if pid="$(get_vector_pid)"; then
+    local pid_rc=0
+    pid="$(get_vector_pid)" || pid_rc=$?
+    if [[ "$pid_rc" -eq 2 ]]; then
+        return 1
+    fi
+    if [[ "$pid_rc" -eq 0 && -n "$pid" ]]; then
+        if [[ "$VEC_API_ENABLED" == "true" ]]; then
+            if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
+                log_warn "Vector 已在运行中且 API 健康 (PID: ${pid})"
+                return 0
+            fi
+            log_error "Vector 进程存活 (PID: ${pid}) 但 API 健康检查未通过 (${VEC_API_HEALTH_URL})；请排查日志或先执行 stop 再 start"
+            return 1
+        fi
         log_warn "Vector 已在运行中 (PID: ${pid})"
         return 0
     fi
@@ -245,56 +330,37 @@ do_start() {
         return 1
     fi
 
-    rotate_daemon_log
-    log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG}, log_level=${VEC_LOG_LEVEL})..."
-    VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
-    pid=$!
-    echo "$pid" > "$VEC_PID_FILE"
-
-    if [[ "$VEC_API_ENABLED" == "true" ]]; then
-        local i=0
-        while [[ "$i" -lt 10 ]]; do
-            if ! kill -0 "$pid" 2>/dev/null; then
-                log_error "Vector 启动失败，最近日志："
-                tail -n 40 "$VEC_LOG_FILE" >&2 || true
-                rm -f "$VEC_PID_FILE"
-                return 1
-            fi
-            if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
-                log_info "Vector 启动完成且 API 就绪 (PID: ${pid})"
-                return 0
-            fi
-            sleep 1
-            i=$((i + 1))
-        done
-        log_error "Vector 启动后 API 健康检查超时 (${VEC_API_HEALTH_URL})；进程仍在后台运行 (PID: ${pid})，日志: ${VEC_LOG_FILE}"
-        tail -n 20 "$VEC_LOG_FILE" >&2 || true
-        return 1
-    else
-        sleep 2
-        if ! kill -0 "$pid" 2>/dev/null; then
-            log_error "Vector 启动失败，最近日志："
-            tail -n 40 "$VEC_LOG_FILE" >&2 || true
-            rm -f "$VEC_PID_FILE"
-            return 1
-        fi
-        log_info "Vector 启动完成 (PID: ${pid})"
-    fi
+    start_vector_with_existing_config
 }
 
 do_stop() {
-    local pid=""
-    if ! pid="$(get_vector_pid)"; then
+    local -a pids=()
+    mapfile -t pids < <(list_vector_pids)
+    if [[ ${#pids[@]} -eq 0 ]]; then
         rm -f "$VEC_PID_FILE"
         log_info "Vector 未运行"
         return 0
     fi
+    if [[ ${#pids[@]} -gt 1 ]]; then
+        log_warn "检测到多个 Vector 实例 (${pids[*]})，将逐一全部停止"
+    fi
 
-    log_info "停止 Vector (PID: ${pid})..."
-    kill -TERM "$pid" 2>/dev/null || true
+    local p
+    for p in "${pids[@]}"; do
+        log_info "停止 Vector (PID: ${p})..."
+        kill -TERM "$p" 2>/dev/null || true
+    done
+
     local i=0
+    local -a alive=()
     while [[ "$i" -lt 15 ]]; do
-        if ! kill -0 "$pid" 2>/dev/null; then
+        alive=()
+        for p in "${pids[@]}"; do
+            if kill -0 "$p" 2>/dev/null; then
+                alive+=("$p")
+            fi
+        done
+        if [[ ${#alive[@]} -eq 0 ]]; then
             rm -f "$VEC_PID_FILE"
             log_info "Vector 已停止（不影响游戏服运行）"
             return 0
@@ -303,26 +369,84 @@ do_stop() {
         i=$((i + 1))
     done
 
-    kill -KILL "$pid" 2>/dev/null || true
+    for p in "${alive[@]}"; do
+        kill -KILL "$p" 2>/dev/null || true
+    done
     local j=0
     while [[ "$j" -lt 5 ]]; do
-        if ! kill -0 "$pid" 2>/dev/null; then
+        local -a still_alive=()
+        for p in "${alive[@]}"; do
+            if kill -0 "$p" 2>/dev/null; then
+                still_alive+=("$p")
+            fi
+        done
+        if [[ ${#still_alive[@]} -eq 0 ]]; then
             rm -f "$VEC_PID_FILE"
             log_warn "Vector 超时后已强制停止"
             return 0
         fi
+        alive=("${still_alive[@]}")
         sleep 1
         j=$((j + 1))
     done
-    log_error "Vector 强制停止失败，进程仍存活 (PID: ${pid})"
+    log_error "Vector 强制停止失败，仍有进程存活 (PIDs: ${alive[*]})"
+    return 1
+}
+
+do_restart() {
+    do_validate || return 1
+    local backup_cfg=""
+    if [[ -f "$VEC_CFG" ]]; then
+        mkdir -p "$VEC_CFG_DIR"
+        backup_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.backup.XXXXXX.yaml")"
+        (
+            umask 077
+            cp -p "$VEC_CFG" "$backup_cfg"
+            chmod 600 "$backup_cfg"
+        )
+    fi
+
+    if ! do_stop; then
+        [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
+        return 1
+    fi
+
+    if do_start; then
+        [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
+        return 0
+    fi
+
+    # 新配置启动失败且当前无存活进程时，自动恢复备份配置并尝试拉起旧配置
+    if [[ -n "$backup_cfg" && -f "$backup_cfg" ]]; then
+        local -a running_after_fail=()
+        mapfile -t running_after_fail < <(list_vector_pids)
+        if [[ ${#running_after_fail[@]} -eq 0 ]]; then
+            log_warn "新配置启动失败，正在回滚至上一个可用配置并尝试恢复 Vector..."
+            chmod 600 "$backup_cfg"
+            mv -f "$backup_cfg" "$VEC_CFG"
+            if start_vector_with_existing_config; then
+                log_warn "已回滚并恢复旧配置运行，但本次 restart 仍返回失败以提醒排查新配置"
+            else
+                log_error "回滚旧配置后启动仍失败，请检查 ${VEC_LOG_FILE}"
+            fi
+        else
+            log_warn "Vector 进程仍在后台运行 (PIDs: ${running_after_fail[*]})，保留原备份配置供人工核对，清理临时文件"
+            rm -f "$backup_cfg"
+        fi
+    fi
     return 1
 }
 
 do_status() {
     local pid=""
-    if pid="$(get_vector_pid)"; then
+    local pid_rc=0
+    pid="$(get_vector_pid)" || pid_rc=$?
+    if [[ "$pid_rc" -eq 0 && -n "$pid" ]]; then
         log_info "Vector RUNNING (PID: ${pid}, Sink: ${VLOGS_URL})"
         return 0
+    fi
+    if [[ "$pid_rc" -eq 2 ]]; then
+        return 2
     fi
     log_info "Vector STOPPED (Home: ${VEC_HOME})"
     return 1
@@ -367,7 +491,7 @@ do_health() {
 case "$ACTION" in
     start)    do_start ;;
     stop)     do_stop ;;
-    restart)  do_validate && do_stop && do_start ;;
+    restart)  do_restart ;;
     status)   do_status ;;
     health)   do_health ;;
     validate) do_validate ;;
