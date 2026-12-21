@@ -54,6 +54,8 @@ BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
 VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( [[ "${IS_PRODUCTION:-0}" == "1" ]] && echo disk || echo memory )}"
 VEC_BUFFER_WHEN_FULL="${VECTOR_BUFFER_WHEN_FULL:-drop_newest}"
 VEC_LOG_LEVEL="${VECTOR_LOG_LEVEL:-warn}"
+VEC_API_ENABLED="${VECTOR_API_ENABLED:-true}"
+VEC_API_ADDRESS="${VECTOR_API_ADDRESS:-127.0.0.1:8686}"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     VEC_BUFFER_MAX_SIZE="${VECTOR_BUFFER_MAX_SIZE:-536870912}"
     if [[ "$VEC_BUFFER_MAX_SIZE" -lt 268435488 ]]; then
@@ -73,6 +75,9 @@ yaml_escape() {
 }
 
 rotate_daemon_log() {
+    if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
+        return 0
+    fi
     local max_bytes="${1:-52428800}"
     if [[ -f "$VEC_LOG_FILE" ]]; then
         local size
@@ -94,6 +99,8 @@ render_config() {
         umask 077
         sed \
             -e "s|__VECTOR_DATA_DIR__|${VEC_DATA}|g" \
+            -e "s|__VECTOR_API_ENABLED__|${VEC_API_ENABLED}|g" \
+            -e "s|__VECTOR_API_ADDRESS__|${VEC_API_ADDRESS}|g" \
             -e "s|__GAME_LOG_GLOB__|${GAME_LOG_GLOB}|g" \
             -e "s|__GAME_ARCHIVE_LOG_GLOB__|${GAME_ARCHIVE_LOG_GLOB}|g" \
             -e "s|__VECTOR_APP_IGNORE_OLDER_SECS__|${APP_IGNORE_OLDER_SECS}|g" \
@@ -216,15 +223,23 @@ do_status() {
     return 1
 }
 
+curl_sink_health() {
+    if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
+        local esc_cred
+        esc_cred="$(yaml_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
+        printf 'user = "%s"\n' "$esc_cred" | curl -sf -K - "${VLOGS_URL}/health" >/dev/null 2>&1
+    elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
+        local esc_token
+        esc_token="$(yaml_escape "${VICTORIALOGS_AUTH_TOKEN}")"
+        printf 'header = "Authorization: Bearer %s"\n' "$esc_token" | curl -sf -K - "${VLOGS_URL}/health" >/dev/null 2>&1
+    else
+        curl -sf "${VLOGS_URL}/health" >/dev/null 2>&1
+    fi
+}
+
 do_health() {
     do_status
-    local curl_args=(-sf)
-    if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
-        curl_args+=(-u "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")
-    elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
-        curl_args+=(-H "Authorization: Bearer ${VICTORIALOGS_AUTH_TOKEN}")
-    fi
-    if curl "${curl_args[@]}" "${VLOGS_URL}/health" >/dev/null 2>&1; then
+    if curl_sink_health; then
         log_info "VictoriaLogs Sink REACHABLE (${VLOGS_URL}/health)"
         return 0
     fi

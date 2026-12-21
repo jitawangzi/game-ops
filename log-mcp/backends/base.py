@@ -57,6 +57,7 @@ class LogBackend(ABC):
         node_id: str | None = None,
         search_stack: bool = True,
         limit: int = 100,
+        match_mode: str = "auto",
     ) -> dict[str, Any]:
         """根据源码 Logger/类名或关键日志文案反查全服命中日志。"""
 

@@ -31,6 +31,7 @@ PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "game-ops-log-mcp", "version": "1.0.0"}
 _MAX_WINDOW_HOURS = 168  # 最多允许单次查询 7 天窗口，防误查拖慢存储
 _MAX_LIMIT = 500
+_MAX_AGGREGATE_LIMIT = 100
 
 
 def _parse_bool(raw: Any, default: bool) -> bool:
@@ -82,12 +83,12 @@ def _default_window(hours: int = 24) -> tuple[str, str]:
     return start.isoformat().replace("+00:00", "Z"), now.isoformat().replace("+00:00", "Z")
 
 
-def _clamp_limit(raw_limit: Any, default: int = 100) -> int:
+def _clamp_limit(raw_limit: Any, default: int = 100, max_limit: int = _MAX_LIMIT) -> int:
     try:
         val = int(raw_limit) if raw_limit is not None else default
     except (TypeError, ValueError):
         val = default
-    return max(1, min(val, _MAX_LIMIT))
+    return max(1, min(val, max_limit))
 
 
 def _parse_iso_time(raw: str, field_name: str) -> datetime:
@@ -116,7 +117,10 @@ def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple
         raise ValueError(
             f"时间窗超过上限: 当前 {delta.total_seconds() / 3600:.2f}h，最大允许 {_MAX_WINDOW_HOURS}h（7天）"
         )
-    return start, end
+    return (
+        start_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        end_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+    )
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -188,6 +192,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "server_id": {"type": "string", "description": "可选逻辑区服 ID"},
                 "node_id": {"type": "string", "description": "可选物理节点 ID（如 game_test / login_test）"},
                 "search_stack": {"type": "boolean", "description": "keyword 是否同时检索异常堆栈 stack 与异常类名 err_class（默认 true）"},
+                "match_mode": {
+                    "type": "string",
+                    "enum": ["auto", "word", "substring"],
+                    "description": "关键字匹配模式：auto（默认，对中文/非 ASCII 自动启用 RE2 字面量子串匹配，ASCII 走词项索引）、word（词项/短语匹配）、substring（强制子串匹配）",
+                },
                 "limit": {"type": "integer", "description": "返回最大条数（默认 100，上限 500）"},
             },
         },
@@ -203,7 +212,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "env": {"type": "string", "description": "可选环境名"},
                 "node_id": {"type": "string", "description": "可选物理节点 ID"},
                 "server_id": {"type": "string", "description": "可选逻辑区服 ID"},
-                "limit": {"type": "integer", "description": "返回聚合分组上限（默认 30）"},
+                "limit": {"type": "integer", "description": "返回聚合分组上限（默认 30，上限 100）"},
             },
         },
     },
@@ -267,6 +276,9 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
         keyword = str(args.get("keyword") or "").strip() or None
         if not logger_or_class and not keyword:
             raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
+        match_mode = str(args.get("match_mode") or "auto").strip().lower()
+        if match_mode not in ("auto", "word", "substring"):
+            raise ValueError(f"非法 match_mode 参数: {match_mode!r}，允许值为 auto / word / substring")
         start, end = _resolve_time_window(args)
         return backend.search_by_code_anchor(
             logger_or_class=logger_or_class,
@@ -279,6 +291,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             node_id=args.get("node_id"),
             search_stack=_parse_bool(args.get("search_stack"), True),
             limit=_clamp_limit(args.get("limit"), 100),
+            match_mode=match_mode,
         )
     if name == "aggregate_errors":
         start, end = _resolve_time_window(args)
@@ -288,7 +301,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             env=args.get("env"),
             node_id=args.get("node_id"),
             server_id=args.get("server_id"),
-            limit=_clamp_limit(args.get("limit"), 30),
+            limit=_clamp_limit(args.get("limit"), 30, _MAX_AGGREGATE_LIMIT),
         )
     if name == "locate_player_nodes":
         player_id = str(args.get("player_id") or "").strip() or None

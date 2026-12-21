@@ -14,7 +14,7 @@
 1. `log_health`：检查连通性及指定时间窗（默认近 24h）内 `env / service / node_id / log_type` 日志流计数。
 2. `get_player_timeline`：按 `player_id` 或 `account_id`（二选一或同时提供，双 ID 自动关联无 `player_id` 的登录服日志）拉取跨进程（Login/Game/Cross）日志，默认 `order=latest`（取最新 `limit` 条后按时间正序返回并附 `truncated` 标识），可选 `include_bi=true` 混排 BI 流水。
 3. `get_trace_detail`：按 `trace_id` 拉取单次请求的跨服务完整链路日志（附 `truncated` 标识）。
-4. `search_by_code_anchor`：按源码 Logger/类名（子串匹配并自动转义 `$` 等正则特殊字符）或日志关键字反查全服命中记录（默认同时匹配 `_msg` / `stack` / `err_class`，支持独立 `server_id` 与 `node_id` 过滤，附 `truncated` 标识）。
+4. `search_by_code_anchor`：按源码 Logger/类名（子串匹配并自动转义 `$` 等正则特殊字符）或日志关键字反查全服命中记录（支持 `match_mode=auto|word|substring`，默认 `auto` 对中文/非 ASCII 自动启用 RE2 字面量子串匹配、ASCII 走词项索引；默认同时匹配 `_msg` / `stack` / `err_class`，支持独立 `server_id` 与 `node_id` 过滤，附 `truncated` 标识）。
 5. `aggregate_errors`：按 `service / node_id / level / logger / err_class` 聚合 WARN/ERROR，并附带脱敏截断后的 `sample_msg` 与 `sample_trace_id`。
 6. `locate_player_nodes`：按 `player_id` 或 `account_id`（双 ID 自动关联登录服日志）定位在时间窗内活跃过的全部物理节点与逻辑区服。
 

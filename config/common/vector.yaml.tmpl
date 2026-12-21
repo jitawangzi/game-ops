@@ -3,7 +3,9 @@
 data_dir: "__VECTOR_DATA_DIR__"
 
 api:
-  enabled: false
+  enabled: __VECTOR_API_ENABLED__
+  address: "__VECTOR_API_ADDRESS__"
+  playground: false
 
 sources:
   # 1. 游戏服/跨服/登录服统一扁平 JSONL 应用日志（含滚动归档防尾行漏采）

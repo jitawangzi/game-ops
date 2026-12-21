@@ -71,6 +71,11 @@
         <Property name="file_guildbargain">guildbargain</Property>
         <Property name="file_guildbargainpurchase">guildbargainpurchase</Property>
         <Property name="file_guilddonate">guilddonate</Property>
+        <Property name="file_patrolmountainend">patrolmountainend</Property>
+        <Property name="file_guilddisband">guilddisband</Property>
+        <Property name="file_guildexit">guildexit</Property>
+        <Property name="file_guildshop">guildshop</Property>
+        <Property name="file_guildquest">guildquest</Property>
 
         <!-- *********************** 其他 ************************* -->
     </Properties>
@@ -283,6 +288,21 @@
         </Logger>
         <Logger name="guilddonate" level="info" includeLocation="false" additivity="false">
             <AppenderRef ref="guilddonate"/>
+        </Logger>
+        <Logger name="patrolmountainend" level="info" includeLocation="false" additivity="false">
+            <AppenderRef ref="patrolmountainend"/>
+        </Logger>
+        <Logger name="guilddisband" level="info" includeLocation="false" additivity="false">
+            <AppenderRef ref="guilddisband"/>
+        </Logger>
+        <Logger name="guildexit" level="info" includeLocation="false" additivity="false">
+            <AppenderRef ref="guildexit"/>
+        </Logger>
+        <Logger name="guildshop" level="info" includeLocation="false" additivity="false">
+            <AppenderRef ref="guildshop"/>
+        </Logger>
+        <Logger name="guildquest" level="info" includeLocation="false" additivity="false">
+            <AppenderRef ref="guildquest"/>
         </Logger>
 
         <!--  已处理的日志  ============================================================== end -->
@@ -899,6 +919,56 @@
         <RollingRandomAccessFile name="guilddonate"
                                  immediateFlush="true"
                                  filePattern="${path_cy_game}/${file_guilddonate}.log.${date_suffix}">
+            <PatternLayout charset="UTF-8" pattern="%m%n"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy modulate="true" interval="1"/>
+                <OnStartupTriggeringPolicy/>
+                <CronTriggeringPolicy schedule="0 * * * * ?" evaluateOnStartup="true"/>
+            </Policies>
+        </RollingRandomAccessFile>
+        <RollingRandomAccessFile name="patrolmountainend"
+                                 immediateFlush="true"
+                                 filePattern="${path_cy_game}/${file_patrolmountainend}.log.${date_suffix}">
+            <PatternLayout charset="UTF-8" pattern="%m%n"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy modulate="true" interval="1"/>
+                <OnStartupTriggeringPolicy/>
+                <CronTriggeringPolicy schedule="0 * * * * ?" evaluateOnStartup="true"/>
+            </Policies>
+        </RollingRandomAccessFile>
+        <RollingRandomAccessFile name="guilddisband"
+                                 immediateFlush="true"
+                                 filePattern="${path_cy_game}/${file_guilddisband}.log.${date_suffix}">
+            <PatternLayout charset="UTF-8" pattern="%m%n"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy modulate="true" interval="1"/>
+                <OnStartupTriggeringPolicy/>
+                <CronTriggeringPolicy schedule="0 * * * * ?" evaluateOnStartup="true"/>
+            </Policies>
+        </RollingRandomAccessFile>
+        <RollingRandomAccessFile name="guildexit"
+                                 immediateFlush="true"
+                                 filePattern="${path_cy_game}/${file_guildexit}.log.${date_suffix}">
+            <PatternLayout charset="UTF-8" pattern="%m%n"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy modulate="true" interval="1"/>
+                <OnStartupTriggeringPolicy/>
+                <CronTriggeringPolicy schedule="0 * * * * ?" evaluateOnStartup="true"/>
+            </Policies>
+        </RollingRandomAccessFile>
+        <RollingRandomAccessFile name="guildshop"
+                                 immediateFlush="true"
+                                 filePattern="${path_cy_game}/${file_guildshop}.log.${date_suffix}">
+            <PatternLayout charset="UTF-8" pattern="%m%n"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy modulate="true" interval="1"/>
+                <OnStartupTriggeringPolicy/>
+                <CronTriggeringPolicy schedule="0 * * * * ?" evaluateOnStartup="true"/>
+            </Policies>
+        </RollingRandomAccessFile>
+        <RollingRandomAccessFile name="guildquest"
+                                 immediateFlush="true"
+                                 filePattern="${path_cy_game}/${file_guildquest}.log.${date_suffix}">
             <PatternLayout charset="UTF-8" pattern="%m%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy modulate="true" interval="1"/>

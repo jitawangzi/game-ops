@@ -69,6 +69,9 @@ fi
 VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_HEALTH_PORT}/health"
 
 rotate_daemon_log() {
+    if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
+        return 0
+    fi
     local max_bytes="${1:-52428800}"
     if [[ -f "$VLOGS_LOG_FILE" ]]; then
         local size
@@ -81,12 +84,21 @@ rotate_daemon_log() {
     fi
 }
 
+curl_config_escape() {
+    local val="$1"
+    val="${val//\\/\\\\}"
+    val="${val//\"/\\\"}"
+    printf '%s' "$val"
+}
+
 curl_health() {
-    local curl_args=(-sf)
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
-        curl_args+=(-u "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")
+        local esc_cred
+        esc_cred="$(curl_config_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
+        printf 'user = "%s"\n' "$esc_cred" | curl -sf -K - "$VLOGS_HEALTH_URL" >/dev/null 2>&1
+    else
+        curl -sf "$VLOGS_HEALTH_URL" >/dev/null 2>&1
     fi
-    curl "${curl_args[@]}" "$VLOGS_HEALTH_URL" >/dev/null 2>&1
 }
 
 get_vlogs_pid() {

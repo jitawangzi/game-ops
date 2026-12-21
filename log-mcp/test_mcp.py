@@ -309,6 +309,41 @@ class LogMcpTest(unittest.TestCase):
             _MockVictoriaLogsHandler.last_requests[-1]["query"],
         )
 
+        # 验证中文 keyword 自动走 RE2 字面量子串匹配，支持显式 match_mode，且非法值抛 ValueError
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "补单"})
+        self.assertIn(
+            '(_msg:~"补单" OR stack:~"补单" OR err_class:~"补单")',
+            _MockVictoriaLogsHandler.last_requests[-1]["query"],
+        )
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "补单[失败]", "search_stack": False})
+        self.assertIn(
+            '_msg:~"补单\\\\[失败\\\\]"',
+            _MockVictoriaLogsHandler.last_requests[-1]["query"],
+        )
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "match_mode": "substring", "search_stack": False})
+        self.assertIn('_msg:~"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "补单", "match_mode": "word", "search_stack": False})
+        self.assertIn('_msg:"补单"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "match_mode": "regex"})
+
+        # 验证时间窗统一规范化为 UTC RFC3339 Z 后缀
+        call_tool(
+            self.backend,
+            "get_player_timeline",
+            {
+                "player_id": "10086",
+                "start_time": "2026-12-20T10:00:00",
+                "end_time": "2026-12-20T20:00:00+08:00",
+            },
+        )
+        self.assertEqual(_MockVictoriaLogsHandler.last_requests[-1]["start"], "2026-12-20T10:00:00Z")
+        self.assertEqual(_MockVictoriaLogsHandler.last_requests[-1]["end"], "2026-12-20T12:00:00Z")
+
+        # 验证 aggregate_errors 在 server.py 层即钳制 limit 上限为 100
+        call_tool(self.backend, "aggregate_errors", {"limit": 500})
+        self.assertIn("limit 100", _MockVictoriaLogsHandler.last_requests[-1]["query"])
+
     def test_response_size_guard(self) -> None:
         with mock.patch.object(vl_mod, "_MAX_RESPONSE_BYTES", 32):
             with self.assertRaises(RuntimeError) as ctx:

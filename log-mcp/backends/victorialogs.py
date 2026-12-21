@@ -306,11 +306,15 @@ class VictoriaLogsBackend(LogBackend):
         node_id: str | None = None,
         search_stack: bool = True,
         limit: int = 100,
+        match_mode: str = "auto",
     ) -> dict[str, Any]:
         has_logger = bool(logger_or_class and logger_or_class.strip())
         has_keyword = bool(keyword and keyword.strip())
         if not has_logger and not has_keyword:
             raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
+        effective_mode = (match_mode or "auto").strip().lower()
+        if effective_mode not in ("auto", "word", "substring"):
+            raise ValueError(f"非法 match_mode 参数: {match_mode!r}，允许值为 auto / word / substring")
         safe_limit = max(1, min(limit, 500))
         clauses: list[str] = ['log_type:="app"']
         env_clause = self._env_filter(env)
@@ -319,11 +323,18 @@ class VictoriaLogsBackend(LogBackend):
         if has_logger:
             clauses.append(f"logger:~{quote_logsql(escape_re2_literal(str(logger_or_class).strip()))}")
         if has_keyword:
-            kw = quote_logsql(str(keyword).strip())
-            if search_stack:
-                clauses.append(f"(_msg:{kw} OR stack:{kw} OR err_class:{kw})")
+            kw_raw = str(keyword).strip()
+            use_substring = effective_mode == "substring" or (effective_mode == "auto" and not kw_raw.isascii())
+            if use_substring:
+                op = ":~"
+                kw_expr = quote_logsql(escape_re2_literal(kw_raw))
             else:
-                clauses.append(f"_msg:{kw}")
+                op = ":"
+                kw_expr = quote_logsql(kw_raw)
+            if search_stack:
+                clauses.append(f"(_msg{op}{kw_expr} OR stack{op}{kw_expr} OR err_class{op}{kw_expr})")
+            else:
+                clauses.append(f"_msg{op}{kw_expr}")
         if level and level.strip():
             clauses.append(f"level:={quote_logsql(level.strip().upper())}")
         if server_id and server_id.strip():
