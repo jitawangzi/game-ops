@@ -112,7 +112,8 @@ get_vlogs_pid() {
             fi
         fi
     fi
-    pgrep -f "${VLOGS_BIN} " | head -n 1 || pgrep -x "victoria-logs-prod" | head -n 1 || return 1
+    # Linux /proc/<pid>/comm 截断为 15 字符（victoria-logs-p），pgrep -x "victoria-logs-prod" 无法命中；直接锚定完整二进制路径
+    pgrep -f "^${VLOGS_BIN}([[:space:]]|$)" | head -n 1 || return 1
 }
 
 do_start() {

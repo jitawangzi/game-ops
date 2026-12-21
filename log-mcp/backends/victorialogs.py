@@ -9,13 +9,14 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .base import LogBackend
 
 _SECRET_KV_PATTERN = re.compile(
-    r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}\)\]]+)'
+    r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*(?:[:=]|%3[dD])\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)([^&\s,;"\'\}\)\]]+)'
 )
 _SECRET_BRACKET_PATTERN = re.compile(
     r"(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)([^\]]+)"
@@ -108,6 +109,8 @@ class VictoriaLogsBackend(LogBackend):
             "Accept-Encoding": "gzip",
         }
         if self.auth_header:
+            # 自定义 HTTP Header 须写成 "Header-Name: value"（冒号后带空白），
+            # 以便将无空格的裸 Token（如 "key_id:secret"）安全回落为 Authorization: Bearer。
             if re.match(r"^[A-Za-z0-9-]+:\s+\S", self.auth_header):
                 k, v = self.auth_header.split(":", 1)
                 headers[k.strip()] = v.strip()
@@ -125,8 +128,11 @@ class VictoriaLogsBackend(LogBackend):
             raise RuntimeError(f"VictoriaLogs 响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
         encoding = (resp.headers.get("Content-Encoding") or "").lower()
         if "gzip" in encoding:
-            with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
-                decoded_bytes = gz.read(limit + 1)
+            try:
+                with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
+                    decoded_bytes = gz.read(limit + 1)
+            except (gzip.BadGzipFile, EOFError, OSError, zlib.error) as exc:
+                raise RuntimeError(f"VictoriaLogs gzip 响应解压失败: {exc}") from exc
             if len(decoded_bytes) > limit:
                 raise RuntimeError(f"VictoriaLogs 解压后响应体超过上限 ({limit} bytes)，请缩小时间窗或降低 limit")
             raw_bytes = decoded_bytes

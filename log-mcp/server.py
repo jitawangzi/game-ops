@@ -4,7 +4,7 @@
   LOG_BACKEND      后端类型，默认 victorialogs（后续可扩展 clickhouse/sls/cls/es）
   LOG_BACKEND_URL  后端 HTTP 地址，例如 http://192.168.109.130:9428
   LOG_DEFAULT_ENV  默认环境过滤，例如 test / prod（留空则查询全部环境）
-  LOG_AUTH_HEADER  可选鉴权头，如 "Authorization: Bearer xxx"、"Basic xxx" 或裸 Token
+  LOG_AUTH_HEADER  可选认证头；自定义 Header 须含空格（如 "X-Api-Key: secret"、"Authorization: Bearer xxx"），不含空格的 "key_id:secret" 按裸 Bearer Token 处理
   LOG_AUTH_USER    可选 Basic Auth 用户名（当 LOG_AUTH_HEADER 为空时与 LOG_AUTH_PASS 组合使用）
   LOG_AUTH_PASS    可选 Basic Auth 密码
   LOG_TIMEOUT_SEC  单次 HTTP 查询超时秒数，默认 15

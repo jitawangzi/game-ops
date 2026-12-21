@@ -74,6 +74,14 @@ yaml_escape() {
     printf '%s' "$val"
 }
 
+sed_escape() {
+    local val="$1"
+    val="${val//\\/\\\\}"
+    val="${val//&/\\&}"
+    val="${val//|/\\|}"
+    printf '%s' "$val"
+}
+
 rotate_daemon_log() {
     if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
         return 0
@@ -98,19 +106,19 @@ render_config() {
     (
         umask 077
         sed \
-            -e "s|__VECTOR_DATA_DIR__|${VEC_DATA}|g" \
-            -e "s|__VECTOR_API_ENABLED__|${VEC_API_ENABLED}|g" \
-            -e "s|__VECTOR_API_ADDRESS__|${VEC_API_ADDRESS}|g" \
-            -e "s|__GAME_LOG_GLOB__|${GAME_LOG_GLOB}|g" \
-            -e "s|__GAME_ARCHIVE_LOG_GLOB__|${GAME_ARCHIVE_LOG_GLOB}|g" \
-            -e "s|__VECTOR_APP_IGNORE_OLDER_SECS__|${APP_IGNORE_OLDER_SECS}|g" \
-            -e "s|__VECTOR_TIMEZONE_OFFSET__|${VEC_TZ_OFFSET}|g" \
-            -e "s|__BI_LOG_GLOB__|${BI_LOG_GLOB}|g" \
-            -e "s|__OPS_ENV__|${OPS_ENV}|g" \
-            -e "s|__VICTORIALOGS_URL__|${VLOGS_URL}|g" \
-            -e "s|__VECTOR_BUFFER_TYPE__|${VEC_BUFFER_TYPE}|g" \
-            -e "s|__VECTOR_BUFFER_LIMIT_LINE__|${VEC_BUFFER_LIMIT_LINE}|g" \
-            -e "s|__VECTOR_BUFFER_WHEN_FULL__|${VEC_BUFFER_WHEN_FULL}|g" \
+            -e "s|__VECTOR_DATA_DIR__|$(sed_escape "$VEC_DATA")|g" \
+            -e "s|__VECTOR_API_ENABLED__|$(sed_escape "$VEC_API_ENABLED")|g" \
+            -e "s|__VECTOR_API_ADDRESS__|$(sed_escape "$VEC_API_ADDRESS")|g" \
+            -e "s|__GAME_LOG_GLOB__|$(sed_escape "$GAME_LOG_GLOB")|g" \
+            -e "s|__GAME_ARCHIVE_LOG_GLOB__|$(sed_escape "$GAME_ARCHIVE_LOG_GLOB")|g" \
+            -e "s|__VECTOR_APP_IGNORE_OLDER_SECS__|$(sed_escape "$APP_IGNORE_OLDER_SECS")|g" \
+            -e "s|__VECTOR_TIMEZONE_OFFSET__|$(sed_escape "$VEC_TZ_OFFSET")|g" \
+            -e "s|__BI_LOG_GLOB__|$(sed_escape "$BI_LOG_GLOB")|g" \
+            -e "s|__OPS_ENV__|$(sed_escape "$OPS_ENV")|g" \
+            -e "s|__VICTORIALOGS_URL__|$(sed_escape "$VLOGS_URL")|g" \
+            -e "s|__VECTOR_BUFFER_TYPE__|$(sed_escape "$VEC_BUFFER_TYPE")|g" \
+            -e "s|__VECTOR_BUFFER_LIMIT_LINE__|$(sed_escape "$VEC_BUFFER_LIMIT_LINE")|g" \
+            -e "s|__VECTOR_BUFFER_WHEN_FULL__|$(sed_escape "$VEC_BUFFER_WHEN_FULL")|g" \
             -e "/^__VECTOR_SINK_AUTH_BLOCK__$/d" \
             "$VEC_TMPL" > "$target_cfg"
 
@@ -148,7 +156,7 @@ get_vector_pid() {
             fi
         fi
     fi
-    pgrep -f "${VEC_BIN} --config" | head -n 1 || return 1
+    pgrep -f "^${VEC_BIN} --config" | head -n 1 || return 1
 }
 
 do_validate() {

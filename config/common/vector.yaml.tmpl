@@ -57,7 +57,7 @@ transforms:
       if exists(.msg_name) && .msg_name != null { .msg_name = to_string!(.msg_name) }
       if exists(.msg) && .msg != null {
         msg_str = to_string!(.msg)
-        msg_str = replace(msg_str, r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}\)\]]+', "${1}***")
+        msg_str = replace(msg_str, r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*(?:[:=]|%3[dD])\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}\)\]]+', "${1}***")
         msg_str = replace(msg_str, r'(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)[^\]]+', "${1}***")
         .msg = msg_str
       } else {
@@ -65,7 +65,7 @@ transforms:
       }
       if exists(.stack) && .stack != null {
         stack_str = to_string!(.stack)
-        stack_str = replace(stack_str, r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*[:=]\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}\)\]]+', "${1}***")
+        stack_str = replace(stack_str, r'(?i)("?(?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket|authorization)"?\s*(?:[:=]|%3[dD])\s*"?(?:(?:Bearer|Basic|Digest)\s+)?)[^&\s,;"\x27\}\)\]]+', "${1}***")
         stack_str = replace(stack_str, r'(?i)((?:password|passwd|pwd|token|access_?token|refresh_?token|secret|secret_?key|app_?secret|api_?key|private_?key|paysign|session_?key|passport_?session_?id|session_?id|js_code|jsapi_?ticket|ticket)\[)[^\]]+', "${1}***")
         .stack = stack_str
       }

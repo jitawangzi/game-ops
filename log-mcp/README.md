@@ -25,7 +25,7 @@
 | `LOG_BACKEND` | `victorialogs` | 存储后端类型 |
 | `LOG_BACKEND_URL` | `http://127.0.0.1:9428` | 日志库 HTTP 地址 |
 | `LOG_DEFAULT_ENV` | *(空)* | 默认环境过滤（如 `test` / `prod`） |
-| `LOG_AUTH_HEADER` | *(空)* | 可选认证头，支持 `"Authorization: Bearer xxx"`、`"Basic xxx"`、`"Bearer xxx"` 或裸 Token |
+| `LOG_AUTH_HEADER` | *(空)* | 可选认证头；自定义 Header 须写成带空格的 `"Header-Name: value"`（如 `"X-Api-Key: secret"`、`"Authorization: Bearer xxx"`），也支持 `"Basic xxx"`、`"Bearer xxx"`，不含冒号后空格的字符串（如 `"key_id:secret"`）按裸 Bearer Token 处理 |
 | `LOG_AUTH_USER` | *(空)* | 可选 Basic Auth 用户名（未设置 `LOG_AUTH_HEADER` 时与 `LOG_AUTH_PASS` 自动组合） |
 | `LOG_AUTH_PASS` | *(空)* | 可选 Basic Auth 密码 |
 | `LOG_TIMEOUT_SEC` | `15` | 查询超时时间（秒） |

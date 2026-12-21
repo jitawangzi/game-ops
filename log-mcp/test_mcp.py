@@ -175,6 +175,12 @@ class LogMcpTest(unittest.TestCase):
                          '"privateKey":"***","js_code":"***","ticket":"***","jsapiTicket":"***","accessToken":"***"')
         self.assertEqual(mask_sensitive("User(token=abc123)"), "User(token=***)")
         self.assertEqual(mask_sensitive("Payload[secret=xyz789]"), "Payload[secret=***]")
+        self.assertEqual(mask_sensitive("token%3Dabc123&other=1"), "token%3D***&other=1")
+        self.assertEqual(mask_sensitive("password%3dxyz999"), "password%3d***")
+        self.assertEqual(
+            mask_sensitive("redirect=https%3A%2F%2Fa.b%3Ftoken%3Dsec123%26u%3D1"),
+            "redirect=https%3A%2F%2Fa.b%3Ftoken%3D***",
+        )
         self.assertEqual(escape_re2_literal("VertxThirdPartyConfirmReq$WechatAuthHandler"), r"VertxThirdPartyConfirmReq\$WechatAuthHandler")
         self.assertEqual(escape_re2_literal("Foo[1](bar)"), r"Foo\[1\]\(bar\)")
 
@@ -351,6 +357,20 @@ class LogMcpTest(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 call_tool(self.backend, "get_player_timeline", {"player_id": "10086"})
             self.assertIn("超过上限", str(ctx.exception))
+
+    def test_corrupted_gzip_raises_runtime_error(self) -> None:
+        class _FakeResp:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+                self.headers = {"Content-Encoding": "gzip"}
+
+            def read(self, size: int = -1) -> bytes:
+                return self._payload[:size] if size >= 0 else self._payload
+
+        for payload in (b"not-a-gzip-payload", gzip.compress(b"hello world")[:10]):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.backend._read_bounded_response(_FakeResp(payload))
+            self.assertIn("gzip 响应解压失败", str(ctx.exception))
 
     def test_auth_headers_and_bool_parsing(self) -> None:
         self.assertEqual(
