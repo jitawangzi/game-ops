@@ -246,6 +246,19 @@ wait_for_service_ready() {
     return 1
 }
 
+format_redacted_java_cmd() {
+    local redacted=()
+    local arg
+    for arg in "${JAVA_CMD_ARR[@]}"; do
+        if [[ "$arg" =~ ^(-D[^=]*(Token|Password|Secret|ApiKey)=).+ ]]; then
+            redacted+=("${BASH_REMATCH[1]}***")
+        else
+            redacted+=("$arg")
+        fi
+    done
+    printf '%s' "${redacted[*]}"
+}
+
 do_start() {
     local mode="${1:-background}"
 
@@ -275,7 +288,7 @@ do_start() {
 
     if [[ "$mode" == "foreground" ]]; then
         log_info "前台启动 ${PROCESS_NAME} (${APP_SERVER_ID})，按 Ctrl+C 停止..."
-        log_debug "执行命令: ${JAVA_CMD_ARR[*]}"
+        log_debug "执行命令: $(format_redacted_java_cmd)"
         exec "${JAVA_CMD_ARR[@]}"
     fi
 
@@ -285,7 +298,7 @@ do_start() {
     fi
 
     log_info "后台启动 ${PROCESS_NAME} (${APP_SERVER_ID}, env=${OPS_ENV}, mode=${SERVER_RUN_MODE})..."
-    log_debug "执行命令: ${JAVA_CMD_ARR[*]}"
+    log_debug "执行命令: $(format_redacted_java_cmd)"
 
     nohup "${JAVA_CMD_ARR[@]}" >> "$STDOUT_LOG" 2>&1 < /dev/null &
     local pid=$!
@@ -408,7 +421,9 @@ run_single_service() {
     unset SERVER_NAME PROCESS_NAME MAIN_CLASS APOLLO_APP_ID APP_SERVER_ID \
           SERVER_PORT GM_HTTP_PORT JDWP_PORT JMX_PORT PACKAGE_NAME CLEAN_DIRS \
           GAME_DIR BACKUP_DIR PACKAGE_DIR SQL_DIR SERVICE_LOG_DIR PID_FILE STDOUT_LOG LOCK_FILE \
-          SERVICE_JAVA_OPTS SERVICE_DB_NAME SERVICE_DB_HOST SERVICE_DB_PORT
+          SERVICE_JAVA_OPTS SERVICE_DB_NAME SERVICE_DB_HOST SERVICE_DB_PORT \
+          STARTUP_LOG_MARKER SERVER_STDOUT_LOG APP_CLASSPATH STARTUP_TIMEOUT_SEC SHUTDOWN_TIMEOUT_SEC \
+          GM_HTTP_OPS_TOKEN STRUCTURED_LOG_LEVEL
 
     load_ops_config "$svc" "$env_name"
 
@@ -467,7 +482,7 @@ main() {
         local failed=0
         local svc
         for svc in "${order[@]}"; do
-            if ! run_single_service "$svc" "$action" "$env_name" "$force" "$lines" "$follow"; then
+            if ! ( run_single_service "$svc" "$action" "$env_name" "$force" "$lines" "$follow" ); then
                 if [[ "$action" != "status" ]]; then
                     failed=1
                 fi

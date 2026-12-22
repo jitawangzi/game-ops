@@ -1094,6 +1094,106 @@ class LogMcpTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             self.assertNotIn("Traceback", proc.stderr)
 
+    def test_round16_redaction_and_backend_hardening(self) -> None:
+        """回归测试：第16轮 Set-Cookie Expires、中文紧邻密钥、转义尾反斜杠、PGP/config[token]、Token/ApiKey、标量校验与通信异常脱敏。"""
+        import http.client
+        from server import _parse_default_tz
+
+        # 1. Set-Cookie Expires HTTP-date 不再截断后续 cookie，同时保持 HttpOnly 尾部不变
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc123; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/; tok2=REAL_SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc123; Expires=Wed, 21 Oct 2015 07:28:00 GMT; HttpOnly"),
+            "Set-Cookie: ***; HttpOnly",
+        )
+
+        # 2. 中文紧邻 Bearer/JWT/session 不绕过，相邻 JWT 不吞分隔符，签名尾连字符正常脱敏
+        self.assertEqual(
+            mask_sensitive(
+                "令牌Bearer abcdef1234567890 "
+                "用户eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c,"
+                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI4NzY1NDMyMSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5- "
+                "日志passport_session_12345678 会话session:abcdef1234"
+            ),
+            "令牌Bearer *** 用户***,*** 日志passport_session_*** 会话session:***",
+        )
+
+        # 3. 转义 JSON 值尾反斜杠不再吞掉闭合分隔符（双引号/单引号对称）
+        self.assertEqual(
+            mask_sensitive(r'{\"password\":\"foo\\\\\",\"token\":\"SECRET_TOK\"}'),
+            r'{\"password\":\"***\",\"token\":\"***\"}',
+        )
+        self.assertEqual(
+            mask_sensitive(r"{\'password\':\'foo\\\\\',\'token\':\'SECRET_TOK\'}"),
+            r"{\'password\':\'***\',\'token\':\'***\'}",
+        )
+
+        # 4. config[token]=... 与 PGP 私钥块脱敏
+        self.assertEqual(
+            mask_sensitive('config[token]=mysecret123&ok=1 config%5Btoken%5D=mysecret123&ok=1 config["token"]="mysecret123"'),
+            'config[token]=***&ok=1 config%5Btoken%5D=***&ok=1 config["token"]="***"',
+        )
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBG...\n-----END PGP PRIVATE KEY BLOCK-----"),
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----***-----END PGP PRIVATE KEY BLOCK-----",
+        )
+
+        # 5. 转义反斜杠 ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive(r'{\"password\":\"' + ("\\" * 4000))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        # 6. _headers 裸 Token / ApiKey 方案不再误拼 Bearer
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Token mytok123")._headers()["Authorization"],
+            "Token mytok123",
+        )
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="ApiKey mykey123")._headers()["Authorization"],
+            "ApiKey mykey123",
+        )
+
+        # 7. _TZ_OFFSET_PATTERN 拒绝非 ASCII 数字
+        with self.assertRaises(ValueError):
+            _parse_default_tz("+\u0660\u0668:\u0660\u0660")
+
+        # 8. 后端方法直接调用时的标量类型与空 trace_id 校验
+        with self.assertRaises(ValueError):
+            self.backend.get_player_timeline(player_id=True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.backend.locate_player_nodes(account_id=["acc_1"])  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.backend.get_trace_detail("   ")
+        with self.assertRaises(ValueError):
+            self.backend.get_trace_detail(["tr_1"])  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.backend.search_by_code_anchor(logger_or_class=True, keyword=None, start_time="2026-01-01T00:00:00Z", end_time="2026-01-01T01:00:00Z")  # type: ignore[arg-type]
+
+        # 9. _http_get 对 TimeoutError 与 HTTPException 统一脱敏包装为 RuntimeError
+        class _FakeTimeoutOpener:
+            def open(self, req, timeout=None):  # noqa: ANN001, ANN202
+                raise TimeoutError("read timed out token=secret_timeout_123")
+
+        class _FakeHttpErrOpener:
+            def open(self, req, timeout=None):  # noqa: ANN001, ANN202
+                raise http.client.IncompleteRead(b"password=secret_incomplete_456")
+
+        b_to = VictoriaLogsBackend("http://127.0.0.1:9428")
+        b_to._opener = _FakeTimeoutOpener()
+        with self.assertRaises(RuntimeError) as to_ctx:
+            b_to._http_get("/health")
+        self.assertIn("请求超时", str(to_ctx.exception))
+        self.assertNotIn("secret_timeout_123", str(to_ctx.exception))
+
+        b_he = VictoriaLogsBackend("http://127.0.0.1:9428")
+        b_he._opener = _FakeHttpErrOpener()
+        with self.assertRaises(RuntimeError) as he_ctx:
+            b_he._http_get("/health")
+        self.assertIn("通信异常", str(he_ctx.exception))
+        self.assertNotIn("secret_incomplete_456", str(he_ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

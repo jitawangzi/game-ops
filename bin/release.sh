@@ -156,10 +156,15 @@ main() {
 
     # 5. 清理旧文件并解压新包
     log_info "[Step 3/5] 清理旧代码并解压 ${pkg_path} -> ${GAME_DIR} ..."
+    local clean_dirs=()
+    read -r -a clean_dirs <<< "${CLEAN_DIRS:-cn mapping xml}"
     local dir_name
-    for dir_name in ${CLEAN_DIRS:-cn mapping xml}; do
-        # 安全护栏：严禁出现绝对路径或上级目录穿越
-        [[ "$dir_name" == /* || "$dir_name" == *..* ]] && die "非法 CLEAN_DIRS 项: ${dir_name}"
+    for dir_name in "${clean_dirs[@]}"; do
+        # 安全护栏：仅允许相对子路径（白名单字符，禁止绝对路径、. / .. 段与通配符）
+        if [[ ! "$dir_name" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] \
+            || [[ "$dir_name" == "." || "$dir_name" == ".." || "$dir_name" == */. || "$dir_name" == ./* || "$dir_name" == */./* || "$dir_name" == */.. || "$dir_name" == ../* || "$dir_name" == */../* ]]; then
+            die "非法 CLEAN_DIRS 项: ${dir_name}"
+        fi
         rm -rf "${GAME_DIR:?}/${dir_name}"
     done
 

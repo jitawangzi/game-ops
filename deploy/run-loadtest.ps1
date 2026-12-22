@@ -487,7 +487,7 @@ if ($effectiveRunnerMode -eq 'remote') {
         "set -euo pipefail;",
         "cd '$remoteLoadGenRunDir';",
         "ulimit -n 65535 2>/dev/null || true;",
-        "nohup '$($loadGenProfile.JavaHome)/bin/java' --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Djdk.xml.elementAttributeLimit=0 -Djdk.xml.entityExpansionLimit=0 -Djdk.xml.totalEntitySizeLimit=0 -Dlog4j.configurationFile='$remoteLoadGenRunDir/config/log4j2.xml' -DpressureDev=true -Dpressure.warmupSeconds=$WarmupSeconds -Dpressure.seed=$Seed -Dpressure.sendInterval=$SendIntervalMs -Dfile.encoding=UTF-8 -Xmx$($loadGenProfile.MaxHeapMb)m -cp '$remoteCp' cn.game.simulation.client.ServerTestContext > '$remoteLoadGenRunDir/client-stdout.log' 2> '$remoteLoadGenRunDir/client-stderr.log' < /dev/null &",
+        "nohup '$($loadGenProfile.JavaHome)/bin/java' --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Djdk.xml.elementAttributeLimit=10000 -Dlog4j.configurationFile='$remoteLoadGenRunDir/config/log4j2.xml' -DpressureDev=true -Dpressure.warmupSeconds=$WarmupSeconds -Dpressure.seed=$Seed -Dpressure.sendInterval=$SendIntervalMs -Dfile.encoding=UTF-8 -Xmx$($loadGenProfile.MaxHeapMb)m -cp '$remoteCp' cn.game.simulation.client.ServerTestContext > '$remoteLoadGenRunDir/client-stdout.log' 2> '$remoteLoadGenRunDir/client-stderr.log' < /dev/null &",
         "echo `$! > '$remoteLoadGenRunDir/client.pid';",
         "cat '$remoteLoadGenRunDir/client.pid'"
     ) -join ' '
@@ -532,7 +532,7 @@ if ($effectiveRunnerMode -eq 'remote') {
             Start-Sleep -Seconds 3
         }
     } finally {
-        Invoke-RemoteSsh -Profile $loadGenProfile -Command "if [ -f '$remoteLoadGenRunDir/client.pid' ]; then p=`$(cat '$remoteLoadGenRunDir/client.pid'); kill -KILL `"`$p`" 2>/dev/null || true; fi" -AllowFailure
+        Invoke-RemoteSsh -Profile $loadGenProfile -Command "if [ -f '$remoteLoadGenRunDir/client.pid' ]; then p=`$(cat '$remoteLoadGenRunDir/client.pid'); [ -n `$p ] && kill -KILL `$p 2>/dev/null || true; fi" -AllowFailure
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stdout.log" -LocalPath $clientStdout -AllowFailure
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stderr.log" -LocalPath $clientStderr -AllowFailure
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/statistics/*" -LocalPath $statsDir -AllowFailure
@@ -560,9 +560,7 @@ if ($effectiveRunnerMode -eq 'remote') {
     $javaArgs = @(
         '--add-opens', 'java.base/java.lang=ALL-UNNAMED',
         '--add-opens', 'java.base/java.util=ALL-UNNAMED',
-        '-Djdk.xml.elementAttributeLimit=0',
-        '-Djdk.xml.entityExpansionLimit=0',
-        '-Djdk.xml.totalEntitySizeLimit=0',
+        '-Djdk.xml.elementAttributeLimit=10000',
         "-Dlog4j.configurationFile=$(Join-Path $cfgDir 'log4j2.xml')",
         '-DpressureDev=true',
         "-Dpressure.warmupSeconds=$WarmupSeconds",

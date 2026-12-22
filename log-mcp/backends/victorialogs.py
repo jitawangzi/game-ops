@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import http.client
 import io
 import json
 import re
@@ -23,6 +24,7 @@ _SECRET_KEY_NAMES = (
     r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt|credential|authorization|(?:set[-_]?)?cookie"
 )
 _SECRET_KEY_INDEX = r"(?:(?:\[|%(?:25)?5[bB])[A-Za-z0-9_.-]{0,32}(?:\]|%(?:25)?5[dD]))?"
+_SECRET_KEY_WRAP_CLOSE = r"(?:\]|%(?:25)?5[dD])?"
 _SECRET_SEP = r"(?:[ \t]|%(?:25)?20)*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?20)*"
 _SECRET_AUTH_SCHEME = (
     r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
@@ -30,48 +32,52 @@ _SECRET_AUTH_SCHEME = (
 )
 _SECRET_UNQUOTED_VAL = r'''(?:[^&\s,;"'\\\}\)\]%]|\\[^"'\\\s&,;\}\)\]\r\n]|%[^2\s&]|%2[^256\s&]|%25[^2\s&]|%252[^26\s&])+'''
 _SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
+_SECRET_COOKIE_EXPIRES = (
+    r"Expires=(?:[A-Za-z]{3,9},[ \t]{1,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
+    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{1,2}(?:GMT|UTC)"
+)
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
-    r"(?s)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----|$)"
+    r"(?s)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
     r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}://[^/\s:@"'\\]{0,64}:)[^/?#\s"'\\]+(@)'''
 )
 _SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_SEP}\\{{2,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^"\\\r\n])+'''
+    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^"\\\r\n])+'''
 )
 _SECRET_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])+'''
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
 )
 _SECRET_DOUBLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_SEP}\\{{2,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^'\\\r\n])+'''
+    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^'\\\r\n])+'''
 )
 _SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}\\'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])+'''
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
 )
 _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_COOKIE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+="(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,3}}[A-Za-z0-9_.-]+={_SECRET_COOKIE_VAL})*'''
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+="(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,3}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+={_SECRET_COOKIE_VAL}))*'''
 )
 _SECRET_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?22)?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?22)?{_SECRET_SEP}(?:%(?:25)?22)?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
+    rf'''(?i)((?:\\?["']|%(?:25)?22)?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?22)?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:%(?:25)?22)?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
 )
 _SECRET_BRACKET_PATTERN = re.compile(
     rf"(?i)((?:{_SECRET_KEY_NAMES})\[)(?:[^\]\\\r\n]|\\[^\r\n])+"
 )
 _SECRET_JWT_PATTERN = re.compile(
-    r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
+    r"(^|[^A-Za-z0-9_])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
 )
 _SECRET_BARE_BEARER_PATTERN = re.compile(
-    r"(?i)\b(Bearer(?:[ \t]+|%(?:25)?20))[A-Za-z0-9._~+/=-]{12,}"
+    r"(?i)((?:^|[^A-Za-z0-9_])Bearer(?:[ \t]+|%(?:25)?20))[A-Za-z0-9._~+/=-]{12,}"
 )
 _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
-    r"(?i)\b(passport[_:]?session[_:]|session:)[A-Za-z0-9._-]{8,}"
+    r"(?i)((?:^|[^A-Za-z0-9_])(?:passport[_:]?session[_:]|session:))[A-Za-z0-9._-]{8,}"
 )
 
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
@@ -86,7 +92,7 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_MULTI_COOKIE_PATTERN, r"\1***", "${1}***"),
     (_SECRET_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_BRACKET_PATTERN, r"\1***", "${1}***"),
-    (_SECRET_JWT_PATTERN, "***", "***"),
+    (_SECRET_JWT_PATTERN, r"\1***", "${1}***"),
     (_SECRET_BARE_BEARER_PATTERN, r"\1***", "${1}***"),
     (_SECRET_BARE_SESSION_KEY_PATTERN, r"\1***", "${1}***"),
 )
@@ -247,7 +253,7 @@ class VictoriaLogsBackend(LogBackend):
             elif re.match(r"^(?i:Authorization):\s*(?i:Bearer|Basic|Digest|Token|ApiKey)\s+\S", self.auth_header):
                 _, v = self.auth_header.split(":", 1)
                 headers["Authorization"] = v.strip()
-            elif re.match(r"^(?i:Bearer|Basic|Digest)\s+\S", self.auth_header):
+            elif re.match(r"^(?i:Bearer|Basic|Digest|Token|ApiKey)\s+\S", self.auth_header):
                 headers["Authorization"] = self.auth_header
             else:
                 headers["Authorization"] = f"Bearer {self.auth_header}"
@@ -323,7 +329,7 @@ class VictoriaLogsBackend(LogBackend):
                     decoded_chunks.append(tail)
                 if not decomp.eof:
                     raise EOFError("truncated gzip stream")
-        except RuntimeError:
+        except (RuntimeError, TimeoutError):
             raise
         except (gzip.BadGzipFile, EOFError, OSError, zlib.error) as exc:
             raise RuntimeError(f"VictoriaLogs gzip 响应解压失败: {exc}") from exc
@@ -359,6 +365,12 @@ class VictoriaLogsBackend(LogBackend):
         except urllib.error.URLError as exc:
             safe_reason = mask_sensitive(str(exc.reason))
             raise RuntimeError(f"VictoriaLogs 连接失败 ({self._display_url}): {safe_reason}") from exc
+        except TimeoutError as exc:
+            safe_reason = mask_sensitive(str(exc)) or f"超过 {self.timeout_sec}s"
+            raise RuntimeError(f"VictoriaLogs 请求超时 ({self._display_url}): {safe_reason}") from exc
+        except (http.client.HTTPException, OSError) as exc:
+            safe_reason = mask_sensitive(str(exc))
+            raise RuntimeError(f"VictoriaLogs 通信异常 ({self._display_url}): {safe_reason}") from exc
 
     def _query_ndjson(
         self,
@@ -400,7 +412,7 @@ class VictoriaLogsBackend(LogBackend):
     def _norm_opt_str(self, value: Any, field_name: str) -> str | None:
         if value is None:
             return None
-        if isinstance(value, (bool, list, dict)):
+        if isinstance(value, (bool, float, list, dict)):
             raise ValueError(f"非法 {field_name} 参数: 必须为标量字符串，收到 {type(value).__name__}")
         text = str(value).strip()
         return text or None
@@ -461,8 +473,8 @@ class VictoriaLogsBackend(LogBackend):
         account_id: str | None = None,
         order: str = "latest",
     ) -> dict[str, Any]:
-        norm_player = str(player_id).strip() if player_id is not None and str(player_id).strip() else None
-        norm_account = str(account_id).strip() if account_id is not None and str(account_id).strip() else None
+        norm_player = self._norm_opt_str(player_id, "player_id")
+        norm_account = self._norm_opt_str(account_id, "account_id")
         if not norm_player and not norm_account:
             raise ValueError("get_player_timeline 至少需要提供 player_id 或 account_id 之一")
         effective_order = (order or "latest").strip().lower()
@@ -519,8 +531,11 @@ class VictoriaLogsBackend(LogBackend):
         env: str | None = None,
         limit: int = 200,
     ) -> dict[str, Any]:
+        norm_trace = self._norm_opt_str(trace_id, "trace_id")
+        if not norm_trace:
+            raise ValueError("get_trace_detail 必须提供非空的 trace_id")
         safe_limit = max(1, min(limit, 500))
-        clauses = [f"trace_id:={quote_logsql(trace_id.strip())}"]
+        clauses = [f"trace_id:={quote_logsql(norm_trace)}"]
         env_clause = self._env_filter(env)
         if env_clause:
             clauses.append(env_clause)
@@ -532,7 +547,7 @@ class VictoriaLogsBackend(LogBackend):
         entries = [_normalize_entry(r) for r in raw_rows]
         return {
             "query": query,
-            "trace_id": trace_id.strip(),
+            "trace_id": norm_trace,
             "count": len(entries),
             "truncated": truncated,
             "entries": entries,
@@ -552,8 +567,12 @@ class VictoriaLogsBackend(LogBackend):
         limit: int = 100,
         match_mode: str = "auto",
     ) -> dict[str, Any]:
-        has_logger = bool(logger_or_class and logger_or_class.strip())
-        has_keyword = bool(keyword and keyword.strip())
+        norm_logger = self._norm_opt_str(logger_or_class, "logger_or_class")
+        norm_keyword = self._norm_opt_str(keyword, "keyword")
+        has_logger = bool(norm_logger)
+        has_keyword = bool(norm_keyword)
+        logger_or_class = norm_logger
+        keyword = norm_keyword
         if not has_logger and not has_keyword:
             raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
         effective_mode = (match_mode or "auto").strip().lower()
@@ -660,8 +679,8 @@ class VictoriaLogsBackend(LogBackend):
         env: str | None = None,
         account_id: str | None = None,
     ) -> dict[str, Any]:
-        norm_player = str(player_id).strip() if player_id is not None and str(player_id).strip() else None
-        norm_account = str(account_id).strip() if account_id is not None and str(account_id).strip() else None
+        norm_player = self._norm_opt_str(player_id, "player_id")
+        norm_account = self._norm_opt_str(account_id, "account_id")
         if not norm_player and not norm_account:
             raise ValueError("locate_player_nodes 至少需要提供 player_id 或 account_id 之一")
         clauses: list[str] = [self._identity_clause(norm_player, norm_account)]

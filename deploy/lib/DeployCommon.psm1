@@ -494,6 +494,18 @@ function Build-SshTransportArgs {
     return [string[]]$argsList
 }
 
+function ConvertTo-NativeSshArg {
+    param([Parameter(Mandatory)][string]$Value)
+    # Windows PowerShell 5.1 与 PS 7 Legacy 模式在调用原生 ssh.exe 时会剥离未转义的字面量双引号
+    $isLegacyPassing = ($PSVersionTable.PSVersion.Major -lt 7) -or (
+        (Test-Path Variable:PSNativeCommandArgumentPassing) -and ([string]$PSNativeCommandArgumentPassing -eq 'Legacy')
+    )
+    if ($isLegacyPassing -and $Value.Contains('"')) {
+        return [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    }
+    return $Value
+}
+
 function Invoke-RemoteSsh {
     param(
         [Parameter(Mandatory)][hashtable]$Profile,
@@ -504,13 +516,14 @@ function Invoke-RemoteSsh {
     )
     $target = Get-SshTarget -Profile $Profile
     $sshArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'ssh' -Interactive:$Interactive)
-    $sshArgs += @($target, $Command)
 
     if ($DryRun) {
-        Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] ssh $($sshArgs -join ' ')"
+        $dryArgs = @($sshArgs + @($target, $Command))
+        Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] ssh $($dryArgs -join ' ')"
         return
     }
 
+    $sshArgs += @($target, (ConvertTo-NativeSshArg -Value $Command))
     & ssh @sshArgs
     $code = $LASTEXITCODE
     if ($code -ne 0 -and -not $AllowFailure) {
@@ -587,7 +600,7 @@ function Invoke-RemoteSshCapture {
     )
     $target = Get-SshTarget -Profile $Profile
     $sshArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'ssh' -Interactive:$Interactive)
-    $sshArgs += @($target, $Command)
+    $sshArgs += @($target, (ConvertTo-NativeSshArg -Value $Command))
     $output = & ssh @sshArgs 2>&1
     $code = $LASTEXITCODE
     if ($code -ne 0 -and -not $AllowFailure) {
@@ -668,9 +681,10 @@ function Sync-OpsToRemote {
         $qInitScript = ConvertTo-BashSingleQuoted -Value "$remoteOps/bin/init-host.sh"
         $qEnvName = ConvertTo-BashSingleQuoted -Value $envName
 
+        $qTrapRm = ConvertTo-BashSingleQuoted -Value "rm -f $qRemoteTmp"
         $remoteCmd = @(
             "set -euo pipefail",
-            "trap ""rm -f $qRemoteTmp"" EXIT",
+            "trap $qTrapRm EXIT",
             "mkdir -p $qRemoteOps",
             "tar -xzf $qRemoteTmp -C $qRemoteOps",
             "find $qRemoteBin $qRemoteLib -type f -name '*.sh' -exec chmod +x {} +",

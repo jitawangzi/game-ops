@@ -56,6 +56,10 @@ if [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" && -z "${VICTORIALOGS_AUTH_USER:-}" && -
 fi
 assert_no_control_chars "VICTORIALOGS_AUTH_USER" "${VICTORIALOGS_AUTH_USER:-}"
 assert_no_control_chars "VICTORIALOGS_AUTH_PASS" "${VICTORIALOGS_AUTH_PASS:-}"
+assert_no_control_chars "VICTORIALOGS_AUTH_TOKEN" "${VICTORIALOGS_AUTH_TOKEN:-}"
+if [[ "${VICTORIALOGS_AUTH_USER:-}" == *:* ]]; then
+    die "VICTORIALOGS_AUTH_USER 不能包含冒号 ':'（RFC 7617 Basic Auth 限制）"
+fi
 VLOGS_START_TIMEOUT_SEC="${VICTORIALOGS_START_TIMEOUT_SEC:-45}"
 if [[ ! "$VLOGS_START_TIMEOUT_SEC" =~ ^[0-9]+$ || "$VLOGS_START_TIMEOUT_SEC" -lt 1 ]]; then
     die "VICTORIALOGS_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VLOGS_START_TIMEOUT_SEC}"
@@ -89,17 +93,30 @@ if [[ -n "$VLOGS_MEMORY_ALLOWED_PERCENT" ]]; then
     fi
 fi
 
-# 推导本机健康检查 host 与 port：绑定全网卡或通配端口时回落 127.0.0.1，绑定具体内网 IP/端口时直连对应地址
-VLOGS_LISTEN_HOST="${VLOGS_LISTEN%:*}"
-if [[ -z "$VLOGS_LISTEN_HOST" || "$VLOGS_LISTEN_HOST" == "0.0.0.0" || "$VLOGS_LISTEN_HOST" == "[::]" ]]; then
+# 推导本机健康检查 host 与 port：兼容 IPv4、通配端口、带/不带端口 IPv6
+if [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+    VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
+    VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
+elif [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]$ ]]; then
+    VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
+    VLOGS_HEALTH_PORT="${VLOGS_PORT}"
+elif [[ "$VLOGS_LISTEN" =~ ^([^:]*):([0-9]+)$ ]]; then
+    VLOGS_LISTEN_HOST="${BASH_REMATCH[1]}"
+    VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
+elif [[ "$VLOGS_LISTEN" == *:* ]]; then
+    # 裸 IPv6 地址（如 :: 或 ::1）不含端口，包方括号并补默认端口
+    VLOGS_LISTEN_HOST="[${VLOGS_LISTEN}]"
+    VLOGS_HEALTH_PORT="${VLOGS_PORT}"
+else
+    VLOGS_LISTEN_HOST="$VLOGS_LISTEN"
+    VLOGS_HEALTH_PORT="${VLOGS_PORT}"
+fi
+if [[ -z "$VLOGS_LISTEN_HOST" || "$VLOGS_LISTEN_HOST" == "0.0.0.0" ]]; then
     VLOGS_HEALTH_HOST="127.0.0.1"
+elif [[ "$VLOGS_LISTEN_HOST" == "[::]" ]]; then
+    VLOGS_HEALTH_HOST="[::1]"
 else
     VLOGS_HEALTH_HOST="$VLOGS_LISTEN_HOST"
-fi
-if [[ "$VLOGS_LISTEN" == *:* ]]; then
-    VLOGS_HEALTH_PORT="${VLOGS_LISTEN##*:}"
-else
-    VLOGS_HEALTH_PORT="${VLOGS_PORT}"
 fi
 VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_HEALTH_PORT}/health"
 

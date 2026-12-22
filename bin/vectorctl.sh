@@ -57,6 +57,9 @@ fi
 assert_no_control_chars "VICTORIALOGS_AUTH_USER" "${VICTORIALOGS_AUTH_USER:-}"
 assert_no_control_chars "VICTORIALOGS_AUTH_PASS" "${VICTORIALOGS_AUTH_PASS:-}"
 assert_no_control_chars "VICTORIALOGS_AUTH_TOKEN" "${VICTORIALOGS_AUTH_TOKEN:-}"
+if [[ "${VICTORIALOGS_AUTH_USER:-}" == *:* ]]; then
+    die "VICTORIALOGS_AUTH_USER 不能包含冒号 ':'（RFC 7617 Basic Auth 限制）"
+fi
 
 VEC_HOME="${VECTOR_HOME:-/server/vector}"
 VEC_BIN="${VEC_HOME}/bin/vector"
@@ -100,16 +103,28 @@ VEC_START_TIMEOUT_SEC="${VECTOR_START_TIMEOUT_SEC:-15}"
 if [[ ! "$VEC_START_TIMEOUT_SEC" =~ ^[0-9]+$ || "$VEC_START_TIMEOUT_SEC" -lt 1 ]]; then
     die "VECTOR_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VEC_START_TIMEOUT_SEC}"
 fi
-VEC_API_HOST="${VEC_API_ADDRESS%:*}"
-if [[ -z "$VEC_API_HOST" || "$VEC_API_HOST" == "0.0.0.0" || "$VEC_API_HOST" == "[::]" ]]; then
+if [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+    VEC_API_HOST="[${BASH_REMATCH[1]}]"
+    VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
+elif [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]$ ]]; then
+    VEC_API_HOST="[${BASH_REMATCH[1]}]"
+    VEC_API_HEALTH_PORT="8686"
+elif [[ "$VEC_API_ADDRESS" =~ ^([^:]*):([0-9]+)$ ]]; then
+    VEC_API_HOST="${BASH_REMATCH[1]}"
+    VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
+elif [[ "$VEC_API_ADDRESS" == *:* ]]; then
+    VEC_API_HOST="[${VEC_API_ADDRESS}]"
+    VEC_API_HEALTH_PORT="8686"
+else
+    VEC_API_HOST="$VEC_API_ADDRESS"
+    VEC_API_HEALTH_PORT="8686"
+fi
+if [[ -z "$VEC_API_HOST" || "$VEC_API_HOST" == "0.0.0.0" ]]; then
     VEC_API_HEALTH_HOST="127.0.0.1"
+elif [[ "$VEC_API_HOST" == "[::]" ]]; then
+    VEC_API_HEALTH_HOST="[::1]"
 else
     VEC_API_HEALTH_HOST="$VEC_API_HOST"
-fi
-if [[ "$VEC_API_ADDRESS" == *:* ]]; then
-    VEC_API_HEALTH_PORT="${VEC_API_ADDRESS##*:}"
-else
-    VEC_API_HEALTH_PORT="8686"
 fi
 VEC_API_HEALTH_URL="http://${VEC_API_HEALTH_HOST}:${VEC_API_HEALTH_PORT}/health"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
@@ -172,13 +187,14 @@ render_config() {
     assert_no_control_chars "VECTOR_BUFFER_LIMIT_LINE" "$VEC_BUFFER_LIMIT_LINE"
     assert_no_control_chars "VECTOR_BUFFER_WHEN_FULL" "$VEC_BUFFER_WHEN_FULL"
     mkdir -p "$VEC_DATA" "$target_dir" "$VEC_LOG_DIR"
-    # 同目录 mktemp + umask 077 写入后原子 mv -f，防止覆盖既有 0644 文件时保留宽松权限或留下半截配置
-    local tmp_stage tmp_out
-    tmp_stage="$(mktemp "${target_dir}/.vector.stage.XXXXXX")"
-    tmp_out="$(mktemp "${target_dir}/.vector.render.XXXXXX")"
+    # 同目录 mktemp + umask 077 写入后原子 mv -f，先在子 Shell 注册 trap 再 mktemp 防止异常泄漏临时文件
     (
-        trap 'rm -f "$tmp_stage" "$tmp_out"' EXIT
+        tmp_stage=""
+        tmp_out=""
+        trap 'rm -f "${tmp_stage:-}" "${tmp_out:-}"' EXIT
         umask 077
+        tmp_stage="$(mktemp "${target_dir}/.vector.stage.XXXXXX")"
+        tmp_out="$(mktemp "${target_dir}/.vector.render.XXXXXX")"
         sed \
             -e "s|__VECTOR_DATA_DIR__|$(sed_escape "$(yaml_escape "$VEC_DATA")")|g" \
             -e "s|__VECTOR_API_ENABLED__|$(sed_escape "$VEC_API_ENABLED")|g" \

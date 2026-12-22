@@ -126,12 +126,23 @@ install_logging_logrotate() {
 
     if [[ -d "/etc/logrotate.d" ]]; then
         if [[ -w "/etc/logrotate.d" ]]; then
-            printf '%s\n' "$rendered" > "$target"
-            chmod 644 "$target"
+            (
+                tmp_lr=""
+                trap 'rm -f "${tmp_lr:-}"' EXIT
+                tmp_lr="$(mktemp "/tmp/game-ops-logging.logrotate.XXXXXX")"
+                printf '%s\n' "$rendered" > "$tmp_lr"
+                chmod 644 "$tmp_lr"
+                install -m 0644 "$tmp_lr" "$target"
+            )
             log_info "已安装 Vector/VictoriaLogs logrotate 配置: ${target}"
         elif has_cmd sudo && sudo -n test -w /etc/logrotate.d 2>/dev/null; then
-            printf '%s\n' "$rendered" | sudo -n tee "$target" >/dev/null
-            sudo -n chmod 644 "$target"
+            (
+                tmp_lr=""
+                trap 'rm -f "${tmp_lr:-}"' EXIT
+                tmp_lr="$(mktemp "/tmp/game-ops-logging.logrotate.XXXXXX")"
+                printf '%s\n' "$rendered" > "$tmp_lr"
+                sudo -n install -m 0644 "$tmp_lr" "$target"
+            )
             log_info "已安装 Vector/VictoriaLogs logrotate 配置: ${target}"
         else
             log_warn "无权写入 ${target}，请以 root 安装以下 logrotate 配置："
@@ -221,7 +232,7 @@ main() {
 
     # 2.5 确保 Apollo 客户端缓存目录 /opt/data 对当前运行用户可写（源码 ApolloLoader 硬编码读取 /opt/data/<appId>/config-cache/）
     if [[ ! -d "/opt/data" || ! -w "/opt/data" ]]; then
-        if has_cmd sudo && sudo -n bash -c "mkdir -p /opt/data && chown -R $(id -un):$(id -gn) /opt/data" 2>/dev/null; then
+        if has_cmd sudo && sudo -n mkdir -p /opt/data 2>/dev/null && sudo -n chown -R "$(id -un):$(id -gn)" /opt/data 2>/dev/null; then
             log_info "已初始化 Apollo 客户端缓存目录 /opt/data (owner=$(id -un):$(id -gn))"
         else
             log_warn "/opt/data 不存在或不可写，请以 root 执行: mkdir -p /opt/data && chown -R $(id -un):$(id -gn) /opt/data"

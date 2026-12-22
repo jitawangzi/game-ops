@@ -234,6 +234,8 @@ try {
     } '非法 -LogFile' 'CLI log-query rejects absolute path'
     $drySubpathLog = (& $tmpDeployScript -Env prod-s1 -Action log-query -LogFile 'system/app.jsonl' -DryRun 6>&1 | Out-String)
     Assert-True ($drySubpathLog -match "-path '\*/system/app\.jsonl'") 'CLI log-query uses -path for relative subdir LogFile'
+    Assert-True ($drySubpathLog -notmatch '\[DRY-RUN\] ssh[^\r\n]*"') 'CLI log-query (tail) remote cmd contains no bare double quotes (PS 5.1 safe)'
+    Assert-True ($dryLog -notmatch '\[DRY-RUN\] ssh[^\r\n]*"') 'CLI log-query (grep) remote cmd contains no bare double quotes (PS 5.1 safe)'
     Pass-Test 'deploy.ps1 CLI end-to-end routing & safety gates'
 
     Write-Host "`nAll $passed deploy-routing tests passed!" -ForegroundColor Green

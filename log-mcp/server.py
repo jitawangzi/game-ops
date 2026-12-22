@@ -36,7 +36,7 @@ _MAX_WINDOW_HOURS = 168  # 最多允许单次查询 7 天窗口，防误查拖�
 _MAX_LIMIT = 500
 _MAX_AGGREGATE_LIMIT = 100
 _MAX_STDIO_LINE_CHARS = 1024 * 1024  # 1 MiB 单行 JSON-RPC 帧保护上限
-_TZ_OFFSET_PATTERN = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
+_TZ_OFFSET_PATTERN = re.compile(r"^([+-])([0-9]{2}):?([0-9]{2})$")
 
 
 def _parse_bool(raw: Any, default: bool) -> bool:
