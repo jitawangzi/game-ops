@@ -28,7 +28,12 @@ LINES=80
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
-        -n|--lines) [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; LINES="$2"; shift 2 ;;
+        -n|--lines)
+            [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
+            [[ "$2" =~ ^[0-9]+$ && "$2" -ge 1 ]] || die "选项 $1 需要正整数参数，收到: $2"
+            LINES="$2"
+            shift 2
+            ;;
         -h|--help)  usage; exit 0 ;;
         *)          die "未知选项: $1" ;;
     esac

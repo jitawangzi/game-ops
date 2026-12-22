@@ -24,7 +24,7 @@ _SECRET_KEY_NAMES = (
     r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
     r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt|credential|authorization|(?:set[-_]?)?cookie"
 )
-_SECRET_KEY_INDEX = r"(?:(?:\[|%(?:25)?5[bB])[A-Za-z0-9_.-]{0,32}(?:\]|%(?:25)?5[dD]))?"
+_SECRET_KEY_INDEX = r'''(?:(?:\[|%(?:25)?5[bB])(?:["']|%(?:25)?2[27])?[A-Za-z0-9_.-]{0,32}(?:["']|%(?:25)?2[27])?(?:\]|%(?:25)?5[dD]))?'''
 _SECRET_KEY_WRAP_CLOSE = r"(?:\]|%(?:25)?5[dD])?"
 _SECRET_SEP = r"(?:[ \t]|%(?:25)?20)*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?20)*"
 _SECRET_AUTH_SCHEME = (
@@ -32,14 +32,15 @@ _SECRET_AUTH_SCHEME = (
     r"(?:[ \t]+|%(?:25)?20))?"
 )
 # 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
-# 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）。
-_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]|\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^256 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^26 \t\r\n\f\x0b&])+'''
+# 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）；
+# 无引号值在 %26 处截断以兼容嵌套二次编码 query 参数分隔，同时在 %22/%27/%2522/%2527 处截断保留编码闭合引号。
+_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]|\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&])+'''
 _SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
 _SECRET_COOKIE_EXPIRES = (
     r"Expires=(?:[A-Za-z]{3,9},[ \t]{1,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
-    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{1,2}(?:GMT|UTC|[+-][0-9]{4})"
+    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{1,2}(?:GMT|UTC|[+-][0-9]{2}:?[0-9]{2})"
 )
-_SECRET_STRUCTURED_AUTH_PAIR = r'''[A-Za-z0-9_.-]+=(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|[^, \t\r\n\f\x0b;"'\\\}\)\]]+)'''
+_SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders[ \t]*=[ \t]*[A-Za-z0-9_;-]+|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|[^, \t\r\n\f\x0b;"'\\\}\)\]]+))'''
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?s)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
@@ -47,8 +48,11 @@ _SECRET_PEM_KEY_PATTERN = re.compile(
 _SECRET_URL_USERINFO_PATTERN = re.compile(
     r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}://[^/ \t\r\n\f\x0b:@"'\\]{0,128}:)[^/?# \t\r\n\f\x0b"'\\]+(@)'''
 )
+_SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
+)
 _SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
+    rf'''(?i)((?:\\\\["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\\\["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
 )
 _SECRET_ESCAPED_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
@@ -56,8 +60,12 @@ _SECRET_ESCAPED_QUOTED_KV_PATTERN = re.compile(
 _SECRET_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
 )
+_SECRET_DEEP_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
+)
 _SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
+    rf"""(?i)((?:\\\\["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\\\["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\\\'"""
+    rf"""{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])+"""
 )
 _SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
@@ -66,13 +74,13 @@ _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_COOKIE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,3}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL})){{0,64}}'''
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,8}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL})){{0,64}}'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:,[ \t]*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
 )
 _SECRET_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?22)?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?22)?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:%(?:25)?22)?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:%(?:25)?2[27])?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
 )
 _SECRET_BRACKET_PATTERN = re.compile(
     rf"(?i)((?:{_SECRET_KEY_NAMES})\[)(?:[^\]\\\r\n]|\\[^\r\n])+"
@@ -90,9 +98,11 @@ _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_PEM_KEY_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_DOUBLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_DEEP_ESCAPED_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
@@ -151,7 +161,7 @@ def _validate_and_split_url(base_url: str) -> tuple[str, str]:
         raise ValueError(f"非法 LOG_BACKEND_URL：端口号越界 ({port})")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("非法 LOG_BACKEND_URL：禁止在 URL 中内联账号密码，请改用 LOG_AUTH_USER / LOG_AUTH_PASS")
-    if parsed.query or parsed.fragment:
+    if parsed.query or parsed.fragment or "?" in raw or "#" in raw:
         raise ValueError("非法 LOG_BACKEND_URL：不允许包含 query 参数或 fragment")
     if ";" in parsed.path or "\\" in parsed.path:
         raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 ';' 或 '\\'")
@@ -161,6 +171,9 @@ def _validate_and_split_url(base_url: str) -> tuple[str, str]:
         if nxt == decoded_path:
             break
         decoded_path = nxt
+    else:
+        if urllib.parse.unquote(decoded_path) != decoded_path:
+            raise ValueError("非法 LOG_BACKEND_URL：路径包含过深嵌套百分号编码")
     if "\\" in decoded_path:
         raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含 '\\'")
     if ".." in decoded_path:

@@ -188,7 +188,12 @@ function Get-DirectoryFingerprint {
         }
     }
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($sb.ToString())
-    $hash = [System.Security.Cryptography.SHA256]::HashData($bytes)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($bytes)
+    } finally {
+        $sha.Dispose()
+    }
     return ([System.BitConverter]::ToString($hash)).Replace('-', '').ToLowerInvariant()
 }
 
@@ -321,7 +326,12 @@ $gitDiffSha256 = 'clean'
 if ($gitDirty) {
     $rawDiff = ((git -C $repo diff HEAD 2>$null) -join "`n")
     $diffBytes = [System.Text.Encoding]::UTF8.GetBytes($rawDiff)
-    $diffHash = [System.Security.Cryptography.SHA256]::HashData($diffBytes)
+    $diffSha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $diffHash = $diffSha.ComputeHash($diffBytes)
+    } finally {
+        $diffSha.Dispose()
+    }
     $gitDiffSha256 = ([System.BitConverter]::ToString($diffHash)).Replace('-', '').ToLowerInvariant()
 }
 $buildFingerprint = "${gitShortHead}+$(if ($gitDiffSha256 -eq 'clean') { 'clean' } else { $gitDiffSha256.Substring(0, 12) })"
@@ -569,7 +579,7 @@ if ($effectiveRunnerMode -eq 'remote') {
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stderr.log" -LocalPath $clientStderr -AllowFailure
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/statistics/*" -LocalPath $statsDir -AllowFailure
         # 自动保留最近 10 次远程运行目录，防止压测机磁盘膨胀
-        Invoke-RemoteSsh -Profile $loadGenProfile -Command "find $qRunsRoot -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +11 | xargs -r -d '\n' rm -rf" -AllowFailure
+        Invoke-RemoteSsh -Profile $loadGenProfile -Command "find $qRunsRoot -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +11 | xargs -r -d '\n' rm -rf --" -AllowFailure
     }
 } else {
     # ================= 4B. Windows 本机发压回退模式 =================

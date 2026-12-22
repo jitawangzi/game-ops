@@ -105,13 +105,26 @@ EOF
     fi
 }
 
+resolve_ops_user() {
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        printf '%s\n' "$SUDO_USER"
+        return 0
+    fi
+    if [[ "$(id -u)" -eq 0 && -n "${RUN_USER:-}" ]] && id "$RUN_USER" >/dev/null 2>&1; then
+        printf '%s\n' "$RUN_USER"
+        return 0
+    fi
+    id -un
+}
+
 install_logging_logrotate() {
     local tmpl="${OPS_ROOT}/config/common/logrotate-logging.conf.tmpl"
     [[ -f "$tmpl" ]] || return 0
 
     local vec_log="${VECTOR_HOME:-/server/vector}/logs/vector.log"
     local vlogs_log="${VICTORIALOGS_HOME:-/server/victorialogs}/logs/victorialogs.log"
-    local ops_user="${SUDO_USER:-$(id -un)}"
+    local ops_user
+    ops_user="$(resolve_ops_user)"
     local ops_group
     ops_group="$(id -gn "$ops_user")"
     local target="/etc/logrotate.d/game-ops-logging"
@@ -239,10 +252,11 @@ main() {
     log_info "标准目录结构已就绪 (${APP_BASE_DIR}, ${PACKAGE_BASE_DIR}, ${BACKUP_BASE_DIR}, ${LOG_BASE_DIR})"
 
     # 2.5 确保 Apollo 客户端缓存目录 /opt/data 对目标业务运行用户可写（源码 ApolloLoader 硬编码读取 /opt/data/<appId>/config-cache/）
-    local target_ops_user="${SUDO_USER:-$(id -un)}"
+    local target_ops_user
+    target_ops_user="$(resolve_ops_user)"
     local target_ops_group
     target_ops_group="$(id -gn "$target_ops_user")"
-    if [[ ! -d "/opt/data" || ! -w "/opt/data" || ( -n "${SUDO_USER:-}" && "$(stat -c '%U' /opt/data 2>/dev/null || true)" != "$target_ops_user" ) ]]; then
+    if [[ ! -d "/opt/data" || ! -w "/opt/data" || ( "$(id -u)" -eq 0 && "$(stat -c '%U' /opt/data 2>/dev/null || true)" != "$target_ops_user" ) ]]; then
         if [[ "$(id -u)" -eq 0 ]]; then
             mkdir -p /opt/data && chown -R "${target_ops_user}:${target_ops_group}" /opt/data
             log_info "已初始化 Apollo 客户端缓存目录 /opt/data (owner=${target_ops_user}:${target_ops_group})"

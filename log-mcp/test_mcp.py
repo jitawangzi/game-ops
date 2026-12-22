@@ -1308,6 +1308,91 @@ class LogMcpTest(unittest.TestCase):
         self.assertNotIn("Traceback", proc.stderr)
         self.assertNotIn("cli_secret_999", proc.stderr)
 
+    def test_round18_redaction_and_validation_hardening(self) -> None:
+        """回归测试：第18轮 AWS4 SignedHeaders 多头、引号下标、%2527、Authorization 空格等号、三重转义边界、Set-Cookie 冒号时区与 URL/Bool/BasicAuth 校验。"""
+        from server import _parse_bool, build_backend
+
+        # 1. AWS4 SignedHeaders 含多个分号头不再泄露 Signature，WECHATPAY2 等号两侧空格完整脱敏
+        self.assertEqual(
+            mask_sensitive(
+                "Authorization: AWS4-HMAC-SHA256 Credential=AKIA123/20261222/us-east-1/s3/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=fe5f80f77d5fa3"
+            ),
+            "Authorization: AWS4-HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: WECHATPAY2-SHA256-RSA2048 mchid = "123456", signature = "sigsecret999"'),
+            "Authorization: WECHATPAY2-SHA256-RSA2048 ***",
+        )
+
+        # 2. 带引号下标 KV 不再泄露密钥值，且双重 URL 编码单引号 %2527 正确脱敏
+        masked_idx = mask_sensitive("token['mykey']=SECRET999 token[\"mykey\"]=\"SECRET999\"")
+        self.assertNotIn("SECRET999", masked_idx)
+        self.assertEqual(masked_idx, "token[***]=*** token[***]=\"***\"")
+        self.assertEqual(
+            mask_sensitive("%2527token%2527%253D%2527mysecret123%2527 %27token%27%3D%27mysecret456%27"),
+            "%2527token%2527%253D%2527***%2527 %27token%27%3D%27***%27",
+        )
+
+        # 3. Set-Cookie 冒号时区偏移 +00:00 与超过 3 个连续布尔属性不再截断，且不误伤逗号后非 Cookie 字段
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=topsecret123; Expires=Wed, 21 Oct 2026 07:28:00 +00:00; HttpOnly; token2=leak456"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=s1; HttpOnly; Secure; Partitioned; HttpOnly; sid2=LEAK2"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; Path=/, ip=1.2.3.4, playerId=10086"),
+            "Set-Cookie: ***, ip=1.2.3.4, playerId=10086",
+        )
+
+        # 4. 三重转义 JSON 不再吞掉后续业务字段，同时 2 层转义仍覆盖值内 \\ 与 \"
+        self.assertEqual(
+            mask_sensitive(r'{\\\"password\\\":\\\"secret123\\\",\\\"user\\\":\\\"bob\\\",\\\"order_id\\\":999}'),
+            r'{\\\"password\\\":\\\"***\\\",\\\"user\\\":\\\"bob\\\",\\\"order_id\\\":999}',
+        )
+        self.assertEqual(
+            mask_sensitive(r"{\\\'password\\\':\\\'secret123\\\',\\\'user\\\':\\\'bob\\\'}"),
+            r"{\\\'password\\\':\\\'***\\\',\\\'user\\\':\\\'bob\\\'}",
+        )
+        self.assertEqual(
+            mask_sensitive(r'\\"token\\":\\"part1\\\"part2\\",\\"other\\":\\"ok\\"'),
+            r'\\"token\\":\\"***\\",\\"other\\":\\"ok\\"',
+        )
+
+        # 5. ReDoS 线性保护
+        t0 = time.monotonic()
+        mask_sensitive(r'\\\"password\\\":\\\"' + ("\\" * 4000))
+        mask_sensitive("Authorization: AWS4-HMAC-SHA256 " + ("SignedHeaders=a;b," * 100))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        # 6. _validate_and_split_url 拒绝尾部孤立 ?/# 及 6 层嵌套编码
+        for bad_url in (
+            "http://127.0.0.1:9428/foo?",
+            "http://127.0.0.1:9428/foo#",
+            "http://127.0.0.1:9428/a/%25252525252e%25252525252e/b",
+        ):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend(bad_url)
+
+        # 7. _parse_bool 空字符串回退 default，避免静默关闭 search_stack
+        self.assertTrue(_parse_bool("", True))
+        self.assertTrue(_parse_bool("   ", True))
+        self.assertFalse(_parse_bool("", False))
+        _MockVictoriaLogsHandler.last_requests.clear()
+        call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "search_stack": ""})
+        self.assertIn('stack:"login"', _MockVictoriaLogsHandler.last_requests[-1]["query"])
+
+        # 8. Basic Auth 拒绝含 ':' 用户名与纯空白密码
+        for env_patch in (
+            {"LOG_BACKEND": "victorialogs", "LOG_AUTH_HEADER": "", "LOG_AUTH_USER": "bad:user", "LOG_AUTH_PASS": "secret"},
+            {"LOG_BACKEND": "victorialogs", "LOG_AUTH_HEADER": "", "LOG_AUTH_USER": "ops", "LOG_AUTH_PASS": "   "},
+        ):
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                with self.assertRaises(ValueError):
+                    build_backend()
+
 
 if __name__ == "__main__":
     unittest.main()

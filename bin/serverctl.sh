@@ -464,7 +464,12 @@ main() {
         case "$1" in
             -e|--env)    [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
             -f|--force)  force="1"; shift ;;
-            -n|--lines)  [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; lines="$2"; shift 2 ;;
+            -n|--lines)
+                [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
+                [[ "$2" =~ ^[0-9]+$ && "$2" -ge 1 ]] || die "选项 $1 需要正整数参数，收到: $2"
+                lines="$2"
+                shift 2
+                ;;
             --follow)    follow="1"; shift ;;
             -h|--help)   usage; exit 0 ;;
             *)           die "未知选项: $1" ;;

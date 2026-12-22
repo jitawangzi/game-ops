@@ -55,9 +55,11 @@ def _parse_bool(raw: Any, default: bool) -> bool:
         return raw == 1.0
     if isinstance(raw, str):
         text = raw.strip().lower()
+        if not text:
+            return default
         if text in ("true", "1", "yes", "on"):
             return True
-        if text in ("false", "0", "no", "off", ""):
+        if text in ("false", "0", "no", "off"):
             return False
     raise ValueError(f"非法布尔参数值: {raw!r}，允许值为 true / false")
 
@@ -110,9 +112,11 @@ def build_backend() -> LogBackend:
     if not auth_header:
         auth_user = os.environ.get("LOG_AUTH_USER", "").strip()
         auth_pass = os.environ.get("LOG_AUTH_PASS", "")
-        if bool(auth_user) != bool(auth_pass):
-            raise ValueError("LOG_AUTH_USER 与 LOG_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权")
+        if bool(auth_user) != bool(auth_pass.strip()):
+            raise ValueError("LOG_AUTH_USER 与 LOG_AUTH_PASS 必须同时配置（且密码不可为空白），禁止单边配置导致静默无鉴权")
         if auth_user and auth_pass:
+            if ":" in auth_user:
+                raise ValueError("非法 LOG_AUTH_USER：RFC 7617 Basic Auth 用户名禁止包含 ':'")
             token = base64.b64encode(f"{auth_user}:{auth_pass}".encode("utf-8")).decode("ascii")
             auth_header = f"Authorization: Basic {token}"
     timeout_sec = _parse_timeout_sec(os.environ.get("LOG_TIMEOUT_SEC"))

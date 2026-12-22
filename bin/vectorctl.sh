@@ -28,7 +28,12 @@ LINES=80
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
-        -n|--lines) [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; LINES="$2"; shift 2 ;;
+        -n|--lines)
+            [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
+            [[ "$2" =~ ^[0-9]+$ && "$2" -ge 1 ]] || die "选项 $1 需要正整数参数，收到: $2"
+            LINES="$2"
+            shift 2
+            ;;
         -h|--help)  usage; exit 0 ;;
         *)          die "未知选项: $1" ;;
     esac
@@ -248,17 +253,19 @@ render_config() {
 }
 
 list_vector_pids() {
-    local escaped_bin
+    local escaped_bin escaped_cfg
     escaped_bin="$(regex_escape "$VEC_BIN")"
+    escaped_cfg="$(regex_escape "$VEC_CFG")"
     local -a pids=()
-    mapfile -t pids < <(pgrep -f "^${escaped_bin} --config" 2>/dev/null || true)
+    mapfile -t pids < <(pgrep -f "^${escaped_bin} --config ${escaped_cfg}([[:space:]]|$)" 2>/dev/null || true)
     if [[ ${#pids[@]} -eq 0 && -f "$VEC_PID_FILE" ]]; then
         local pid
         pid="$(tr -dc '0-9' < "$VEC_PID_FILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            local cmd0=""
+            local cmd0="" cmdline=""
             IFS= read -r -d '' cmd0 < "/proc/${pid}/cmdline" 2>/dev/null || true
-            if [[ "$cmd0" == "$VEC_BIN" || "$(basename -- "$cmd0")" == "vector" ]]; then
+            cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+            if [[ ( "$cmd0" == "$VEC_BIN" || "$(basename -- "$cmd0")" == "vector" ) && " ${cmdline} " == *" ${VEC_CFG} "* ]]; then
                 pids=("$pid")
             fi
         fi
