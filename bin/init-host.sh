@@ -202,8 +202,16 @@ main() {
     load_ops_config "" "$env_name"
     log_info "开始初始化宿主机 (env=${OPS_ENV}, OPS_ROOT=${OPS_ROOT})..."
 
-    # 1. 记录当前默认环境
-    printf '%s\n' "${OPS_ENV}" > "${OPS_ROOT}/config/current_env"
+    # 1. 原子记录当前默认环境
+    (
+        tmp_env=""
+        trap '[[ -n "$tmp_env" ]] && rm -f "$tmp_env"' EXIT
+        tmp_env="$(mktemp "${OPS_ROOT}/config/.current_env.XXXXXX")"
+        printf '%s\n' "${OPS_ENV}" > "$tmp_env"
+        chmod 644 "$tmp_env"
+        mv -f "$tmp_env" "${OPS_ROOT}/config/current_env"
+        trap - EXIT
+    )
 
     # 2. 创建标准目录结构
     local dirs=(
@@ -230,12 +238,18 @@ main() {
     done
     log_info "标准目录结构已就绪 (${APP_BASE_DIR}, ${PACKAGE_BASE_DIR}, ${BACKUP_BASE_DIR}, ${LOG_BASE_DIR})"
 
-    # 2.5 确保 Apollo 客户端缓存目录 /opt/data 对当前运行用户可写（源码 ApolloLoader 硬编码读取 /opt/data/<appId>/config-cache/）
-    if [[ ! -d "/opt/data" || ! -w "/opt/data" ]]; then
-        if has_cmd sudo && sudo -n mkdir -p /opt/data 2>/dev/null && sudo -n chown -R "$(id -un):$(id -gn)" /opt/data 2>/dev/null; then
-            log_info "已初始化 Apollo 客户端缓存目录 /opt/data (owner=$(id -un):$(id -gn))"
+    # 2.5 确保 Apollo 客户端缓存目录 /opt/data 对目标业务运行用户可写（源码 ApolloLoader 硬编码读取 /opt/data/<appId>/config-cache/）
+    local target_ops_user="${SUDO_USER:-$(id -un)}"
+    local target_ops_group
+    target_ops_group="$(id -gn "$target_ops_user")"
+    if [[ ! -d "/opt/data" || ! -w "/opt/data" || ( -n "${SUDO_USER:-}" && "$(stat -c '%U' /opt/data 2>/dev/null || true)" != "$target_ops_user" ) ]]; then
+        if [[ "$(id -u)" -eq 0 ]]; then
+            mkdir -p /opt/data && chown -R "${target_ops_user}:${target_ops_group}" /opt/data
+            log_info "已初始化 Apollo 客户端缓存目录 /opt/data (owner=${target_ops_user}:${target_ops_group})"
+        elif has_cmd sudo && sudo -n mkdir -p /opt/data 2>/dev/null && sudo -n chown -R "${target_ops_user}:${target_ops_group}" /opt/data 2>/dev/null; then
+            log_info "已初始化 Apollo 客户端缓存目录 /opt/data (owner=${target_ops_user}:${target_ops_group})"
         else
-            log_warn "/opt/data 不存在或不可写，请以 root 执行: mkdir -p /opt/data && chown -R $(id -un):$(id -gn) /opt/data"
+            log_warn "/opt/data 不存在或不可写，请以 root 执行: mkdir -p /opt/data && chown -R ${target_ops_user}:${target_ops_group} /opt/data"
         fi
     fi
 

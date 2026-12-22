@@ -199,7 +199,12 @@ function Sync-LoadGenRuntime {
         [switch]$ForceSync
     )
     $remoteRuntime = "$($LgProfile.RemoteBaseDir)/runtime"
-    Invoke-RemoteSsh -Profile $LgProfile -Command "mkdir -p '$remoteRuntime/deps' '$remoteRuntime/classes' '$($LgProfile.RemoteBaseDir)/runs'"
+    $qDepsDir = ConvertTo-BashSingleQuoted -Value "$remoteRuntime/deps"
+    $qClassesDir = ConvertTo-BashSingleQuoted -Value "$remoteRuntime/classes"
+    $qRunsDir = ConvertTo-BashSingleQuoted -Value "$($LgProfile.RemoteBaseDir)/runs"
+    $qDepsHashFile = ConvertTo-BashSingleQuoted -Value "$remoteRuntime/.deps.sha256"
+    $qClassesHashFile = ConvertTo-BashSingleQuoted -Value "$remoteRuntime/.classes.sha256"
+    Invoke-RemoteSsh -Profile $LgProfile -Command "mkdir -p $qDepsDir $qClassesDir $qRunsDir"
 
     # 1. 第三方依赖 JAR（去重：只取 simulationclient/target/dependency 或 lib，排除兄弟模块内部 JAR）
     $depSrc = Join-Path $RepoPath 'simulationclient\target\dependency'
@@ -211,7 +216,7 @@ function Sync-LoadGenRuntime {
     }
     $internalJars = @('util-1.0.jar', 'core-1.0.jar', 'game-1.0.jar', 'protocol-1.0.jar', 'simulationclient-1.0.jar', 'login-1.0.jar')
     $depsHash = Get-DirectoryFingerprint -Paths @($depSrc) -ExcludeNames $internalJars
-    $remoteDepsHash = ((Invoke-RemoteSshCapture -Profile $LgProfile -Command "cat '$remoteRuntime/.deps.sha256' 2>/dev/null || true" -AllowFailure) -join '').Trim()
+    $remoteDepsHash = ((Invoke-RemoteSshCapture -Profile $LgProfile -Command "cat $qDepsHashFile 2>/dev/null || true" -AllowFailure) -join '').Trim()
 
     if ($ForceSync -or $depsHash -ne $remoteDepsHash) {
         Write-OpsLog -Level 'STEP' -Message "同步第三方依赖 JAR 至压测机 $(Get-SshTarget -Profile $LgProfile):$remoteRuntime/deps ..."
@@ -224,9 +229,12 @@ function Sync-LoadGenRuntime {
             }
             & tar -czf $tmpTar -C $tmpStage .
             if ($LASTEXITCODE -ne 0) { throw "打包第三方依赖 JAR 失败" }
-            $remoteTmp = "/tmp/lg_deps_$ts.tar.gz"
+            $remoteTmp = "/tmp/lg_deps_${ts}_$([Guid]::NewGuid().ToString('N').Substring(0, 8)).tar.gz"
+            $qRemoteTmp = ConvertTo-BashSingleQuoted -Value $remoteTmp
+            $qDepsHash = ConvertTo-BashSingleQuoted -Value $depsHash
+            $qTrapCmd = ConvertTo-BashSingleQuoted -Value "rm -f $qRemoteTmp"
             Invoke-RemoteScp -Profile $LgProfile -LocalPath $tmpTar -RemotePath $remoteTmp
-            Invoke-RemoteSsh -Profile $LgProfile -Command "rm -rf '$remoteRuntime/deps' && mkdir -p '$remoteRuntime/deps' && tar -xzf '$remoteTmp' -C '$remoteRuntime/deps' && rm -f '$remoteTmp' && printf '%s\n' '$depsHash' > '$remoteRuntime/.deps.sha256'"
+            Invoke-RemoteSsh -Profile $LgProfile -Command "trap $qTrapCmd EXIT; rm -rf $qDepsDir && mkdir -p $qDepsDir && tar -xzf $qRemoteTmp -C $qDepsDir && printf '%s\n' $qDepsHash > $qDepsHashFile"
         } finally {
             if (Test-Path $tmpStage) { Remove-Item -Recurse -Force $tmpStage -ErrorAction SilentlyContinue }
             if (Test-Path $tmpTar) { Remove-Item -Force $tmpTar -ErrorAction SilentlyContinue }
@@ -239,7 +247,7 @@ function Sync-LoadGenRuntime {
     $modules = @('simulationclient', 'util', 'core', 'game', 'protocol')
     $classDirs = @($modules | ForEach-Object { Join-Path $RepoPath "$_\target\classes" })
     $classesHash = Get-DirectoryFingerprint -Paths $classDirs
-    $remoteClassesHash = ((Invoke-RemoteSshCapture -Profile $LgProfile -Command "cat '$remoteRuntime/.classes.sha256' 2>/dev/null || true" -AllowFailure) -join '').Trim()
+    $remoteClassesHash = ((Invoke-RemoteSshCapture -Profile $LgProfile -Command "cat $qClassesHashFile 2>/dev/null || true" -AllowFailure) -join '').Trim()
 
     if ($ForceSync -or $classesHash -ne $remoteClassesHash) {
         Write-OpsLog -Level 'STEP' -Message "同步最新模块 classes 至压测机 $(Get-SshTarget -Profile $LgProfile):$remoteRuntime/classes ..."
@@ -256,9 +264,12 @@ function Sync-LoadGenRuntime {
             }
             & tar -czf $tmpTar -C $tmpStage .
             if ($LASTEXITCODE -ne 0) { throw "打包模块 classes 失败" }
-            $remoteTmp = "/tmp/lg_cls_$ts.tar.gz"
+            $remoteTmp = "/tmp/lg_cls_${ts}_$([Guid]::NewGuid().ToString('N').Substring(0, 8)).tar.gz"
+            $qRemoteTmp = ConvertTo-BashSingleQuoted -Value $remoteTmp
+            $qClassesHash = ConvertTo-BashSingleQuoted -Value $classesHash
+            $qTrapCmd = ConvertTo-BashSingleQuoted -Value "rm -f $qRemoteTmp"
             Invoke-RemoteScp -Profile $LgProfile -LocalPath $tmpTar -RemotePath $remoteTmp
-            Invoke-RemoteSsh -Profile $LgProfile -Command "rm -rf '$remoteRuntime/classes' && mkdir -p '$remoteRuntime/classes' && tar -xzf '$remoteTmp' -C '$remoteRuntime/classes' && rm -f '$remoteTmp' && printf '%s\n' '$classesHash' > '$remoteRuntime/.classes.sha256'"
+            Invoke-RemoteSsh -Profile $LgProfile -Command "trap $qTrapCmd EXIT; rm -rf $qClassesDir && mkdir -p $qClassesDir && tar -xzf $qRemoteTmp -C $qClassesDir && printf '%s\n' $qClassesHash > $qClassesHashFile"
         } finally {
             if (Test-Path $tmpStage) { Remove-Item -Recurse -Force $tmpStage -ErrorAction SilentlyContinue }
             if (Test-Path $tmpTar) { Remove-Item -Force $tmpTar -ErrorAction SilentlyContinue }
@@ -316,13 +327,16 @@ if ($gitDirty) {
 $buildFingerprint = "${gitShortHead}+$(if ($gitDiffSha256 -eq 'clean') { 'clean' } else { $gitDiffSha256.Substring(0, 12) })"
 
 # 1. 可选重启与健康检查
+$qServerctlSh = ConvertTo-BashSingleQuoted -Value "$remoteBin/serverctl.sh"
+$qEnv = ConvertTo-BashSingleQuoted -Value $Env
+$qProfileService = ConvertTo-BashSingleQuoted -Value $ProfileService
 if ($RestartBeforeRun -and $ProfileService -ne 'none') {
     Write-OpsLog -Level 'STEP' -Message "[1/6] 按对等预热契约重启目标服务 ($ProfileService) 并等待健康检查..."
-    Invoke-RemoteSsh -Profile $targetProfile -Command "bash '$remoteBin/serverctl.sh' '$ProfileService' restart --env '$Env'"
+    Invoke-RemoteSsh -Profile $targetProfile -Command "bash $qServerctlSh $qProfileService restart --env $qEnv"
 }
 if (-not $SkipHealthCheck) {
     Write-OpsLog -Level 'STEP' -Message "[1/6] 校验 Linux 目标环境服务健康状态..."
-    Invoke-RemoteSsh -Profile $targetProfile -Command "bash '$remoteBin/serverctl.sh' all health --env '$Env'"
+    Invoke-RemoteSsh -Profile $targetProfile -Command "bash $qServerctlSh all health --env $qEnv"
 }
 
 # 2. 编译 simulationclient（含兄弟模块最新改动）
@@ -446,11 +460,15 @@ function Invoke-SteadyStateProfiling {
     if ($ProfileService -eq 'none') { return }
 
     Write-OpsLog -Level 'STEP' -Message "[5/6] 并发触发 Linux 端性能采样 (Service=$ProfileService, Duration=${ProfileDurationSeconds}s)..."
-    $profFlags = @($ProfileService, 'capture', '--env', $Env, '--duration', "$ProfileDurationSeconds", '--settings', $ProfileSettings, '--tag', "'$safeTag'")
+    $qProfileSh = ConvertTo-BashSingleQuoted -Value "$remoteBin/profile.sh"
+    $qProfileSettings = ConvertTo-BashSingleQuoted -Value $ProfileSettings
+    $qSafeTag = ConvertTo-BashSingleQuoted -Value $safeTag
+    $profFlags = @($qProfileService, 'capture', '--env', $qEnv, '--duration', "$ProfileDurationSeconds", '--settings', $qProfileSettings, '--tag', $qSafeTag)
     if (-not [string]::IsNullOrWhiteSpace($MethodTiming)) {
-        $profFlags += @('--method-timing', "'$MethodTiming'")
+        $qMethodTiming = ConvertTo-BashSingleQuoted -Value $MethodTiming
+        $profFlags += @('--method-timing', $qMethodTiming)
     }
-    $profCmd = "bash '$remoteBin/profile.sh' $($profFlags -join ' ')"
+    $profCmd = "bash $qProfileSh $($profFlags -join ' ')"
     try {
         $profOut = Invoke-RemoteSshCapture -Profile $targetProfile -Command $profCmd
         foreach ($ln in $profOut) { Write-Host $ln }
@@ -477,31 +495,45 @@ if ($effectiveRunnerMode -eq 'remote') {
 
     $remoteLoadGenRunDir = "$($loadGenProfile.RemoteBaseDir)/runs/${ts}_${safeTag}"
     $remoteRuntime = "$($loadGenProfile.RemoteBaseDir)/runtime"
-    Invoke-RemoteSsh -Profile $loadGenProfile -Command "mkdir -p '$remoteLoadGenRunDir/config' '$remoteLoadGenRunDir/statistics'"
+    $qRunDir = ConvertTo-BashSingleQuoted -Value $remoteLoadGenRunDir
+    $qRunCfgDir = ConvertTo-BashSingleQuoted -Value "$remoteLoadGenRunDir/config"
+    $qRunStatsDir = ConvertTo-BashSingleQuoted -Value "$remoteLoadGenRunDir/statistics"
+    $qJavaBin = ConvertTo-BashSingleQuoted -Value "$($loadGenProfile.JavaHome)/bin/java"
+    $qLog4jOpt = ConvertTo-BashSingleQuoted -Value "-Dlog4j.configurationFile=$remoteLoadGenRunDir/config/log4j2.xml"
+    $qStdoutLog = ConvertTo-BashSingleQuoted -Value "$remoteLoadGenRunDir/client-stdout.log"
+    $qStderrLog = ConvertTo-BashSingleQuoted -Value "$remoteLoadGenRunDir/client-stderr.log"
+    $qPidFile = ConvertTo-BashSingleQuoted -Value "$remoteLoadGenRunDir/client.pid"
+    $qRunsRoot = ConvertTo-BashSingleQuoted -Value "$($loadGenProfile.RemoteBaseDir)/runs"
+
+    Invoke-RemoteSsh -Profile $loadGenProfile -Command "mkdir -p $qRunCfgDir $qRunStatsDir"
     Invoke-RemoteScp -Profile $loadGenProfile -LocalPath (Join-Path $cfgDir 'env.properties') -RemotePath "$remoteLoadGenRunDir/config/env.properties"
     Invoke-RemoteScp -Profile $loadGenProfile -LocalPath (Join-Path $cfgDir 'log4j2.xml') -RemotePath "$remoteLoadGenRunDir/config/log4j2.xml"
     Invoke-RemoteScp -Profile $loadGenProfile -LocalPath $dstMessagesCsv -RemotePath "$remoteLoadGenRunDir/messages.csv"
 
     $remoteCp = "$remoteLoadGenRunDir/config:$remoteRuntime/classes/simulationclient:$remoteRuntime/classes/util:$remoteRuntime/classes/core:$remoteRuntime/classes/game:$remoteRuntime/classes/protocol:$remoteRuntime/deps/*"
+    $qRemoteCp = ConvertTo-BashSingleQuoted -Value $remoteCp
     $remoteLaunch = @(
-        "set -euo pipefail;",
-        "cd '$remoteLoadGenRunDir';",
-        "ulimit -n 65535 2>/dev/null || true;",
-        "nohup '$($loadGenProfile.JavaHome)/bin/java' --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Djdk.xml.elementAttributeLimit=10000 -Dlog4j.configurationFile='$remoteLoadGenRunDir/config/log4j2.xml' -DpressureDev=true -Dpressure.warmupSeconds=$WarmupSeconds -Dpressure.seed=$Seed -Dpressure.sendInterval=$SendIntervalMs -Dfile.encoding=UTF-8 -Xmx$($loadGenProfile.MaxHeapMb)m -cp '$remoteCp' cn.game.simulation.client.ServerTestContext > '$remoteLoadGenRunDir/client-stdout.log' 2> '$remoteLoadGenRunDir/client-stderr.log' < /dev/null &",
-        "echo `$! > '$remoteLoadGenRunDir/client.pid';",
-        "cat '$remoteLoadGenRunDir/client.pid'"
+        'set -euo pipefail;',
+        "cd $qRunDir;",
+        'ulimit -n 65535 2>/dev/null || true;',
+        "nohup $qJavaBin --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Djdk.xml.elementAttributeLimit=10000 $qLog4jOpt -DpressureDev=true -Dpressure.warmupSeconds=$WarmupSeconds -Dpressure.seed=$Seed -Dpressure.sendInterval=$SendIntervalMs -Dfile.encoding=UTF-8 -Xmx$($loadGenProfile.MaxHeapMb)m -cp $qRemoteCp cn.game.simulation.client.ServerTestContext > $qStdoutLog 2> $qStderrLog < /dev/null &",
+        "echo `$! > $qPidFile;",
+        "cat $qPidFile"
     ) -join ' '
 
     Write-OpsLog -Level 'STEP' -Message "[4/6] 在远程压测机 $(Get-SshTarget -Profile $loadGenProfile) 启动 ServerTestContext (Xmx=$($loadGenProfile.MaxHeapMb)m)..."
     $startWall = Get-Date
     $remotePid = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $remoteLaunch) | Select-Object -Last 1).Trim()
+    if ($remotePid -notmatch '^\d+$') {
+        throw "远程压测客户端启动返回非法 PID: '$remotePid'（请检查 $remoteLoadGenRunDir/client-stderr.log）"
+    }
     Write-OpsLog -Level 'INFO' -Message "远程压测客户端已启动: Host=$($loadGenProfile.SshHost), PID=$remotePid, Dir=$remoteLoadGenRunDir"
 
     try {
         if ($WarmupSeconds -gt 0) {
             Write-OpsLog -Level 'INFO' -Message "预热等待 ${WarmupSeconds}s..."
             Start-Sleep -Seconds $WarmupSeconds
-            $aliveCheck = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command "kill -0 '$remotePid' 2>/dev/null && echo ALIVE || echo EXITED" -AllowFailure) | Select-Object -Last 1).Trim()
+            $aliveCheck = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command "kill -0 $remotePid 2>/dev/null && echo ALIVE || echo EXITED" -AllowFailure) | Select-Object -Last 1).Trim()
             if ($aliveCheck -ne 'ALIVE') {
                 Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stdout.log" -LocalPath $clientStdout -AllowFailure
                 Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stderr.log" -LocalPath $clientStderr -AllowFailure
@@ -515,29 +547,29 @@ if ($effectiveRunnerMode -eq 'remote') {
         Write-OpsLog -Level 'INFO' -Message "等待远程压测客户端主循环结束并导出统计 CSV (最长等待 ${maxWaitSec}s)..."
         while ($true) {
             $elapsed = ((Get-Date) - $startWall).TotalSeconds
-            $probeCmd = "if ! kill -0 '$remotePid' 2>/dev/null; then echo STATE=EXITED; elif grep -Fq 'Main loop exited. run=false' '$remoteLoadGenRunDir/client-stdout.log' 2>/dev/null; then ls '$remoteLoadGenRunDir/statistics/'*.csv >/dev/null 2>&1 && echo STATE=DONE_WITH_CSV || echo STATE=EXITING; else echo STATE=RUNNING; fi"
+            $probeCmd = "if ! kill -0 $remotePid 2>/dev/null; then echo STATE=EXITED; elif grep -Fq 'Main loop exited. run=false' $qStdoutLog 2>/dev/null; then find $qRunStatsDir -maxdepth 1 -name '*.csv' -print -quit 2>/dev/null | grep -q . && echo STATE=DONE_WITH_CSV || echo STATE=EXITING; else echo STATE=RUNNING; fi"
             $stateLine = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $probeCmd -AllowFailure) | Select-Object -Last 1).Trim()
             if ($stateLine -eq 'STATE=EXITED' -or $stateLine -eq 'STATE=DONE_WITH_CSV') {
                 Start-Sleep -Seconds 2
                 Write-OpsLog -Level 'INFO' -Message "远程压测完成 ($stateLine)，终止残留非守护线程并拉回结果..."
-                Invoke-RemoteSsh -Profile $loadGenProfile -Command "kill -TERM '$remotePid' 2>/dev/null || true; sleep 1; kill -KILL '$remotePid' 2>/dev/null || true" -AllowFailure
+                Invoke-RemoteSsh -Profile $loadGenProfile -Command "kill -TERM $remotePid 2>/dev/null || true; sleep 1; kill -KILL $remotePid 2>/dev/null || true" -AllowFailure
                 break
             }
             if ($elapsed -gt $maxWaitSec) {
                 Write-OpsLog -Level 'WARN' -Message "远程压测客户端超时 (${maxWaitSec}s)，强制停止 PID=$remotePid"
-                Invoke-RemoteSsh -Profile $loadGenProfile -Command "kill -TERM '$remotePid' 2>/dev/null || true; sleep 2; kill -KILL '$remotePid' 2>/dev/null || true" -AllowFailure
+                Invoke-RemoteSsh -Profile $loadGenProfile -Command "kill -TERM $remotePid 2>/dev/null || true; sleep 2; kill -KILL $remotePid 2>/dev/null || true" -AllowFailure
                 $clientExitCode = -1
                 break
             }
             Start-Sleep -Seconds 3
         }
     } finally {
-        Invoke-RemoteSsh -Profile $loadGenProfile -Command "if [ -f '$remoteLoadGenRunDir/client.pid' ]; then p=`$(cat '$remoteLoadGenRunDir/client.pid'); [ -n `$p ] && kill -KILL `$p 2>/dev/null || true; fi" -AllowFailure
+        Invoke-RemoteSsh -Profile $loadGenProfile -Command "if [ -f $qPidFile ]; then IFS= read -r p < $qPidFile || true; case `$p in ''|*[!0-9]*) ;; *) kill -KILL `$p 2>/dev/null || true ;; esac; fi" -AllowFailure
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stdout.log" -LocalPath $clientStdout -AllowFailure
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stderr.log" -LocalPath $clientStderr -AllowFailure
         Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/statistics/*" -LocalPath $statsDir -AllowFailure
         # 自动保留最近 10 次远程运行目录，防止压测机磁盘膨胀
-        Invoke-RemoteSsh -Profile $loadGenProfile -Command "find '$($loadGenProfile.RemoteBaseDir)/runs' -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +11 | xargs -r rm -rf" -AllowFailure
+        Invoke-RemoteSsh -Profile $loadGenProfile -Command "find $qRunsRoot -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +11 | xargs -r -d '\n' rm -rf" -AllowFailure
     }
 } else {
     # ================= 4B. Windows 本机发压回退模式 =================

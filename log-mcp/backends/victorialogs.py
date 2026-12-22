@@ -18,7 +18,8 @@ from typing import Any
 from .base import LogBackend
 
 _SECRET_KEY_NAMES = (
-    r"password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?key|app[-_]?secret|"
+    r"password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?access[-_]?key|"
+    r"secret[-_]?key|app[-_]?secret|mch[-_]?key|partner[-_]?key|"
     r"x[-_]?api[-_]?key|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|"
     r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
     r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt|credential|authorization|(?:set[-_]?)?cookie"
@@ -30,21 +31,24 @@ _SECRET_AUTH_SCHEME = (
     r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
     r"(?:[ \t]+|%(?:25)?20))?"
 )
-_SECRET_UNQUOTED_VAL = r'''(?:[^&\s,;"'\\\}\)\]%]|\\[^"'\\\s&,;\}\)\]\r\n]|%[^2\s&]|%2[^256\s&]|%25[^2\s&]|%252[^26\s&])+'''
+# 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
+# 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）。
+_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]|\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^256 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^26 \t\r\n\f\x0b&])+'''
 _SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
 _SECRET_COOKIE_EXPIRES = (
     r"Expires=(?:[A-Za-z]{3,9},[ \t]{1,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
-    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{1,2}(?:GMT|UTC)"
+    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{1,2}(?:GMT|UTC|[+-][0-9]{4})"
 )
+_SECRET_STRUCTURED_AUTH_PAIR = r'''[A-Za-z0-9_.-]+=(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|[^, \t\r\n\f\x0b;"'\\\}\)\]]+)'''
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?s)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}://[^/\s:@"'\\]{0,64}:)[^/?#\s"'\\]+(@)'''
+    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}://[^/ \t\r\n\f\x0b:@"'\\]{0,128}:)[^/?# \t\r\n\f\x0b"'\\]+(@)'''
 )
 _SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^"\\\r\n])+'''
+    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
 )
 _SECRET_ESCAPED_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
@@ -53,7 +57,7 @@ _SECRET_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^'\\\r\n])+'''
+    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{2,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
 )
 _SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
@@ -62,7 +66,10 @@ _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_COOKIE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+="(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,3}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+={_SECRET_COOKIE_VAL}))*'''
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,3}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL})){{0,64}}'''
+)
+_SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:,[ \t]*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
 )
 _SECRET_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?22)?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?22)?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:%(?:25)?22)?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
@@ -90,12 +97,15 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_MULTI_COOKIE_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_STRUCTURED_AUTH_PATTERN, r"\1***", "${1}***"),
     (_SECRET_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_BRACKET_PATTERN, r"\1***", "${1}***"),
     (_SECRET_JWT_PATTERN, r"\1***", "${1}***"),
     (_SECRET_BARE_BEARER_PATTERN, r"\1***", "${1}***"),
     (_SECRET_BARE_SESSION_KEY_PATTERN, r"\1***", "${1}***"),
 )
+
+_AUTH_HEADER_SCHEMES = r"(?i:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
 
 _RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
 _MAX_STACK_CHARS = 1500
@@ -124,7 +134,7 @@ def _reject_json_constant(token: str) -> Any:
 
 
 def _validate_and_split_url(base_url: str) -> tuple[str, str]:
-    """校验 LOG_BACKEND_URL 仅允许 http/https，禁止内联 userinfo/query/fragment/path 参数/路径穿越/控制符。"""
+    """校验 LOG_BACKEND_URL 仅允许 http/https，禁止内联 userinfo/query/fragment/path 参数/路径穿越/非法端口/控制符。"""
     raw = (base_url or "").strip()
     if not raw or any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in raw):
         raise ValueError("非法 LOG_BACKEND_URL：不能为空或包含空白/控制字符")
@@ -133,15 +143,28 @@ def _validate_and_split_url(base_url: str) -> tuple[str, str]:
         raise ValueError(f"非法 LOG_BACKEND_URL 协议: {parsed.scheme!r}，仅允许 http / https")
     if not parsed.hostname:
         raise ValueError("非法 LOG_BACKEND_URL：缺少合法主机名")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("非法 LOG_BACKEND_URL：端口号格式非法或越界") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"非法 LOG_BACKEND_URL：端口号越界 ({port})")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("非法 LOG_BACKEND_URL：禁止在 URL 中内联账号密码，请改用 LOG_AUTH_USER / LOG_AUTH_PASS")
     if parsed.query or parsed.fragment:
         raise ValueError("非法 LOG_BACKEND_URL：不允许包含 query 参数或 fragment")
-    if ";" in parsed.path:
-        raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 ';' 参数分隔符")
-    for seg in parsed.path.split("/"):
-        if seg == ".." or urllib.parse.unquote(seg).strip() == "..":
-            raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 '..' 穿越段")
+    if ";" in parsed.path or "\\" in parsed.path:
+        raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 ';' 或 '\\'")
+    decoded_path = parsed.path
+    for _ in range(5):
+        nxt = urllib.parse.unquote(decoded_path)
+        if nxt == decoded_path:
+            break
+        decoded_path = nxt
+    if "\\" in decoded_path:
+        raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含 '\\'")
+    if ".." in decoded_path:
+        raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 '..' 穿越段")
     clean_url = raw.rstrip("/")
     return clean_url, clean_url
 
@@ -226,14 +249,16 @@ class VictoriaLogsBackend(LogBackend):
     ) -> None:
         self.base_url, self._display_url = _validate_and_split_url(base_url)
         self.default_env = default_env.strip() if default_env else None
-        if auth_header is not None and ("\r" in auth_header or "\n" in auth_header):
-            raise ValueError("非法 LOG_AUTH_HEADER：禁止包含换行或回车控制字符")
+        if auth_header is not None and any(ord(c) < 0x20 or ord(c) > 0x7E for c in auth_header):
+            raise ValueError("非法 LOG_AUTH_HEADER：仅允许可见 ASCII 字符，禁止控制字符或非 ASCII 字符")
         self.auth_header = auth_header.strip() if auth_header else None
         if self.auth_header:
             # 拦截无凭据的空方案头（如 "Authorization: Bearer"、"Bearer"、"X-Api-Key:"）
-            if re.match(r"^(?i:Authorization)\s*:\s*(?:(?i:Bearer|Basic|Digest|Token|ApiKey)\s*)?$", self.auth_header) or re.match(
-                r"^(?i:Bearer|Basic|Digest|Token|ApiKey)$", self.auth_header
-            ) or re.match(r"^[A-Za-z0-9-]+:\s*$", self.auth_header):
+            if (
+                re.match(rf"^(?i:Authorization)\s*:\s*(?:{_AUTH_HEADER_SCHEMES}\s*)?$", self.auth_header)
+                or re.match(rf"^{_AUTH_HEADER_SCHEMES}$", self.auth_header)
+                or re.match(r"^[A-Za-z0-9_-]+:\s*$", self.auth_header)
+            ):
                 raise ValueError("非法 LOG_AUTH_HEADER：鉴权方案后缺少有效凭据")
         self.timeout_sec = timeout_sec
         self._opener = urllib.request.build_opener(_NoRedirectHandler())
@@ -246,14 +271,14 @@ class VictoriaLogsBackend(LogBackend):
         if self.auth_header:
             # 自定义 HTTP Header 须写成 "Header-Name: value"（冒号后带空白），
             # 以便将无空格的裸 Token（如 "key_id:secret"）安全回落为 Authorization: Bearer；
-            # 但对无歧义的 "Authorization:Bearer/Basic/Digest/Token/ApiKey ..." 仍兼容识别为 Authorization 头。
-            if re.match(r"^[A-Za-z0-9-]+:\s+\S", self.auth_header):
+            # 同时对无歧义的 "Authorization:<Scheme> ..."（含无空格写法）识别为 Authorization 头。
+            if re.match(r"^[A-Za-z0-9_-]+:\s+\S", self.auth_header):
                 k, v = self.auth_header.split(":", 1)
                 headers[k.strip()] = v.strip()
-            elif re.match(r"^(?i:Authorization):\s*(?i:Bearer|Basic|Digest|Token|ApiKey)\s+\S", self.auth_header):
+            elif re.match(rf"^(?i:Authorization):\s*{_AUTH_HEADER_SCHEMES}\s+\S", self.auth_header):
                 _, v = self.auth_header.split(":", 1)
                 headers["Authorization"] = v.strip()
-            elif re.match(r"^(?i:Bearer|Basic|Digest|Token|ApiKey)\s+\S", self.auth_header):
+            elif re.match(rf"^{_AUTH_HEADER_SCHEMES}\s+\S", self.auth_header):
                 headers["Authorization"] = self.auth_header
             else:
                 headers["Authorization"] = f"Bearer {self.auth_header}"
@@ -368,6 +393,8 @@ class VictoriaLogsBackend(LogBackend):
         except TimeoutError as exc:
             safe_reason = mask_sensitive(str(exc)) or f"超过 {self.timeout_sec}s"
             raise RuntimeError(f"VictoriaLogs 请求超时 ({self._display_url}): {safe_reason}") from exc
+        except UnicodeEncodeError as exc:
+            raise RuntimeError(f"VictoriaLogs 请求头编码失败 ({self._display_url}): 包含非法非 ASCII/Latin-1 字符") from None
         except (http.client.HTTPException, OSError) as exc:
             safe_reason = mask_sensitive(str(exc))
             raise RuntimeError(f"VictoriaLogs 通信异常 ({self._display_url}): {safe_reason}") from exc

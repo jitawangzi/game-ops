@@ -28,7 +28,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 from backends.base import LogBackend
-from backends.victorialogs import VictoriaLogsBackend
+from backends.victorialogs import VictoriaLogsBackend, mask_sensitive
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "game-ops-log-mcp", "version": "1.0.0"}
@@ -533,7 +533,7 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
                 }
             except Exception as exc:
                 result = {
-                    "content": [{"type": "text", "text": f"工具执行失败: {exc}"}],
+                    "content": [{"type": "text", "text": f"工具执行失败: {mask_sensitive(str(exc))}"}],
                     "isError": True,
                 }
         else:
@@ -547,7 +547,7 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
         return {
             "jsonrpc": "2.0",
             "id": req_id,
-            "error": {"code": -32603, "message": str(exc)},
+            "error": {"code": -32603, "message": mask_sensitive(str(exc))},
         }
 
 

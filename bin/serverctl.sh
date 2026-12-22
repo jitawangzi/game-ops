@@ -52,7 +52,7 @@ get_service_pid() {
     if [[ -f "$PID_FILE" ]]; then
         local file_pid
         file_pid="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"
-        if [[ -n "$file_pid" ]] && is_pid_matching "$file_pid" "$MAIN_CLASS"; then
+        if [[ -n "$file_pid" ]] && is_pid_matching "$file_pid" "$MAIN_CLASS" "$APP_SERVER_ID"; then
             printf '%s\n' "$file_pid"
             return 0
         fi
@@ -192,7 +192,7 @@ wait_for_service_ready() {
                 rm -f "$PID_FILE"
                 return 1
             fi
-        elif ! is_pid_matching "$pid" "$MAIN_CLASS"; then
+        elif ! is_pid_matching "$pid" "$MAIN_CLASS" "$APP_SERVER_ID"; then
             log_error "${PROCESS_NAME} (PID: ${pid}) 启动过程中意外退出！最近日志："
             if [[ -f "$STDOUT_LOG" ]]; then
                 tail -n 40 "$STDOUT_LOG" >&2 || true
@@ -201,10 +201,10 @@ wait_for_service_ready() {
             return 1
         fi
 
-        # 2. 检查启动日志关键字（只检查本次启动后新增内容）
+        # 2. 检查启动日志关键字（只检查本次启动后新增内容；不带 -q 避免 pipefail 下 tail 触发 SIGPIPE 误判）
         local marker_hit=0
         if [[ -n "${STARTUP_LOG_MARKER:-}" && -f "$STDOUT_LOG" ]]; then
-            if tail -n +"$((log_start_line + 1))" "$STDOUT_LOG" 2>/dev/null | grep -Fq -- "$STARTUP_LOG_MARKER"; then
+            if tail -n +"$((log_start_line + 1))" "$STDOUT_LOG" 2>/dev/null | grep -F -- "$STARTUP_LOG_MARKER" >/dev/null; then
                 marker_hit=1
             fi
         fi
@@ -226,7 +226,7 @@ wait_for_service_ready() {
         # 若端口已监听但 log4j2 将启动标记写到了独立日志文件而非 stdout，稳定 3 秒后也视作就绪
         if [[ -n "${SERVER_PORT:-}" && "$port_ready" -eq 1 && "$elapsed" -ge 3 ]]; then
             sleep 2
-            if is_pid_matching "$pid" "$MAIN_CLASS" && is_port_listening "$SERVER_PORT"; then
+            if is_pid_matching "$pid" "$MAIN_CLASS" "$APP_SERVER_ID" && is_port_listening "$SERVER_PORT"; then
                 log_info "${PROCESS_NAME} 端口 ${SERVER_PORT} 已监听且进程稳定 (PID: ${pid})"
                 return 0
             fi
@@ -249,13 +249,19 @@ wait_for_service_ready() {
 format_redacted_java_cmd() {
     local redacted=()
     local arg
+    local was_nocasematch=0
+    shopt -q nocasematch && was_nocasematch=1
+    shopt -s nocasematch
     for arg in "${JAVA_CMD_ARR[@]}"; do
-        if [[ "$arg" =~ ^(-D[^=]*(Token|Password|Secret|ApiKey)=).+ ]]; then
+        if [[ "$arg" =~ ^(-D[^=]*(token|password|secret|apikey)=).+ ]]; then
             redacted+=("${BASH_REMATCH[1]}***")
         else
             redacted+=("$arg")
         fi
     done
+    if [[ "$was_nocasematch" -eq 0 ]]; then
+        shopt -u nocasematch
+    fi
     printf '%s' "${redacted[*]}"
 }
 
@@ -326,7 +332,7 @@ do_stop() {
     local timeout="${SHUTDOWN_TIMEOUT_SEC:-60}"
     local elapsed=0
     while [[ "$elapsed" -lt "$timeout" ]]; do
-        if ! is_pid_matching "$pid" "$MAIN_CLASS"; then
+        if ! is_pid_matching "$pid" "$MAIN_CLASS" "$APP_SERVER_ID"; then
             log_info "${PROCESS_NAME} 已停止 (耗时 ${elapsed}s)"
             rm -f "$PID_FILE"
             return 0
@@ -339,7 +345,7 @@ do_stop() {
         log_warn "${PROCESS_NAME} (PID: ${pid}) 优雅停服超时 (${timeout}s)，执行 SIGKILL 强杀..."
         kill -KILL "$pid" 2>/dev/null || true
         sleep 2
-        if ! is_pid_matching "$pid" "$MAIN_CLASS"; then
+        if ! is_pid_matching "$pid" "$MAIN_CLASS" "$APP_SERVER_ID"; then
             rm -f "$PID_FILE"
             log_warn "${PROCESS_NAME} 已被强制终止"
             return 0

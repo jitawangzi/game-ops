@@ -11,6 +11,7 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+from backends.victorialogs import mask_sensitive
 from server import build_backend, call_tool
 
 
@@ -27,20 +28,24 @@ def main() -> None:
     try:
         tool_args = json.loads(args.args_json, parse_constant=_reject_json_constant)
     except (json.JSONDecodeError, RecursionError, ValueError) as exc:
-        print(f"参数 args_json 解析失败: {exc}", file=sys.stderr)
+        print(f"参数 args_json 解析失败: {mask_sensitive(str(exc))}", file=sys.stderr)
         sys.exit(2)
     if not isinstance(tool_args, dict):
         print(f"args_json 必须是 JSON 对象，收到 {type(tool_args).__name__}", file=sys.stderr)
         sys.exit(2)
 
-    backend = build_backend()
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if callable(reconfigure):
         try:
             reconfigure(encoding="utf-8", errors="replace")
         except (OSError, ValueError):
             pass
-    result = call_tool(backend, args.tool, tool_args)
+    try:
+        backend = build_backend()
+        result = call_tool(backend, args.tool, tool_args)
+    except Exception as exc:
+        print(f"执行失败: {mask_sensitive(str(exc))}", file=sys.stderr)
+        sys.exit(1)
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
 
 

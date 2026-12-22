@@ -219,16 +219,23 @@ PY
     esac
 }
 
-# 检查指定 PID 是否存活且命令行匹配模式（防止 PID 复用误判）
+# 检查指定 PID 是否存活且命令行匹配模式与可选节点 ID（防止 PID 复用或同机多节点误判）
 is_pid_matching() {
     local pid="$1"
     local pattern="${2:-}"
+    local app_arg="${3:-}"
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
 
-    if [[ -n "$pattern" && -r "/proc/${pid}/cmdline" ]]; then
-        tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -Fq -- "$pattern"
-        return $?
+    if [[ ( -n "$pattern" || -n "$app_arg" ) && -r "/proc/${pid}/cmdline" ]]; then
+        local cmdline
+        cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+        if [[ -n "$pattern" && "$cmdline" != *"${pattern}"* ]]; then
+            return 1
+        fi
+        if [[ -n "$app_arg" && " ${cmdline} " != *" ${app_arg} "* ]]; then
+            return 1
+        fi
     fi
     return 0
 }

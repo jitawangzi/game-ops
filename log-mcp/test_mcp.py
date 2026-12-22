@@ -1194,6 +1194,120 @@ class LogMcpTest(unittest.TestCase):
         self.assertIn("通信异常", str(he_ctx.exception))
         self.assertNotIn("secret_incomplete_456", str(he_ctx.exception))
 
+    def test_round17_redaction_and_backend_hardening(self) -> None:
+        """回归测试：第17轮数字时区 Expires、多重转义、AWS4/WECHATPAY2、扩展键名、URL/Header 校验与异常脱敏。"""
+        # 1. Set-Cookie Expires 含数字时区偏移 +0000 / +0800 不再截断
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=topsecret123; Expires=Wed, 21 Oct 2026 07:28:00 +0000; HttpOnly; token2=leak456"),
+            "Set-Cookie: ***",
+        )
+        # 2. 多重转义（2-16反斜杠）值内含 \\ 与 \" / \' 不再截断且保留闭合分隔符
+        self.assertEqual(
+            mask_sensitive(r'\\"token\\":\\"part1\\\\part2\\",\\"other\\":\\"ok\\"'),
+            r'\\"token\\":\\"***\\",\\"other\\":\\"ok\\"',
+        )
+        self.assertEqual(
+            mask_sensitive(r'\\"token\\":\\"part1\\\"part2\\"'),
+            r'\\"token\\":\\"***\\"',
+        )
+        self.assertEqual(
+            mask_sensitive(r"\\'token\\':\\'part1\\\\part2\\',\\'other\\':\\'ok\\'"),
+            r"\\'token\\':\\'***\\',\\'other\\':\\'ok\\'",
+        )
+        # 3. AWS4-HMAC-SHA256 与 WECHATPAY2 多字段 Authorization 完整脱敏，同时不误伤裸 signature
+        self.assertEqual(
+            mask_sensitive(
+                "Authorization: AWS4-HMAC-SHA256 Credential=AKIA1234567890/20261222/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=abcdef123456"
+            ),
+            "Authorization: AWS4-HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive(
+                'Authorization: WECHATPAY2-SHA256-RSA2048 mchid="123456",nonce_str="abc",signature="sigsecret999"; ok=1'
+            ),
+            "Authorization: WECHATPAY2-SHA256-RSA2048 ***; ok=1",
+        )
+        self.assertEqual(mask_sensitive("signature=normal_non_auth_sig"), "signature=normal_non_auth_sig")
+        # 4. secret_access_key / mch_key / partner_key、Cookie 空格等号、NBSP ASCII 空白一致性、100字符 URL 用户名
+        self.assertEqual(
+            mask_sensitive('{"secret_access_key":"AWSSECRET123456","mch_key":"WeChatMchKey123456","partner_key":"PKEY999"}'),
+            '{"secret_access_key":"***","mch_key":"***","partner_key":"***"}',
+        )
+        self.assertEqual(mask_sensitive("Cookie: sid = secretSid999; foo = bar"), "Cookie: ***")
+        self.assertEqual(mask_sensitive("token=abc\u00a0tail"), "token=***")
+        long_user = "u" * 100
+        self.assertEqual(
+            mask_sensitive(f"https://{long_user}:mysecret@example.com/v1"),
+            f"https://{long_user}:***@example.com/v1",
+        )
+        # 5. ReDoS 线性保护
+        t0 = time.monotonic()
+        mask_sensitive(r'\\"password\\":\\"' + ("\\" * 4000))
+        mask_sensitive("Authorization: AWS4-HMAC-SHA256 " + ("a=b," * 1000))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        # 6. _validate_and_split_url 拒绝非法端口、双重编码 .. 与反斜杠
+        for bad_url in (
+            "http://127.0.0.1:abc",
+            "http://127.0.0.1:99999",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:9428/a%252e%252e/b",
+            r"http://127.0.0.1:9428/a\..\b",
+        ):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend(bad_url)
+
+        # 7. LOG_AUTH_HEADER 拒绝非 ASCII / NUL（且错误文本不回显原值），并补全扩展方案与下划线自定义头
+        for bad_hdr in ("Bearer 密钥_secret_12345", "Bearer abc\x00def", "Authorization: Negotiate"):
+            with self.assertRaises(ValueError) as hdr_ctx:
+                VictoriaLogsBackend("http://127.0.0.1:9428", auth_header=bad_hdr)
+            self.assertNotIn("secret_12345", str(hdr_ctx.exception))
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Authorization:Negotiate negtok123")._headers()["Authorization"],
+            "Negotiate negtok123",
+        )
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Authorization:OAuth oauthtok123")._headers()["Authorization"],
+            "OAuth oauthtok123",
+        )
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="X_API_KEY: keyval123")._headers()["X_API_KEY"],
+            "keyval123",
+        )
+
+        # 8. handle_rpc_request 未捕获异常脱敏兜底
+        class _BoomBackend(VictoriaLogsBackend):
+            def health(self, env: str | None = None, start_time: str | None = None, end_time: str | None = None) -> dict[str, Any]:
+                raise RuntimeError("boom token=rpc_secret_leak_999")
+
+        resp = handle_rpc_request(
+            _BoomBackend("http://127.0.0.1:9428"),
+            {"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": {"name": "log_health", "arguments": {}}},
+        )
+        assert resp is not None
+        self.assertTrue(resp["result"]["isError"])
+        err_text = resp["result"]["content"][0]["text"]
+        self.assertIn("token=***", err_text)
+        self.assertNotIn("rpc_secret_leak_999", err_text)
+
+        # 9. cli.py 顶层异常脱敏退出码 1（无裸 Traceback）
+        cli_path = os.path.join(_SCRIPT_DIR, "cli.py")
+        env = os.environ.copy()
+        env["LOG_BACKEND"] = "victorialogs"
+        env["LOG_BACKEND_URL"] = "http://127.0.0.1:9428"
+        env["LOG_AUTH_HEADER"] = "Bearer 密钥_cli_secret_999"
+        proc = subprocess.run(
+            [sys.executable, cli_path, "log_health", "{}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertNotIn("cli_secret_999", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

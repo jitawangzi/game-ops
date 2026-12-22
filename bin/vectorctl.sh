@@ -285,10 +285,10 @@ get_vector_pid() {
 do_validate() {
     [[ -x "$VEC_BIN" ]] || die "未找到 Vector 可执行文件: ${VEC_BIN}"
     mkdir -p "$VEC_CFG_DIR"
-    local tmp_cfg
-    tmp_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.validate.XXXXXX.yaml")"
     (
-        trap 'rm -f "$tmp_cfg"' EXIT
+        tmp_cfg=""
+        trap '[[ -n "$tmp_cfg" ]] && rm -f "$tmp_cfg"' EXIT
+        tmp_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.validate.XXXXXX.yaml")"
         render_config "$tmp_cfg"
         "$VEC_BIN" validate --no-environment "$tmp_cfg"
     )
@@ -356,10 +356,10 @@ do_start() {
 
     # 先渲染至临时文件并校验通过后再原子覆盖正式 vector.yaml，防止损坏配置覆盖线上可用配置
     mkdir -p "$VEC_CFG_DIR"
-    local tmp_cfg
-    tmp_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.start.XXXXXX.yaml")"
     if ! (
-        trap 'rm -f "$tmp_cfg"' EXIT
+        tmp_cfg=""
+        trap '[[ -n "$tmp_cfg" ]] && rm -f "$tmp_cfg"' EXIT
+        tmp_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.start.XXXXXX.yaml")"
         render_config "$tmp_cfg"
         "$VEC_BIN" validate --no-environment "$tmp_cfg"
         chmod 600 "$tmp_cfg"
