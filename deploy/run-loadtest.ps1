@@ -433,11 +433,16 @@ if ([string]::IsNullOrWhiteSpace($ProtocolFilter)) {
     $csvLines = [System.IO.File]::ReadAllLines($srcMessagesCsv, [System.Text.Encoding]::UTF8)
     [System.IO.File]::WriteAllText($dstMessagesCsv, (($csvLines -join "`n") + "`n"), $utf8NoBom)
 } else {
+    try {
+        $protocolRegex = [regex]::new($ProtocolFilter, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    } catch {
+        throw "ProtocolFilter='$ProtocolFilter' 不是合法的正则表达式（如需按字面量匹配请转义特殊字符）: $($_.Exception.Message)"
+    }
     $allLines = [System.IO.File]::ReadAllLines($srcMessagesCsv, [System.Text.Encoding]::UTF8)
     $filtered = [System.Collections.Generic.List[string]]::new()
     if ($allLines.Length -gt 0) { $filtered.Add($allLines[0]) }
     for ($i = 1; $i -lt $allLines.Length; $i++) {
-        if ($allLines[$i] -match $ProtocolFilter) {
+        if ($protocolRegex.IsMatch($allLines[$i])) {
             $filtered.Add($allLines[$i])
         }
     }
@@ -484,7 +489,11 @@ function Invoke-SteadyStateProfiling {
         foreach ($ln in $profOut) { Write-Host $ln }
         $dirLine = $profOut | Where-Object { $_ -like 'PROFILE_DIR=*' } | Select-Object -Last 1
         if ($dirLine) {
-            $script:remoteProfileDir = $dirLine.Substring('PROFILE_DIR='.Length).Trim()
+            $candidateProfDir = $dirLine.Substring('PROFILE_DIR='.Length).Trim()
+            if ($candidateProfDir -notmatch '^/[A-Za-z0-9._/-]+$' -or $candidateProfDir -match '(^|/)\.\.(/|$)') {
+                throw "远程 profile.sh 返回了非法的 PROFILE_DIR: '$candidateProfDir'"
+            }
+            $script:remoteProfileDir = $candidateProfDir
             Invoke-RemoteScpDownload -Profile $targetProfile -RemotePath "$($script:remoteProfileDir)/summary.json" -LocalPath (Join-Path $profDir 'summary.json') -AllowFailure
             Invoke-RemoteScpDownload -Profile $targetProfile -RemotePath "$($script:remoteProfileDir)/SUMMARY.md" -LocalPath (Join-Path $profDir 'SUMMARY.md') -AllowFailure
             if ($PullJfr) {
@@ -760,7 +769,7 @@ if (Test-Path $clientStdout) {
         $loginSuccess = [int]$Matches[1]
         $loginFail = [int]$Matches[2]
     }
-    $sumLine = $stdoutLines | Where-Object { $_ -like '*[LoadGen Summary]*' } | Select-Object -Last 1
+    $sumLine = $stdoutLines | Where-Object { $_ -match '\[LoadGen Summary\]' } | Select-Object -Last 1
     if ($sumLine -and $sumLine -match 'steadyWindowSec=([0-9.]+),\s*steadyRequests=(\d+),\s*steadyResponses=(\d+),\s*warmupExcluded=(\d+),\s*totalResends=(\d+),\s*readyBots=(\d+)') {
         $steadyWindowSec = [double]$Matches[1]
         $warmupExcluded = [long]$Matches[4]

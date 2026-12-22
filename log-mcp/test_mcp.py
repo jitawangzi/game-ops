@@ -1393,6 +1393,65 @@ class LogMcpTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_backend()
 
+    def test_round19_redaction_and_protocol_hardening(self) -> None:
+        """回归测试：第19轮 Authorization Digest、Cookie 空值/双分号/无空格时区、Bearer URL编码/+、%09/小写PEM/JSON斜杠URL、受保护协议头与解码后%00/%3b。"""
+        # 1. Authorization: Digest 完整脱敏
+        self.assertEqual(
+            mask_sensitive('Authorization: Digest username="alice", response="REAL_DIGEST_HASH"'),
+            "Authorization: Digest ***",
+        )
+        # 2. Set-Cookie / Cookie 空值属性、双分号、无空格 Expires 时区均不再断裂，且保留末尾 HttpOnly 语义
+        self.assertEqual(mask_sensitive("Set-Cookie: sid=abc; foo=; tok2=SECRET"), "Set-Cookie: ***")
+        self.assertEqual(mask_sensitive("Cookie: a=1;; sid=REAL_SESSION_SECRET_999"), "Cookie: ***")
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc123; Expires=Wed, 21 Oct 2026 07:28:00GMT; tok2=SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc123; Expires=Wed, 21 Oct 2015 07:28:00 GMT; HttpOnly"),
+            "Set-Cookie: ***; HttpOnly",
+        )
+        # 3. Bearer URL 编码、Bearer+、%09、passphrase、小写 PEM、JSON 转义 URL、逗号多连接串、连字符 passport-session
+        self.assertEqual(
+            mask_sensitive("Bearer ab%2Bcdefghijkl Bearer abcdefghijkl%2Bmnop Bearer+REAL_BEARER_TOKEN_12345"),
+            "Bearer *** Bearer *** Bearer+***",
+        )
+        self.assertEqual(mask_sensitive("token%09=%09SECRET123 passphrase=MY_SECRET"), "token%09=%09*** passphrase=***")
+        self.assertEqual(
+            mask_sensitive("-----begin private key-----\nSECRET\n-----end private key-----"),
+            "-----begin private key-----***-----end private key-----",
+        )
+        self.assertEqual(
+            mask_sensitive(r"http:\/\/admin:SECRET@example.com\/api"),
+            r"http:\/\/admin:***@example.com\/api",
+        )
+        self.assertEqual(
+            mask_sensitive("redis://u:p1@h1:6379,redis://u:p2@h2:6379"),
+            "redis://u:***@h1:6379,redis://u:***@h2:6379",
+        )
+        self.assertEqual(mask_sensitive("error passport-session-abcdef123456"), "error passport-session-***")
+
+        # 4. 长 Bearer 与多编码 ReDoS 线性保护
+        t0 = time.monotonic()
+        mask_sensitive("Bearer " + ("a" * 4000))
+        mask_sensitive("Bearer " + ("%2B" * 4000))
+        mask_sensitive("Set-Cookie: a=1" + (";;;;" * 500))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        # 5. LOG_AUTH_HEADER 禁止覆盖受保护 HTTP 协议头
+        for bad_hdr in ("Host: evil.com", "Content-Length: 0", "Accept-Encoding: identity", "Transfer-Encoding: chunked"):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend("http://127.0.0.1:9428", auth_header=bad_hdr)
+
+        # 6. _validate_and_split_url 拒绝解码后的 NUL (%00) 与分号 (%3b)
+        for bad_url in (
+            "http://127.0.0.1:9428/foo%00bar",
+            "http://127.0.0.1:9428/a%3bparam=1",
+            "http://127.0.0.1:9428/a%253bparam=1",
+        ):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend(bad_url)
+
 
 if __name__ == "__main__":
     unittest.main()

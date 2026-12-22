@@ -87,10 +87,14 @@ build_java_cmd() {
         "-Xlog:gc*,safepoint:${SERVICE_LOG_DIR}/gc/gc.log:time,uptime:filecount=20,filesize=50M"
     )
 
-    # 共享基础参数
+    # 共享基础参数（局部禁 glob，防止参数中的 * / ? 被当前目录文件展开）
     local opt
+    local was_noglob=0
+    [[ "$-" == *f* ]] && was_noglob=1
+    set -f
     # shellcheck disable=SC2206
     local base_opts=(${JVM_BASE_OPTS})
+    if [[ "$was_noglob" -eq 0 ]]; then set +f; fi
     for opt in "${base_opts[@]}"; do
         JAVA_CMD_ARR+=("$opt")
     done
@@ -156,20 +160,29 @@ build_java_cmd() {
         JAVA_CMD_ARR+=("-Ddev_meta=${APOLLO_META}")
     fi
 
-    # GM 控制台鉴权（如有配置）
+    # GM 控制台鉴权（如有配置，通过环境变量传递给 Java 进程，避免在 ps / /proc/<pid>/cmdline 暴露明文 Token；
+    # GmSecurityPolicy.getOpsToken() 原生优先读 gm.http.opsToken 并回退 GM_HTTP_OPS_TOKEN 环境变量）
     if [[ -n "${GM_HTTP_OPS_TOKEN:-}" ]]; then
-        JAVA_CMD_ARR+=("-Dgm.http.opsToken=${GM_HTTP_OPS_TOKEN}")
+        export GM_HTTP_OPS_TOKEN
     fi
 
-    # 额外自定义参数
+    # 额外自定义参数（局部禁 glob，防止参数中的 * / ? 展开）
     if [[ -n "${EXTRA_JAVA_OPTS:-}" ]]; then
+        local extra_noglob=0
+        [[ "$-" == *f* ]] && extra_noglob=1
+        set -f
         # shellcheck disable=SC2206
         local extra_opts=(${EXTRA_JAVA_OPTS})
+        if [[ "$extra_noglob" -eq 0 ]]; then set +f; fi
         JAVA_CMD_ARR+=("${extra_opts[@]}")
     fi
     if [[ -n "${SERVICE_JAVA_OPTS:-}" ]]; then
+        local srv_noglob=0
+        [[ "$-" == *f* ]] && srv_noglob=1
+        set -f
         # shellcheck disable=SC2206
         local srv_opts=(${SERVICE_JAVA_OPTS})
+        if [[ "$srv_noglob" -eq 0 ]]; then set +f; fi
         JAVA_CMD_ARR+=("${srv_opts[@]}")
     fi
 

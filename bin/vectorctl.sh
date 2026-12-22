@@ -86,6 +86,9 @@ if [[ ! "$APP_IGNORE_OLDER_SECS" =~ ^[0-9]+$ ]]; then
     die "VECTOR_APP_IGNORE_OLDER_SECS 必须为非负整数秒，当前值: ${APP_IGNORE_OLDER_SECS}"
 fi
 VEC_TZ_OFFSET="${VECTOR_TIMEZONE_OFFSET:-+08:00}"
+if [[ ! "$VEC_TZ_OFFSET" =~ ^[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00)$ ]]; then
+    die "VECTOR_TIMEZONE_OFFSET 格式非法（期望如 +08:00 / -05:00 / +14:00），当前值: ${VEC_TZ_OFFSET}"
+fi
 BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
 VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( [[ "${IS_PRODUCTION:-0}" == "1" ]] && echo disk || echo memory )}"
 VEC_BUFFER_TYPE="${VEC_BUFFER_TYPE,,}"

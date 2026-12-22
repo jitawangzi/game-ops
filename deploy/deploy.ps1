@@ -647,10 +647,16 @@ switch ($Action) {
         $remoteDirLine = $linesOut | Where-Object { $_ -like 'PROFILE_DIR=*' } | Select-Object -Last 1
         if ($remoteDirLine) {
             $remoteProfDir = $remoteDirLine.Substring('PROFILE_DIR='.Length).Trim()
+            if ($remoteProfDir -notmatch '^/[A-Za-z0-9._/-]+$' -or $remoteProfDir -match '(^|/)\.\.(/|$)') {
+                throw "远程 profile.sh 返回了非法的 PROFILE_DIR: '$remoteProfDir'"
+            }
             $localOut = if (-not [string]::IsNullOrWhiteSpace($OutDir)) {
                 $OutDir
             } else {
                 $leaf = Split-Path -Leaf $remoteProfDir
+                if ([string]::IsNullOrWhiteSpace($leaf) -or $leaf -notmatch '^[A-Za-z0-9._-]+$' -or $leaf -eq '.' -or $leaf -eq '..') {
+                    throw "远程 PROFILE_DIR 末段目录名非法: '$leaf'"
+                }
                 Join-Path $OpsRoot "profiles\$normSvc\$leaf"
             }
             New-Item -ItemType Directory -Force -Path $localOut | Out-Null

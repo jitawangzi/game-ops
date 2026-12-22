@@ -542,10 +542,13 @@ function Invoke-RemoteScp {
     if (-not (Test-Path $LocalPath)) {
         throw "本地文件不存在，无法上传: $LocalPath"
     }
+    if ($LocalPath.StartsWith('-') -or $RemotePath.StartsWith('-')) {
+        throw "SCP 路径禁止以 '-' 开头: LocalPath='$LocalPath', RemotePath='$RemotePath'"
+    }
 
     $target = Get-SshTarget -Profile $Profile
     $scpArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'scp' -Interactive:$Interactive)
-    $scpArgs += @($LocalPath, "${target}:${RemotePath}")
+    $scpArgs += @('--', $LocalPath, "${target}:${RemotePath}")
 
     if ($DryRun) {
         Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] scp $($scpArgs -join ' ')"
@@ -570,10 +573,13 @@ function Invoke-RemoteScpDownload {
         [switch]$DryRun,
         [switch]$AllowFailure
     )
+    if ($RemotePath.StartsWith('-') -or $LocalPath.StartsWith('-')) {
+        throw "SCP 路径禁止以 '-' 开头: RemotePath='$RemotePath', LocalPath='$LocalPath'"
+    }
     $target = Get-SshTarget -Profile $Profile
     $scpArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'scp' -Interactive:$Interactive)
     if ($Recursive) { $scpArgs += '-r' }
-    $scpArgs += @("${target}:${RemotePath}", $LocalPath)
+    $scpArgs += @('--', "${target}:${RemotePath}", $LocalPath)
 
     if ($DryRun) {
         Write-OpsLog -Level 'INFO' -Message "[DRY-RUN] scp $($scpArgs -join ' ')"

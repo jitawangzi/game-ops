@@ -18,7 +18,7 @@ from typing import Any
 from .base import LogBackend
 
 _SECRET_KEY_NAMES = (
-    r"password|passwd|pwd|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?access[-_]?key|"
+    r"password|passwd|pwd|passphrase|token|access[-_]?token|refresh[-_]?token|secret|secret[-_]?access[-_]?key|"
     r"secret[-_]?key|app[-_]?secret|mch[-_]?key|partner[-_]?key|"
     r"x[-_]?api[-_]?key|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|"
     r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
@@ -26,7 +26,7 @@ _SECRET_KEY_NAMES = (
 )
 _SECRET_KEY_INDEX = r'''(?:(?:\[|%(?:25)?5[bB])(?:["']|%(?:25)?2[27])?[A-Za-z0-9_.-]{0,32}(?:["']|%(?:25)?2[27])?(?:\]|%(?:25)?5[dD]))?'''
 _SECRET_KEY_WRAP_CLOSE = r"(?:\]|%(?:25)?5[dD])?"
-_SECRET_SEP = r"(?:[ \t]|%(?:25)?20)*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?20)*"
+_SECRET_SEP = r"(?:[ \t]|%(?:25)?(?:20|09))*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?(?:20|09))*"
 _SECRET_AUTH_SCHEME = (
     r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
     r"(?:[ \t]+|%(?:25)?20))?"
@@ -38,15 +38,15 @@ _SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]|\\[^"'\\ \t\r\n\f\x
 _SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
 _SECRET_COOKIE_EXPIRES = (
     r"Expires=(?:[A-Za-z]{3,9},[ \t]{1,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
-    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{1,2}(?:GMT|UTC|[+-][0-9]{2}:?[0-9]{2})"
+    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{0,2}(?:GMT|UTC|[+-][0-9]{2}:?[0-9]{2})"
 )
 _SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders[ \t]*=[ \t]*[A-Za-z0-9_;-]+|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|[^, \t\r\n\f\x0b;"'\\\}\)\]]+))'''
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
-    r"(?s)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
+    r"(?is)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}://[^/ \t\r\n\f\x0b:@"'\\]{0,128}:)[^/?# \t\r\n\f\x0b"'\\]+(@)'''
+    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?://|\\\/\\\/)[^/ \t\r\n\f\x0b:@"'\\]{0,128}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
 )
 _SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
@@ -74,10 +74,10 @@ _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_COOKIE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,8}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL})){{0,64}}'''
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t;]{{0,8}}(?:(?:HttpOnly|Secure|Partitioned);[ \t;]{{0,8}}){{0,8}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?)){{0,64}}'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:,[ \t]*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
+    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:,[ \t]*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
 )
 _SECRET_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:%(?:25)?2[27])?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
@@ -89,10 +89,10 @@ _SECRET_JWT_PATTERN = re.compile(
     r"(^|[^A-Za-z0-9_])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
 )
 _SECRET_BARE_BEARER_PATTERN = re.compile(
-    r"(?i)((?:^|[^A-Za-z0-9_])Bearer(?:[ \t]+|%(?:25)?20))[A-Za-z0-9._~+/=-]{12,}"
+    r"(?i)((?:^|[^A-Za-z0-9_])Bearer(?:[ \t]+|%(?:25)?20|\+))(?:[A-Za-z0-9._~+/=-]{12,}(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._~+/=-]*){0,64}|(?:[A-Za-z0-9._~+/=-]|%[0-9A-Fa-f]{2}){12,128}[A-Za-z0-9._~+/=-]*)"
 )
 _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
-    r"(?i)((?:^|[^A-Za-z0-9_])(?:passport[_:]?session[_:]|session:))[A-Za-z0-9._-]{8,}"
+    r"(?i)((?:^|[^A-Za-z0-9_])(?:passport[_:-]?session[_:-]|session:))[A-Za-z0-9._-]{8,}"
 )
 
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
@@ -116,6 +116,20 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
 )
 
 _AUTH_HEADER_SCHEMES = r"(?i:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
+_FORBIDDEN_AUTH_HEADER_NAMES = frozenset(
+    {
+        "host",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "accept-encoding",
+        "accept",
+        "upgrade",
+        "te",
+        "trailer",
+        "keep-alive",
+    }
+)
 
 _RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
 _MAX_STACK_CHARS = 1500
@@ -174,8 +188,10 @@ def _validate_and_split_url(base_url: str) -> tuple[str, str]:
     else:
         if urllib.parse.unquote(decoded_path) != decoded_path:
             raise ValueError("非法 LOG_BACKEND_URL：路径包含过深嵌套百分号编码")
-    if "\\" in decoded_path:
-        raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含 '\\'")
+    if "\\" in decoded_path or ";" in decoded_path:
+        raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含 '\\' 或 ';'")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded_path):
+        raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含控制字符")
     if ".." in decoded_path:
         raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 '..' 穿越段")
     clean_url = raw.rstrip("/")
@@ -273,6 +289,10 @@ class VictoriaLogsBackend(LogBackend):
                 or re.match(r"^[A-Za-z0-9_-]+:\s*$", self.auth_header)
             ):
                 raise ValueError("非法 LOG_AUTH_HEADER：鉴权方案后缺少有效凭据")
+            if re.match(r"^[A-Za-z0-9_-]+:\s+\S", self.auth_header):
+                hdr_name = self.auth_header.split(":", 1)[0].strip().lower()
+                if hdr_name in _FORBIDDEN_AUTH_HEADER_NAMES:
+                    raise ValueError(f"非法 LOG_AUTH_HEADER：禁止覆盖受保护 HTTP 协议头 ({hdr_name})")
         self.timeout_sec = timeout_sec
         self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
