@@ -114,6 +114,17 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
             if "CORRUPT_NDJSON_LINE" in q:
                 self._send(200, '{"_msg":"ok"}\n{broken token=secret999\n')
                 return
+            if "TRUNCATED_PEM_CORRUPT" in q:
+                long_pem = "-----BEGIN PRIVATE KEY-----\\n" + ("MIIEvQIBADAN" * 45) + "\\n-----END PRIVATE KEY-----"
+                self._send(200, "{broken " + long_pem + "\n")
+                return
+            if "UNICODE_LS_NDJSON" in q:
+                raw_row = '{"_time":"2026-12-20T09:00:00Z","level":"INFO","log_type":"app","_msg":"chat\u2028line2\u2029end"}\n'
+                self._send(200, raw_row)
+                return
+            if "NAN_NDJSON_LINE" in q:
+                self._send(200, '{"_msg":"ok","score":NaN}\n')
+                return
             if "EMPTY_200_RESULT" in q:
                 self._send(200, "")
                 return
@@ -155,6 +166,8 @@ class _MockVictoriaLogsHandler(BaseHTTPRequestHandler):
                         "_msg": "MULTI_ROWS_1",
                     },
                 ]
+                if "sort by (_time) asc" in q:
+                    rows = list(reversed(rows))
                 self._send(200, "\n".join(json.dumps(r) for r in rows) + "\n")
                 return
             row = {
@@ -931,11 +944,11 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(out_lines[3]["result"], {})
 
     def test_order_asc_desc_blank_window_bool_limit_and_jsonrpc_null_id(self) -> None:
-        # order=asc / desc 排序行为
+        # order=asc / desc 排序行为（Mock 已真实区分 sort by (_time) asc/desc）
         _MockVictoriaLogsHandler.last_requests.clear()
         tl_asc = call_tool(self.backend, "get_player_timeline", {"account_id": "MULTI_ROWS", "order": "asc", "limit": 2})
         self.assertIn("sort by (_time) asc limit 3", _MockVictoriaLogsHandler.last_requests[-1]["query"])
-        self.assertEqual(tl_asc["entries"][0]["msg"], "MULTI_ROWS_3")
+        self.assertEqual(tl_asc["entries"][0]["msg"], "MULTI_ROWS_1")
         self.assertEqual(tl_asc["entries"][1]["msg"], "MULTI_ROWS_2")
 
         tl_desc = call_tool(self.backend, "get_player_timeline", {"account_id": "MULTI_ROWS", "order": "desc", "limit": 2})
@@ -987,6 +1000,99 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(out_lines[1]["error"]["code"], -32600)
         self.assertEqual(out_lines[2]["id"], 9)
         self.assertEqual(out_lines[2]["result"], {})
+
+    def test_round15_redos_unicode_pem_and_validation_hardening(self) -> None:
+        # 1. ReDoS 线性耗时保护（4000 个反斜杠、4000 个字母、重复未闭合 BEGIN）
+        t0 = time.monotonic()
+        mask_sensitive("\\" * 4000 + "x")
+        mask_sensitive("a" * 4000)
+        mask_sensitive("-----BEGIN PRIVATE KEY-----" * 80)
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+        self.assertLess(elapsed_ms, 200.0, f"ReDoS guard exceeded 200ms: {elapsed_ms:.1f}ms")
+
+        # 2. 第 15 轮新增脱敏绕过回归
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC"),
+            "-----BEGIN PRIVATE KEY-----***",
+        )
+        self.assertEqual(
+            mask_sensitive("redis://admin:p@ssw0rd@10.0.0.5:6379/0 https://admin:pass@host?email=bob@x.com"),
+            "redis://admin:***@10.0.0.5:6379/0 https://admin:***@host?email=bob@x.com",
+        )
+        self.assertEqual(
+            mask_sensitive('Cookie: a="b;c"; sid=SECRET999'),
+            "Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; HttpOnly; token2=SECRET999"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive(r"\\'password\\':\\'MyPass123\\' \'password\':\'MyPass456\'"),
+            r"\\'password\\':\\'***\\' \'password\':\'***\'",
+        )
+        self.assertEqual(
+            mask_sensitive("token=secret%2522next_field %2522token%2522%253A%2522secret123%2522"),
+            "token=***%2522next_field %2522token%2522%253A%2522***%2522",
+        )
+        self.assertEqual(
+            mask_sensitive(r"password=abc\def token%5B0%5D=secret123 Authorization: Negotiate YIIsecret123"),
+            "password=*** token%5B0%5D=*** Authorization: Negotiate ***",
+        )
+        # 确认受限反斜杠分支不二次破坏已脱敏的转义 JSON
+        self.assertEqual(
+            mask_sensitive(r'{\"password\":\"mysecret\",\"u\":\"a\"}'),
+            r'{\"password\":\"***\",\"u\":\"a\"}',
+        )
+
+        # 3. U+2028 / U+2029 NDJSON 不被拦腰截断；NaN NDJSON 被拒绝；超长截断 PEM 不泄露私钥正文
+        u_res = call_tool(self.backend, "search_by_code_anchor", {"keyword": "UNICODE_LS_NDJSON"})
+        self.assertEqual(u_res["count"], 1)
+        self.assertIn("\u2028", u_res["entries"][0]["msg"])
+        with self.assertRaises(RuntimeError):
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "NAN_NDJSON_LINE"})
+        with self.assertRaises(RuntimeError) as pem_err:
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "TRUNCATED_PEM_CORRUPT"})
+        self.assertNotIn("MIIEvQIBADAN", str(pem_err.exception))
+
+        # 4. 参数校验：start_time 拒整数、_clamp_limit 拒 0/负数/下划线/非ASCII数字、URL 拒 ; 和 ..、Auth 头拒空凭据并兼容 Token
+        from server import _clamp_limit, _parse_timeout_sec
+
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "log_health", {"start_time": 20261220})  # type: ignore[dict-item]
+        for bad_lim in (0, -50, "0", "-1", "1_000", "\u0661\u0660"):
+            with self.assertRaises(ValueError):
+                _clamp_limit(bad_lim)
+        for bad_to in ("1_0", "\u0661\u0660"):
+            with self.assertRaises(ValueError):
+                _parse_timeout_sec(bad_to)
+        self.assertEqual(
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Authorization:Token mytok")._headers()["Authorization"],
+            "Token mytok",
+        )
+        for bad_auth in ("Authorization: Bearer   ", "Bearer", "X-Api-Key:   ", "Authorization:"):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend("http://127.0.0.1:9428", auth_header=bad_auth)
+        for bad_url in (
+            "http://127.0.0.1:9428/vlogs;param=1",
+            "http://127.0.0.1:9428/vlogs/../admin",
+            "http://127.0.0.1:9428/%2e%2e/admin",
+        ):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend(bad_url)
+
+        # 5. cli.py 对 5000 位超大整数与 NaN 优雅退出码 2（无未捕获 Traceback）
+        cli_path = os.path.join(_SCRIPT_DIR, "cli.py")
+        for bad_json in ('{"limit":' + ("9" * 5000) + "}", '{"limit":NaN}'):
+            proc = subprocess.run(
+                [sys.executable, cli_path, "log_health", bad_json],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertNotIn("Traceback", proc.stderr)
 
 
 if __name__ == "__main__":

@@ -74,8 +74,8 @@ main() {
     local orig_args=("$raw_service")
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)       env_name="$2"; orig_args+=("$1" "$2"); shift 2 ;;
-            -p|--package)   pkg_path="$2"; orig_args+=("$1" "$2"); shift 2 ;;
+            -e|--env)       [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; orig_args+=("$1" "$2"); shift 2 ;;
+            -p|--package)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; pkg_path="$2"; orig_args+=("$1" "$2"); shift 2 ;;
             --clean-lib)    clean_lib="1"; orig_args+=("$1"); shift ;;
             --run-sql)      run_sql="1"; orig_args+=("$1"); shift ;;
             --no-backup)    no_backup="1"; orig_args+=("$1"); shift ;;
@@ -185,6 +185,8 @@ main() {
         elif [[ "$sync_log4j2" == "1" ]]; then
             cp "${GAME_DIR}/log4j2.xml" "${GAME_DIR}/log4j2.xml.bak.$(date +%Y%m%d%H%M%S)"
             cp "$log4j_tpl" "${GAME_DIR}/log4j2.xml"
+            # 仅保留最近 5 份 log4j2.xml 历史备份，避免长期积累随代码目录打包
+            ls -1t "${GAME_DIR}"/log4j2.xml.bak.* 2>/dev/null | tail -n +6 | xargs -r rm -f || true
             log_info "已按 --sync-log4j2 备份并刷新日志配置: ${log4j_tpl} -> ${GAME_DIR}/log4j2.xml"
         fi
     fi

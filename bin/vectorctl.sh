@@ -27,8 +27,8 @@ ENV_NAME=""
 LINES=80
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -e|--env)   ENV_NAME="$2"; shift 2 ;;
-        -n|--lines) LINES="$2"; shift 2 ;;
+        -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
+        -n|--lines) [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; LINES="$2"; shift 2 ;;
         -h|--help)  usage; exit 0 ;;
         *)          die "未知选项: $1" ;;
     esac
@@ -39,8 +39,8 @@ load_ops_config "" "$ENV_NAME"
 assert_no_control_chars() {
     local name="$1"
     local val="$2"
-    if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
-        die "${name} 包含非法换行或回车控制字符，已中止操作以防 YAML/curl 配置注入"
+    if [[ "$val" == *[[:cntrl:]]* ]]; then
+        die "${name} 包含非法控制字符，已中止操作以防 YAML/curl 配置注入"
     fi
 }
 
@@ -50,6 +50,9 @@ regex_escape() {
 
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
+fi
+if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" && -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
+    log_warn "同时配置了 Basic Auth 与 VICTORIALOGS_AUTH_TOKEN：Vector 将优先使用 Basic Auth，VICTORIALOGS_AUTH_TOKEN 不会生效"
 fi
 assert_no_control_chars "VICTORIALOGS_AUTH_USER" "${VICTORIALOGS_AUTH_USER:-}"
 assert_no_control_chars "VICTORIALOGS_AUTH_PASS" "${VICTORIALOGS_AUTH_PASS:-}"
@@ -71,12 +74,27 @@ done
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
 GAME_ARCHIVE_LOG_GLOB="${VECTOR_APP_ARCHIVE_GLOB:-${APP_BASE_DIR}/*/logs/system/*/app.*.jsonl}"
 APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-86400}"
+if [[ ! "$APP_IGNORE_OLDER_SECS" =~ ^[0-9]+$ ]]; then
+    die "VECTOR_APP_IGNORE_OLDER_SECS 必须为非负整数秒，当前值: ${APP_IGNORE_OLDER_SECS}"
+fi
 VEC_TZ_OFFSET="${VECTOR_TIMEZONE_OFFSET:-+08:00}"
 BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
 VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( [[ "${IS_PRODUCTION:-0}" == "1" ]] && echo disk || echo memory )}"
+VEC_BUFFER_TYPE="${VEC_BUFFER_TYPE,,}"
+if [[ "$VEC_BUFFER_TYPE" != "disk" && "$VEC_BUFFER_TYPE" != "memory" ]]; then
+    die "VECTOR_BUFFER_TYPE 仅允许 disk 或 memory，当前值: ${VEC_BUFFER_TYPE}"
+fi
 VEC_BUFFER_WHEN_FULL="${VECTOR_BUFFER_WHEN_FULL:-drop_newest}"
+VEC_BUFFER_WHEN_FULL="${VEC_BUFFER_WHEN_FULL,,}"
+if [[ "$VEC_BUFFER_WHEN_FULL" != "drop_newest" && "$VEC_BUFFER_WHEN_FULL" != "block" ]]; then
+    die "VECTOR_BUFFER_WHEN_FULL 仅允许 drop_newest 或 block，当前值: ${VEC_BUFFER_WHEN_FULL}"
+fi
 VEC_LOG_LEVEL="${VECTOR_LOG_LEVEL:-warn}"
 VEC_API_ENABLED="${VECTOR_API_ENABLED:-true}"
+VEC_API_ENABLED="${VEC_API_ENABLED,,}"
+if [[ "$VEC_API_ENABLED" != "true" && "$VEC_API_ENABLED" != "false" ]]; then
+    die "VECTOR_API_ENABLED 仅允许 true 或 false，当前值: ${VEC_API_ENABLED}"
+fi
 VEC_API_ADDRESS="${VECTOR_API_ADDRESS:-127.0.0.1:8686}"
 VEC_START_TIMEOUT_SEC="${VECTOR_START_TIMEOUT_SEC:-15}"
 if [[ ! "$VEC_START_TIMEOUT_SEC" =~ ^[0-9]+$ || "$VEC_START_TIMEOUT_SEC" -lt 1 ]]; then
@@ -105,7 +123,11 @@ if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     fi
     VEC_BUFFER_LIMIT_LINE="max_size: ${VEC_BUFFER_MAX_SIZE}"
 else
-    VEC_BUFFER_LIMIT_LINE="max_events: ${VECTOR_BUFFER_MAX_EVENTS:-10000}"
+    VEC_BUFFER_MAX_EVENTS="${VECTOR_BUFFER_MAX_EVENTS:-10000}"
+    if [[ ! "$VEC_BUFFER_MAX_EVENTS" =~ ^[0-9]+$ || "$VEC_BUFFER_MAX_EVENTS" -lt 1 ]]; then
+        die "VECTOR_BUFFER_MAX_EVENTS 必须为正整数，当前值: ${VEC_BUFFER_MAX_EVENTS}"
+    fi
+    VEC_BUFFER_LIMIT_LINE="max_events: ${VEC_BUFFER_MAX_EVENTS}"
 fi
 
 yaml_escape() {
@@ -158,16 +180,16 @@ render_config() {
         trap 'rm -f "$tmp_stage" "$tmp_out"' EXIT
         umask 077
         sed \
-            -e "s|__VECTOR_DATA_DIR__|$(sed_escape "$VEC_DATA")|g" \
+            -e "s|__VECTOR_DATA_DIR__|$(sed_escape "$(yaml_escape "$VEC_DATA")")|g" \
             -e "s|__VECTOR_API_ENABLED__|$(sed_escape "$VEC_API_ENABLED")|g" \
-            -e "s|__VECTOR_API_ADDRESS__|$(sed_escape "$VEC_API_ADDRESS")|g" \
-            -e "s|__GAME_LOG_GLOB__|$(sed_escape "$GAME_LOG_GLOB")|g" \
-            -e "s|__GAME_ARCHIVE_LOG_GLOB__|$(sed_escape "$GAME_ARCHIVE_LOG_GLOB")|g" \
+            -e "s|__VECTOR_API_ADDRESS__|$(sed_escape "$(yaml_escape "$VEC_API_ADDRESS")")|g" \
+            -e "s|__GAME_LOG_GLOB__|$(sed_escape "$(yaml_escape "$GAME_LOG_GLOB")")|g" \
+            -e "s|__GAME_ARCHIVE_LOG_GLOB__|$(sed_escape "$(yaml_escape "$GAME_ARCHIVE_LOG_GLOB")")|g" \
             -e "s|__VECTOR_APP_IGNORE_OLDER_SECS__|$(sed_escape "$APP_IGNORE_OLDER_SECS")|g" \
-            -e "s|__VECTOR_TIMEZONE_OFFSET__|$(sed_escape "$VEC_TZ_OFFSET")|g" \
-            -e "s|__BI_LOG_GLOB__|$(sed_escape "$BI_LOG_GLOB")|g" \
-            -e "s|__OPS_ENV__|$(sed_escape "$OPS_ENV")|g" \
-            -e "s|__VICTORIALOGS_URL__|$(sed_escape "$VLOGS_URL")|g" \
+            -e "s|__VECTOR_TIMEZONE_OFFSET__|$(sed_escape "$(yaml_escape "$VEC_TZ_OFFSET")")|g" \
+            -e "s|__BI_LOG_GLOB__|$(sed_escape "$(yaml_escape "$BI_LOG_GLOB")")|g" \
+            -e "s|__OPS_ENV__|$(sed_escape "$(yaml_escape "$OPS_ENV")")|g" \
+            -e "s|__VICTORIALOGS_URL__|$(sed_escape "$(yaml_escape "$VLOGS_URL")")|g" \
             -e "s|__VECTOR_BUFFER_TYPE__|$(sed_escape "$VEC_BUFFER_TYPE")|g" \
             -e "s|__VECTOR_BUFFER_LIMIT_LINE__|$(sed_escape "$VEC_BUFFER_LIMIT_LINE")|g" \
             -e "s|__VECTOR_BUFFER_WHEN_FULL__|$(sed_escape "$VEC_BUFFER_WHEN_FULL")|g" \
@@ -218,7 +240,9 @@ list_vector_pids() {
         local pid
         pid="$(tr -dc '0-9' < "$VEC_PID_FILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            if tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "vector"; then
+            local cmd0=""
+            IFS= read -r -d '' cmd0 < "/proc/${pid}/cmdline" 2>/dev/null || true
+            if [[ "$cmd0" == "$VEC_BIN" || "$(basename -- "$cmd0")" == "vector" ]]; then
                 pids=("$pid")
             fi
         fi
@@ -399,11 +423,15 @@ do_restart() {
     if [[ -f "$VEC_CFG" ]]; then
         mkdir -p "$VEC_CFG_DIR"
         backup_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.backup.XXXXXX.yaml")"
-        (
+        if ! (
             umask 077
             cp -p "$VEC_CFG" "$backup_cfg"
             chmod 600 "$backup_cfg"
-        )
+        ); then
+            rm -f "$backup_cfg"
+            log_error "备份原 Vector 配置失败: ${VEC_CFG}"
+            return 1
+        fi
     fi
 
     if ! do_stop; then
@@ -430,8 +458,10 @@ do_restart() {
                 log_error "回滚旧配置后启动仍失败，请检查 ${VEC_LOG_FILE}"
             fi
         else
-            log_warn "Vector 进程仍在后台运行 (PIDs: ${running_after_fail[*]})，保留原备份配置供人工核对，清理临时文件"
-            rm -f "$backup_cfg"
+            local saved_backup="${VEC_CFG}.rollback.$(date +%Y%m%d%H%M%S)"
+            chmod 600 "$backup_cfg"
+            mv -f "$backup_cfg" "$saved_backup"
+            log_warn "Vector 进程仍在后台运行 (PIDs: ${running_after_fail[*]})，已将旧配置备份保留至: ${saved_backup}"
         fi
     fi
     return 1

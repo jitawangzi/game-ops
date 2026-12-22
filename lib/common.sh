@@ -253,6 +253,20 @@ find_java_pids() {
     done
 }
 
+_GAME_OPS_FALLBACK_LOCK_DIRS=()
+_GAME_OPS_PREV_EXIT_TRAP=""
+_GAME_OPS_LOCK_TRAP_INSTALLED="0"
+
+_cleanup_fallback_locks() {
+    local d
+    for d in "${_GAME_OPS_FALLBACK_LOCK_DIRS[@]}"; do
+        [[ -n "$d" ]] && rmdir "$d" 2>/dev/null || true
+    done
+    if [[ -n "$_GAME_OPS_PREV_EXIT_TRAP" ]]; then
+        eval "$_GAME_OPS_PREV_EXIT_TRAP"
+    fi
+}
+
 # 获取文件锁（使用 flock，退出自动释放）
 # 用法: acquire_service_lock "/server/log/locks/gameserver.lock" 30
 acquire_service_lock() {
@@ -270,7 +284,7 @@ acquire_service_lock() {
         return 0
     fi
 
-    # 回退到基于目录原子创建的锁
+    # 回退到基于目录原子创建的锁（使用全局数组与 trap 串联，避免覆盖已有 EXIT trap 或特殊字符注入）
     local lock_dir="${lock_file}.d"
     local waited=0
     while ! mkdir "$lock_dir" 2>/dev/null; do
@@ -281,7 +295,16 @@ acquire_service_lock() {
         fi
         sleep 1
     done
-    trap 'rmdir "'"$lock_dir"'" 2>/dev/null || true' EXIT
+    _GAME_OPS_FALLBACK_LOCK_DIRS+=("$lock_dir")
+    if [[ "$_GAME_OPS_LOCK_TRAP_INSTALLED" != "1" ]]; then
+        local existing_trap
+        existing_trap="$(trap -p EXIT | sed -E "s/^trap -- '(.*)' EXIT$/\1/" || true)"
+        if [[ -n "$existing_trap" && "$existing_trap" != "_cleanup_fallback_locks" ]]; then
+            _GAME_OPS_PREV_EXIT_TRAP="$existing_trap"
+        fi
+        trap _cleanup_fallback_locks EXIT
+        _GAME_OPS_LOCK_TRAP_INSTALLED="1"
+    fi
     return 0
 }
 

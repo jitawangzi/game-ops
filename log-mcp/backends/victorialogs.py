@@ -22,33 +22,44 @@ _SECRET_KEY_NAMES = (
     r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
     r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt|credential|authorization|(?:set[-_]?)?cookie"
 )
+_SECRET_KEY_INDEX = r"(?:(?:\[|%(?:25)?5[bB])[A-Za-z0-9_.-]{0,32}(?:\]|%(?:25)?5[dD]))?"
 _SECRET_SEP = r"(?:[ \t]|%(?:25)?20)*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?20)*"
-_SECRET_AUTH_SCHEME = r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|WECHATPAY2-[A-Z0-9-]+)(?:[ \t]+|%(?:25)?20))?"
-_SECRET_UNQUOTED_VAL = r'''(?:[^&\s,;"'\\\}\)\]%]|%[^2\s&]|%2[^256\s&]|%25[^2\s&]|%252[^6\s&])+'''
+_SECRET_AUTH_SCHEME = (
+    r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
+    r"(?:[ \t]+|%(?:25)?20))?"
+)
+_SECRET_UNQUOTED_VAL = r'''(?:[^&\s,;"'\\\}\)\]%]|\\[^"'\\\s&,;\}\)\]\r\n]|%[^2\s&]|%2[^256\s&]|%25[^2\s&]|%252[^26\s&])+'''
+_SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
-    r"(?s)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY-----)"
+    r"(?s)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'\\]*:)[^@\s/"'\\]+(@)'''
+    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}://[^/\s:@"'\\]{0,64}:)[^/?#\s"'\\]+(@)'''
 )
 _SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{2,}}["'])?(?:{_SECRET_KEY_NAMES})(?:\\{{2,}}["'])?{_SECRET_SEP}\\{{2,}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^"\\\r\n])+'''
+    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_SEP}\\{{2,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^"\\\r\n])+'''
 )
 _SECRET_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES})(?:\\?["'])?{_SECRET_SEP}\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])+'''
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])+'''
 )
 _SECRET_DOUBLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES})(?:\\?["'])?{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
+)
+_SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\{{2,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{2,16}}["'])?{_SECRET_SEP}\\{{2,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^'\\\r\n])+'''
+)
+_SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}\\'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])+'''
 )
 _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES})(?:\\?["'])?{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
+    rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_COOKIE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP}){_SECRET_UNQUOTED_VAL}(?:;[ \t]*[A-Za-z0-9_.-]+={_SECRET_UNQUOTED_VAL})*'''
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+="(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})(?:;[ \t]*(?:(?:HttpOnly|Secure|Partitioned);[ \t]*){{0,3}}[A-Za-z0-9_.-]+={_SECRET_COOKIE_VAL})*'''
 )
 _SECRET_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%22)?(?:{_SECRET_KEY_NAMES})(?:\\?["']|%22)?{_SECRET_SEP}(?:%22)?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
+    rf'''(?i)((?:\\?["']|%(?:25)?22)?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?22)?{_SECRET_SEP}(?:%(?:25)?22)?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
 )
 _SECRET_BRACKET_PATTERN = re.compile(
     rf"(?i)((?:{_SECRET_KEY_NAMES})\[)(?:[^\]\\\r\n]|\\[^\r\n])+"
@@ -69,6 +80,8 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_DOUBLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_MULTI_COOKIE_PATTERN, r"\1***", "${1}***"),
     (_SECRET_KV_PATTERN, r"\1***", "${1}***"),
@@ -100,8 +113,12 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"非标准 JSON 常量: {token}")
+
+
 def _validate_and_split_url(base_url: str) -> tuple[str, str]:
-    """校验 LOG_BACKEND_URL 仅允许 http/https，禁止内联 userinfo/query/fragment/控制符，返回 (request_url, display_url)。"""
+    """校验 LOG_BACKEND_URL 仅允许 http/https，禁止内联 userinfo/query/fragment/path 参数/路径穿越/控制符。"""
     raw = (base_url or "").strip()
     if not raw or any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in raw):
         raise ValueError("非法 LOG_BACKEND_URL：不能为空或包含空白/控制字符")
@@ -114,6 +131,11 @@ def _validate_and_split_url(base_url: str) -> tuple[str, str]:
         raise ValueError("非法 LOG_BACKEND_URL：禁止在 URL 中内联账号密码，请改用 LOG_AUTH_USER / LOG_AUTH_PASS")
     if parsed.query or parsed.fragment:
         raise ValueError("非法 LOG_BACKEND_URL：不允许包含 query 参数或 fragment")
+    if ";" in parsed.path:
+        raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 ';' 参数分隔符")
+    for seg in parsed.path.split("/"):
+        if seg == ".." or urllib.parse.unquote(seg).strip() == "..":
+            raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 '..' 穿越段")
     clean_url = raw.rstrip("/")
     return clean_url, clean_url
 
@@ -201,6 +223,12 @@ class VictoriaLogsBackend(LogBackend):
         if auth_header is not None and ("\r" in auth_header or "\n" in auth_header):
             raise ValueError("非法 LOG_AUTH_HEADER：禁止包含换行或回车控制字符")
         self.auth_header = auth_header.strip() if auth_header else None
+        if self.auth_header:
+            # 拦截无凭据的空方案头（如 "Authorization: Bearer"、"Bearer"、"X-Api-Key:"）
+            if re.match(r"^(?i:Authorization)\s*:\s*(?:(?i:Bearer|Basic|Digest|Token|ApiKey)\s*)?$", self.auth_header) or re.match(
+                r"^(?i:Bearer|Basic|Digest|Token|ApiKey)$", self.auth_header
+            ) or re.match(r"^[A-Za-z0-9-]+:\s*$", self.auth_header):
+                raise ValueError("非法 LOG_AUTH_HEADER：鉴权方案后缺少有效凭据")
         self.timeout_sec = timeout_sec
         self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
@@ -212,14 +240,14 @@ class VictoriaLogsBackend(LogBackend):
         if self.auth_header:
             # 自定义 HTTP Header 须写成 "Header-Name: value"（冒号后带空白），
             # 以便将无空格的裸 Token（如 "key_id:secret"）安全回落为 Authorization: Bearer；
-            # 但对无歧义的 "Authorization:Bearer/Basic/Digest ..." 仍兼容识别为 Authorization 头。
+            # 但对无歧义的 "Authorization:Bearer/Basic/Digest/Token/ApiKey ..." 仍兼容识别为 Authorization 头。
             if re.match(r"^[A-Za-z0-9-]+:\s+\S", self.auth_header):
                 k, v = self.auth_header.split(":", 1)
                 headers[k.strip()] = v.strip()
-            elif re.match(r"^(?i:Authorization):\s*(?i:Bearer|Basic|Digest)\s+\S", self.auth_header):
+            elif re.match(r"^(?i:Authorization):\s*(?i:Bearer|Basic|Digest|Token|ApiKey)\s+\S", self.auth_header):
                 _, v = self.auth_header.split(":", 1)
                 headers["Authorization"] = v.strip()
-            elif re.match(r"^(?i:Bearer|Basic|Digest)\s+", self.auth_header):
+            elif re.match(r"^(?i:Bearer|Basic|Digest)\s+\S", self.auth_header):
                 headers["Authorization"] = self.auth_header
             else:
                 headers["Authorization"] = f"Bearer {self.auth_header}"
@@ -349,19 +377,20 @@ class VictoriaLogsBackend(LogBackend):
             },
         )
         items: list[dict[str, Any]] = []
-        for idx, raw_line in enumerate(body.splitlines(), start=1):
-            line = raw_line.strip()
+        # 严禁使用 str.splitlines()，避免 U+2028/U+2029/NEL 等 Unicode 分隔符把单条合法 JSON 拦腰截断
+        for idx, raw_line in enumerate(body.split("\n"), start=1):
+            line = raw_line.rstrip("\r").strip()
             if not line:
                 continue
             try:
-                parsed = json.loads(line)
-            except (json.JSONDecodeError, RecursionError) as exc:
-                sample = mask_sensitive(line[:400])[:160]
+                parsed = json.loads(line, parse_constant=_reject_json_constant)
+            except (json.JSONDecodeError, RecursionError, ValueError) as exc:
+                sample = mask_sensitive(line[:4096])[:160]
                 raise RuntimeError(
                     f"VictoriaLogs 返回非 JSON 响应（第 {idx} 行解析失败，疑似网关/SSO 拦截或响应截断）: {sample}"
                 ) from exc
             if not isinstance(parsed, dict):
-                sample = mask_sensitive(line[:400])[:160]
+                sample = mask_sensitive(line[:4096])[:160]
                 raise RuntimeError(
                     f"VictoriaLogs 返回非法 NDJSON 结构（第 {idx} 行预期对象，收到 {type(parsed).__name__}）: {sample}"
                 )

@@ -38,7 +38,7 @@ function Resolve-NormalizedService {
 function ConvertTo-BashSingleQuoted {
     param([AllowEmptyString()][string]$Value)
     if ($null -eq $Value) { return "''" }
-    return "'" + $Value.Replace("'", "'""'""'") + "'"
+    return "'" + $Value.Replace("'", "'\''") + "'"
 }
 
 function Get-DeployProfile {
@@ -746,7 +746,7 @@ function Sync-ConfigTables {
             New-Item -ItemType Directory -Force -Path $gameTargetXml | Out-Null
             Copy-Item -Path (Join-Path $outputDir 'xml\data\*') -Destination $gameTargetXml -Force -ErrorAction SilentlyContinue
         }
-        if (Test-Path $globalConst -and (Test-Path (Join-Path $repo 'login\target\classes'))) {
+        if ((Test-Path $globalConst) -and (Test-Path (Join-Path $repo 'login\target\classes'))) {
             $loginTargetXml = Join-Path $repo 'login\target\classes\xml'
             New-Item -ItemType Directory -Force -Path $loginTargetXml | Out-Null
             Copy-Item -Path $globalConst -Destination (Join-Path $loginTargetXml 'GlobalConst.xml') -Force

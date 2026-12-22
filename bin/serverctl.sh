@@ -441,9 +441,9 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)    env_name="$2"; shift 2 ;;
+            -e|--env)    [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
             -f|--force)  force="1"; shift ;;
-            -n|--lines)  lines="$2"; shift 2 ;;
+            -n|--lines)  [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; lines="$2"; shift 2 ;;
             --follow)    follow="1"; shift ;;
             -h|--help)   usage; exit 0 ;;
             *)           die "未知选项: $1" ;;

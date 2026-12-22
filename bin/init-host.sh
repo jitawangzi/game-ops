@@ -180,7 +180,7 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)      env_name="$2"; shift 2 ;;
+            -e|--env)      [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
             --no-aliases)  do_aliases="0"; shift ;;
             --no-symlinks) do_symlinks="0"; shift ;;
             -h|--help)     usage; exit 0 ;;

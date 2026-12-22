@@ -530,8 +530,8 @@ switch ($Action) {
 
     'log-query' {
         if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
-            if ($LogFile -match '\.\.' -or $LogFile -notmatch '^[A-Za-z0-9._/*-]+$') {
-                throw "非法 -LogFile 参数 [$LogFile]：不允许 '..' 或特殊字符，仅允许相对文件名/通配符（如 error.log 或 game-*.log）"
+            if ($LogFile.StartsWith('/') -or $LogFile -match '\.\.' -or $LogFile -notmatch '^[A-Za-z0-9._/*-]+$') {
+                throw "非法 -LogFile 参数 [$LogFile]：不允许绝对路径、'..' 或特殊字符，仅允许相对文件名/子路径通配符（如 error.log 或 system/app.jsonl）"
             }
         }
         $safeLines = [Math]::Max(1, [Math]::Min($Lines, 2000))
@@ -551,8 +551,13 @@ switch ($Action) {
             }
             $qRoot = ConvertTo-BashSingleQuoted -Value $logRoot
             $nameExpr = if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
-                $qName = ConvertTo-BashSingleQuoted -Value $LogFile
-                "-name $qName"
+                if ($LogFile.Contains('/')) {
+                    $qPath = ConvertTo-BashSingleQuoted -Value "*/$LogFile"
+                    "-path $qPath"
+                } else {
+                    $qName = ConvertTo-BashSingleQuoted -Value $LogFile
+                    "-name $qName"
+                }
             } else {
                 "-name '*.log'"
             }

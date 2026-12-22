@@ -199,9 +199,9 @@ try {
     } '仅配置只读通道' 'prod read-only logserver rejects rw'
     Pass-Test 'RO/RW physical isolation enforcement'
 
-    # 7. ConvertTo-BashSingleQuoted 防注入
+    # 7. ConvertTo-BashSingleQuoted 防注入（不含双引号，兼容 PowerShell 5.1 与 7+）
     $quoted = ConvertTo-BashSingleQuoted -Value "ERROR; rm -rf /; 'test'"
-    Assert-Equal "'ERROR; rm -rf /; '""'""'test'""'""''" $quoted 'single quotes safely escaped'
+    Assert-Equal "'ERROR; rm -rf /; '\''test'\'''" $quoted 'single quotes safely escaped'
     Pass-Test 'ConvertTo-BashSingleQuoted escaping'
 
     # 8. deploy.ps1 CLI 端到端测试（隔离临时目录）
@@ -229,6 +229,11 @@ try {
     Assert-Throws {
         & $tmpDeployScript -Env prod-s1 -Action log-query -LogFile '../secrets.conf' -DryRun
     } '非法 -LogFile' 'CLI log-query rejects path traversal'
+    Assert-Throws {
+        & $tmpDeployScript -Env prod-s1 -Action log-query -LogFile '/etc/passwd' -DryRun
+    } '非法 -LogFile' 'CLI log-query rejects absolute path'
+    $drySubpathLog = (& $tmpDeployScript -Env prod-s1 -Action log-query -LogFile 'system/app.jsonl' -DryRun 6>&1 | Out-String)
+    Assert-True ($drySubpathLog -match "-path '\*/system/app\.jsonl'") 'CLI log-query uses -path for relative subdir LogFile'
     Pass-Test 'deploy.ps1 CLI end-to-end routing & safety gates'
 
     Write-Host "`nAll $passed deploy-routing tests passed!" -ForegroundColor Green

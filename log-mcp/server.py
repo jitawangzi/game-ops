@@ -65,15 +65,17 @@ def _parse_bool(raw: Any, default: bool) -> bool:
 _MAX_TIMEOUT_SEC = 300
 
 
+_ASCII_INT_PATTERN = re.compile(r"^[+-]?[0-9]+$")
+
+
 def _parse_timeout_sec(raw: str | None, default: int = 15) -> int:
     """解析并校验单次 HTTP 超时秒数，限制在 [1, 300] 秒。"""
     text = (raw or "").strip()
     if not text:
         return default
-    try:
-        val = int(text)
-    except ValueError as exc:
-        raise ValueError(f"非法 LOG_TIMEOUT_SEC={raw!r}，必须是 1..{_MAX_TIMEOUT_SEC} 之间的整数") from exc
+    if not _ASCII_INT_PATTERN.match(text):
+        raise ValueError(f"非法 LOG_TIMEOUT_SEC={raw!r}，必须是 1..{_MAX_TIMEOUT_SEC} 之间的纯 ASCII 整数")
+    val = int(text)
     if not (1 <= val <= _MAX_TIMEOUT_SEC):
         raise ValueError(f"LOG_TIMEOUT_SEC 超出范围: {val}，允许范围为 1..{_MAX_TIMEOUT_SEC}")
     return val
@@ -137,20 +139,21 @@ def _clamp_limit(raw_limit: Any, default: int = 100, max_limit: int = _MAX_LIMIT
     if raw_limit is None:
         return default
     if isinstance(raw_limit, (bool, float)):
-        raise ValueError(f"非法 limit 参数: 必须为整数，收到 {type(raw_limit).__name__} ({raw_limit!r})")
+        raise ValueError(f"非法 limit 参数: 必须为正整数，收到 {type(raw_limit).__name__} ({raw_limit!r})")
     if isinstance(raw_limit, int):
         val = raw_limit
     elif isinstance(raw_limit, str):
         text = raw_limit.strip()
         if not text:
             return default
-        try:
-            val = int(text)
-        except ValueError as exc:
-            raise ValueError(f"非法 limit 参数: 必须为整数，收到 {raw_limit!r}") from exc
+        if not _ASCII_INT_PATTERN.match(text):
+            raise ValueError(f"非法 limit 参数: 必须为纯 ASCII 正整数，收到 {raw_limit!r}")
+        val = int(text)
     else:
-        raise ValueError(f"非法 limit 参数: 必须为整数，收到 {type(raw_limit).__name__}")
-    return max(1, min(val, max_limit))
+        raise ValueError(f"非法 limit 参数: 必须为正整数，收到 {type(raw_limit).__name__}")
+    if val < 1:
+        raise ValueError(f"非法 limit 参数: 必须 >= 1，收到 {val}")
+    return min(val, max_limit)
 
 
 def _parse_iso_time(raw: str, field_name: str, default_tz: timezone | None = None) -> datetime:
@@ -168,10 +171,8 @@ def _parse_iso_time(raw: str, field_name: str, default_tz: timezone | None = Non
 def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple[str, str]:
     default_start, default_end = _default_window(default_hours)
     default_tz = _parse_default_tz()
-    raw_start = args.get("start_time")
-    raw_end = args.get("end_time")
-    start = str(raw_start).strip() if raw_start is not None and str(raw_start).strip() else default_start
-    end = str(raw_end).strip() if raw_end is not None and str(raw_end).strip() else default_end
+    start = _parse_optional_str(args, "start_time") or default_start
+    end = _parse_optional_str(args, "end_time") or default_end
     start_dt = _parse_iso_time(start, "start_time", default_tz)
     end_dt = _parse_iso_time(end, "end_time", default_tz)
     delta = end_dt - start_dt
@@ -527,7 +528,7 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
             try:
                 data = call_tool(backend, tool_name, tool_args)
                 result = {
-                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}],
+                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)}],
                     "isError": False,
                 }
             except Exception as exc:
@@ -579,7 +580,7 @@ def run_stdio_server(backend: LogBackend) -> None:
                     "id": None,
                     "error": {"code": -32600, "message": f"Invalid Request: line exceeds {_MAX_STDIO_LINE_CHARS} chars"},
                 }
-                sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+                sys.stdout.write(json.dumps(err_resp, ensure_ascii=False, allow_nan=False) + "\n")
                 sys.stdout.flush()
                 continue
 
@@ -594,13 +595,13 @@ def run_stdio_server(backend: LogBackend) -> None:
                     "id": None,
                     "error": {"code": -32700, "message": f"Parse error: {exc}"},
                 }
-                sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+                sys.stdout.write(json.dumps(err_resp, ensure_ascii=False, allow_nan=False) + "\n")
                 sys.stdout.flush()
                 continue
 
             resp = handle_rpc_request(backend, req)
             if resp is not None:
-                sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                sys.stdout.write(json.dumps(resp, ensure_ascii=False, allow_nan=False) + "\n")
                 sys.stdout.flush()
     except BrokenPipeError:
         return

@@ -27,8 +27,8 @@ ENV_NAME=""
 LINES=80
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -e|--env)   ENV_NAME="$2"; shift 2 ;;
-        -n|--lines) LINES="$2"; shift 2 ;;
+        -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
+        -n|--lines) [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; LINES="$2"; shift 2 ;;
         -h|--help)  usage; exit 0 ;;
         *)          die "未知选项: $1" ;;
     esac
@@ -39,8 +39,8 @@ load_ops_config "" "$ENV_NAME"
 assert_no_control_chars() {
     local name="$1"
     local val="$2"
-    if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
-        die "${name} 包含非法换行或回车控制字符，已中止操作以防 curl/命令行配置注入"
+    if [[ "$val" == *[[:cntrl:]]* ]]; then
+        die "${name} 包含非法控制字符，已中止操作以防 curl/命令行配置注入"
     fi
 }
 
@@ -145,7 +145,9 @@ list_vlogs_pids() {
         local pid
         pid="$(tr -dc '0-9' < "$VLOGS_PID_FILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            if tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "victoria-logs-prod"; then
+            local cmd0=""
+            IFS= read -r -d '' cmd0 < "/proc/${pid}/cmdline" 2>/dev/null || true
+            if [[ "$cmd0" == "$VLOGS_BIN" || "$(basename -- "$cmd0")" == "victoria-logs-prod" ]]; then
                 pids=("$pid")
             fi
         fi
@@ -211,6 +213,8 @@ do_start() {
             trap - EXIT
         )
         extra_args+=("-httpAuth.username=${VICTORIALOGS_AUTH_USER}" "-httpAuth.password=file://${auth_pass_file}")
+    else
+        rm -f "${VLOGS_HOME}/.http_auth_pass" "${VLOGS_HOME}/.http_auth_user"
     fi
 
     log_info "启动 VictoriaLogs (listen=${VLOGS_LISTEN}, retention=${VLOGS_RETENTION}, max_disk=${VLOGS_MAX_DISK:-unlimited}, mem_pct=${VLOGS_MEMORY_ALLOWED_PERCENT:-default}, data=${VLOGS_DATA})..."

@@ -14,6 +14,10 @@ if _SCRIPT_DIR not in sys.path:
 from server import build_backend, call_tool
 
 
+def _reject_json_constant(token: str) -> object:
+    raise ValueError(f"非标准 JSON 常量: {token}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="调试通用只读 Log MCP Server 工具")
     parser.add_argument("tool", help="工具名，如 log_health / get_player_timeline / get_trace_detail")
@@ -21,8 +25,8 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        tool_args = json.loads(args.args_json)
-    except (json.JSONDecodeError, RecursionError) as exc:
+        tool_args = json.loads(args.args_json, parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, RecursionError, ValueError) as exc:
         print(f"参数 args_json 解析失败: {exc}", file=sys.stderr)
         sys.exit(2)
     if not isinstance(tool_args, dict):
@@ -37,7 +41,7 @@ def main() -> None:
         except (OSError, ValueError):
             pass
     result = call_tool(backend, args.tool, tool_args)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
