@@ -189,7 +189,7 @@ function Get-SyncOpsTargetNodes {
     param([switch]$Quiet)
     $explicitRole = -not [string]::IsNullOrWhiteSpace($Role) -and ($Role -ine 'all')
     if ($explicitRole) {
-        return Get-UniqueNodeProfiles -Profile $profile -Roles @($Role.ToLowerInvariant()) -Access 'rw' -Node $Node -AllowImplicitMulti:$false
+        return ,@(Get-UniqueNodeProfiles -Profile $profile -Roles @($Role.ToLowerInvariant()) -Access 'rw' -Node $Node -AllowImplicitMulti:$false)
     }
 
     $roles = @('loginserver', 'gameserver', 'crossserver')
@@ -211,7 +211,7 @@ function Get-SyncOpsTargetNodes {
         }
     }
 
-    return Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti
+    return ,@(Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti)
 }
 
 function Resolve-ActionTargetPreview {

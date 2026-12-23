@@ -952,8 +952,8 @@ function Test-Log4j2ConfigSync {
             if (-not (Test-Path $pair.Left) -or -not (Test-Path $pair.Right)) {
                 continue
             }
-            $leftNorm = ([System.IO.File]::ReadAllText($pair.Left, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
-            $rightNorm = ([System.IO.File]::ReadAllText($pair.Right, [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
+            $leftNorm = ([System.IO.File]::ReadAllText($pair.Left, [System.Text.Encoding]::UTF8)).Replace("`r`n", "`n").Replace("`r", "`n")
+            $rightNorm = ([System.IO.File]::ReadAllText($pair.Right, [System.Text.Encoding]::UTF8)).Replace("`r`n", "`n").Replace("`r", "`n")
             $leftHash = [BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($leftNorm)))
             $rightHash = [BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($rightNorm)))
             if ($leftHash -ne $rightHash) {

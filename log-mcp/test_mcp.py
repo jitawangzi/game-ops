@@ -1495,6 +1495,71 @@ class LogMcpTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 VictoriaLogsBackend(bad_url)
 
+    def test_round21_redaction_and_contract_hardening(self) -> None:
+        """回归测试：第21轮单/双层编码 URL 拆分、二次 JSON 转义 URL、7 反斜杠引号、单位数小时 Expires、Authorization 编码分隔符、转义方括号键、3.10 小数秒与直调 limit 校验。"""
+        from server import _clamp_limit, _parse_iso_time
+
+        # 1. 单/双层编码 URL 拆分：密码含 %2540/%2523/%252F/%253F 及用户名含 %20 完整脱敏，同时带端口+邮箱非密码 URL 不误伤
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fadmin%3Ap%2540ss%40example.com%2Fpath"),
+            "https%3A%2F%2Fadmin%3A***%40example.com%2Fpath",
+        )
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fmy%20user%3As3cr3t%40host https%3A%2F%2Fuser%3Ap%2523ss%252F1%253F2%40host"),
+            "https%3A%2F%2Fmy%20user%3A***%40host https%3A%2F%2Fuser%3A***%40host",
+        )
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fexample.com%3A8080%2Fapi%3Femail%3Dbob%40x.com"),
+            "https%3A%2F%2Fexample.com%3A8080%2Fapi%3Femail%3Dbob%40x.com",
+        )
+
+        # 2. 二次 JSON 转义 URL、7 反斜杠嵌套引号、Set-Cookie 单位数小时与 10 flag、Authorization 编码分隔符、转义方括号键
+        self.assertEqual(
+            mask_sensitive(r"http:\\/\\/admin:SECRET123@example.com\\/api"),
+            r"http:\\/\\/admin:***@example.com\\/api",
+        )
+        self.assertEqual(
+            mask_sensitive(r'{\\\"password\\\":\\\"part1\\\\\\\"part2\\\",\\\"user\\\":\\\"bob\\\"}'),
+            r'{\\\"password\\\":\\\"***\\\",\\\"user\\\":\\\"bob\\\"}',
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; Expires=Wed, 21 Oct 2026 7:28:00 GMT; tok2=REAL_SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; f1; f2; f3; f4; f5; f6; f7; f8; f9; f10; tok2=REAL_SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: Digest%20username="alice",%20response="DIGEST_SECRET"'),
+            "Authorization: Digest%20***",
+        )
+        self.assertEqual(
+            mask_sensitive(r'token[\"mykey\"]=\"SECRET999\"'),
+            r'token[***]=\"***\"',
+        )
+
+        # 3. _parse_iso_time 归一化任意位小数秒（兼容 Python 3.10）
+        self.assertEqual(_parse_iso_time("2026-12-20T14:00:00.1Z", "start_time").microsecond, 100000)
+        self.assertEqual(_parse_iso_time("2026-12-20T14:00:00.123456789Z", "start_time").microsecond, 123456)
+
+        # 4. _ASCII_INT_PATTERN 使用 \Z 拒绝含换行尾部的字符串（直接匹配不误放行）
+        from server import _ASCII_INT_PATTERN
+
+        self.assertIsNone(_ASCII_INT_PATTERN.match("10\n"))
+        self.assertIsNotNone(_ASCII_INT_PATTERN.match("10"))
+
+        # 5. 直调 VictoriaLogsBackend 拦截 bool/float/0 limit，且 get_trace_detail 返回 window
+        for bad_lim in (True, False, 3.5, 0, -1):
+            with self.assertRaises(ValueError):
+                self.backend.get_player_timeline(player_id="1001", limit=bad_lim)  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                self.backend.get_trace_detail("tr_1", limit=bad_lim)  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                self.backend.aggregate_errors("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", limit=bad_lim)  # type: ignore[arg-type]
+        trace_res = self.backend.get_trace_detail("trace_abc", start_time="2026-01-01T00:00:00Z", end_time="2026-01-01T01:00:00Z")
+        self.assertEqual(trace_res["window"], {"start": "2026-01-01T00:00:00Z", "end": "2026-01-01T01:00:00Z"})
+
 
 if __name__ == "__main__":
     unittest.main()

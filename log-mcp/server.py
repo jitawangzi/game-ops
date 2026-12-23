@@ -67,7 +67,8 @@ def _parse_bool(raw: Any, default: bool) -> bool:
 _MAX_TIMEOUT_SEC = 300
 
 
-_ASCII_INT_PATTERN = re.compile(r"^[+-]?[0-9]+$")
+_ASCII_INT_PATTERN = re.compile(r"^[+-]?[0-9]+\Z")
+_ISO_FRAC_SEC_PATTERN = re.compile(r"(\d{2}:\d{2}:\d{2})\.(\d+)")
 
 
 def _parse_timeout_sec(raw: str | None, default: int = 15) -> int:
@@ -161,8 +162,14 @@ def _clamp_limit(raw_limit: Any, default: int = 100, max_limit: int = _MAX_LIMIT
 
 
 def _parse_iso_time(raw: str, field_name: str, default_tz: timezone | None = None) -> datetime:
-    """解析 ISO-8601 / RFC3339 时间字符串（兼容末尾 Z），无时区偏移时按 LOG_DEFAULT_TZ（默认 UTC）解析。"""
+    """解析 ISO-8601 / RFC3339 时间字符串（兼容末尾 Z 及 Python 3.10 任意位小数秒），无时区偏移时按 LOG_DEFAULT_TZ（默认 UTC）解析。"""
     normalized = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+    # Python 3.10 的 datetime.fromisoformat 仅支持 0/3/6 位小数秒，统一归一化为 6 位微秒
+    normalized = _ISO_FRAC_SEC_PATTERN.sub(
+        lambda m: f"{m.group(1)}.{m.group(2)[:6].ljust(6, '0')}",
+        normalized,
+        count=1,
+    )
     try:
         dt = datetime.fromisoformat(normalized)
     except ValueError as exc:
@@ -597,7 +604,7 @@ def run_stdio_server(backend: LogBackend) -> None:
                 err_resp = {
                     "jsonrpc": "2.0",
                     "id": None,
-                    "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                    "error": {"code": -32700, "message": f"Parse error: {mask_sensitive(str(exc))}"},
                 }
                 sys.stdout.write(json.dumps(err_resp, ensure_ascii=False, allow_nan=False) + "\n")
                 sys.stdout.flush()

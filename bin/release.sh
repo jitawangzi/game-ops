@@ -140,7 +140,7 @@ main() {
     if [[ "$no_backup" == "0" ]]; then
         if [[ -n "$(ls -A "$GAME_DIR" 2>/dev/null || true)" ]]; then
             log_info "[Step 1/5] 备份现网目录..."
-            "${SCRIPT_DIR}/backup.sh" "$service" --env "$OPS_ENV"
+            "${SCRIPT_DIR}/backup.sh" "$service" --env "$OPS_ENV" 9>&-
         else
             log_info "[Step 1/5] 目标目录为空（首次部署），跳过备份"
         fi
@@ -199,7 +199,7 @@ main() {
     # 6. 可选：执行增量 SQL
     if [[ "$run_sql" == "1" ]]; then
         log_info "[Step 4/5] 检查并执行数据库增量 SQL..."
-        "${SCRIPT_DIR}/execute_sql.sh" "$service" --env "$OPS_ENV"
+        "${SCRIPT_DIR}/execute_sql.sh" "$service" --env "$OPS_ENV" 9>&-
     else
         if [[ -f "${SQL_DIR}/${UPDATE_SQL_FILE}" ]]; then
             log_info "[Step 4/5] 检测到 ${SQL_DIR}/${UPDATE_SQL_FILE}（未传 --run-sql，已跳过自动执行）"

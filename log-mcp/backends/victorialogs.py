@@ -24,7 +24,7 @@ _SECRET_KEY_NAMES = (
     r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
     r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt|credential|authorization|(?:set[-_]?)?cookie"
 )
-_SECRET_KEY_INDEX = r'''(?:(?:\[|%(?:25)?5[bB])(?:["']|%(?:25)?2[27])?[A-Za-z0-9_.-]{0,32}(?:["']|%(?:25)?2[27])?(?:\]|%(?:25)?5[dD]))?'''
+_SECRET_KEY_INDEX = r'''(?:(?:\[|%(?:25)?5[bB])(?:\\?["']|%(?:25)?2[27])?[A-Za-z0-9_.-]{0,32}(?:\\?["']|%(?:25)?2[27])?(?:\]|%(?:25)?5[dD]))?'''
 _SECRET_KEY_WRAP_CLOSE = r"(?:\]|%(?:25)?5[dD])?"
 _SECRET_SEP = r"(?:[ \t]|%(?:25)?(?:20|09))*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?(?:20|09))*"
 _SECRET_AUTH_SCHEME = (
@@ -38,22 +38,28 @@ _SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]|\\[^"'\\ \t\r\n\f\x
 _SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
 _SECRET_COOKIE_EXPIRES = (
     r"Expires=(?:[A-Za-z]{3,9},[ \t]{1,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
-    r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{0,2}(?:GMT|UTC|[+-][0-9]{2}:?[0-9]{2})"
+    r"[ \t]{1,2}[0-9]{1,2}:[0-9]{2}:[0-9]{2}[ \t]{0,2}(?:GMT|UTC|[+-][0-9]{2}:?[0-9]{2})"
 )
 _SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders[ \t]*=[ \t]*[A-Za-z0-9_;-]+|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|[^, \t\r\n\f\x0b;"'\\\}\)\]]+))'''
-_SECRET_ENCODED_URL_PASS_ESC = r'''(?:%[^234 \t\r\n\f\x0b&]|%2[^356f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&]|%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^f \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])'''
+_SECRET_SINGLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
+_SECRET_SINGLE_ENC_PASS_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
+_SECRET_DOUBLE_ENC_USER_ESC = r"(?:%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^af \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
+_SECRET_DOUBLE_ENC_PASS_ESC = r"(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^f \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?is)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?://|\\\/\\\/)[^/ \t\r\n\f\x0b:@"'\\]{0,128}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
+    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?://|\\{1,2}/\\{1,2}/)[^/ \t\r\n\f\x0b:@"'\\]{0,128}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
 )
-_SECRET_ENCODED_URL_USERINFO_PATTERN = re.compile(
-    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}%(?:25)?3a(?:%(?:25)?2f){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,128}}%(?:25)?3a)(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_ENCODED_URL_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_ENCODED_URL_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(%(?:25)?40)'''
+_SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN = re.compile(
+    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}%3a(?:%2f){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,128}}(?:{_SECRET_SINGLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}%3a)(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(%40)'''
+)
+_SECRET_ENCODED_URL_USERINFO_DOUBLE_PATTERN = re.compile(
+    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}%253a(?:%252f){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,128}}(?:{_SECRET_DOUBLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}%253a)(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(%2540)'''
 )
 _SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
+    rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\{{7}}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
 )
 _SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\\\["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\\\["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\\\"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
@@ -65,7 +71,7 @@ _SECRET_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_DEEP_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\\\\\\\|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
+    rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\{{7}}'|\\\\\\\\|\\\\[^'\\\r\n]|\\[^'\\\r\n])+'''
 )
 _SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf"""(?i)((?:\\\\["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\\\["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\\\'"""
@@ -78,10 +84,10 @@ _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_COOKIE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t;]{{0,8}}(?:[A-Za-z0-9_.-]{{1,32}};[ \t;]{{0,8}}){{0,8}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?)){{0,64}}'''
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t;]{{0,8}}(?:[A-Za-z0-9_.-]{{1,32}};[ \t;]{{0,8}}){{0,16}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?)){{0,64}}'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:,[ \t]*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
+    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:,|%(?:25)?2[cC])(?:[ \t]|%(?:25)?20)*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
 )
 _SECRET_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:%(?:25)?2[27])?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
@@ -102,7 +108,8 @@ _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_PEM_KEY_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
-    (_SECRET_ENCODED_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_ENCODED_URL_USERINFO_DOUBLE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
@@ -526,6 +533,14 @@ class VictoriaLogsBackend(LogBackend):
             return f"player_id:={quote_logsql(norm_player)}"
         return f"account_id:={quote_logsql(str(norm_account))}"
 
+    @staticmethod
+    def _clamp_int_limit(limit: Any, max_limit: int) -> int:
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError(f"非法 limit 参数: 必须为正整数，收到 {type(limit).__name__} ({limit!r})")
+        if limit < 1:
+            raise ValueError(f"非法 limit 参数: 必须 >= 1，收到 {limit}")
+        return min(limit, max_limit)
+
     def get_player_timeline(
         self,
         player_id: str | None = None,
@@ -546,7 +561,7 @@ class VictoriaLogsBackend(LogBackend):
         if effective_order not in ("latest", "asc", "desc"):
             raise ValueError(f"非法 order 参数: {order!r}，允许值为 latest / asc / desc")
 
-        safe_limit = max(1, min(limit, 500))
+        safe_limit = self._clamp_int_limit(limit, 500)
         clauses: list[str] = [self._identity_clause(norm_player, norm_account)]
         env_clause = self._env_filter(env)
         if env_clause:
@@ -599,7 +614,7 @@ class VictoriaLogsBackend(LogBackend):
         norm_trace = self._norm_opt_str(trace_id, "trace_id")
         if not norm_trace:
             raise ValueError("get_trace_detail 必须提供非空的 trace_id")
-        safe_limit = max(1, min(limit, 500))
+        safe_limit = self._clamp_int_limit(limit, 500)
         clauses = [f"trace_id:={quote_logsql(norm_trace)}"]
         env_clause = self._env_filter(env)
         if env_clause:
@@ -612,6 +627,7 @@ class VictoriaLogsBackend(LogBackend):
         entries = [_normalize_entry(r) for r in raw_rows]
         return {
             "query": query,
+            "window": {"start": start_time, "end": end_time},
             "trace_id": norm_trace,
             "count": len(entries),
             "truncated": truncated,
@@ -643,7 +659,7 @@ class VictoriaLogsBackend(LogBackend):
         effective_mode = (match_mode or "auto").strip().lower()
         if effective_mode not in ("auto", "word", "substring"):
             raise ValueError(f"非法 match_mode 参数: {match_mode!r}，允许值为 auto / word / substring")
-        safe_limit = max(1, min(limit, 500))
+        safe_limit = self._clamp_int_limit(limit, 500)
         clauses: list[str] = ['log_type:="app"']
         env_clause = self._env_filter(env)
         if env_clause:
@@ -704,7 +720,7 @@ class VictoriaLogsBackend(LogBackend):
         norm_server_id = self._norm_opt_str(server_id, "server_id")
         if norm_server_id:
             clauses.append(f"server_id:={quote_logsql(norm_server_id)}")
-        safe_limit = max(1, min(limit, 100))
+        safe_limit = self._clamp_int_limit(limit, 100)
         query = (
             f"{' AND '.join(clauses)} "
             f"| stats by (service, node_id, level, logger, err_class) "

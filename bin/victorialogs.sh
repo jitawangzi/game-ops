@@ -65,6 +65,9 @@ VLOGS_LOG_DIR="${VLOGS_HOME}/logs"
 VLOGS_LOG_FILE="${VLOGS_LOG_DIR}/victorialogs.log"
 VLOGS_PID_FILE="${VLOGS_HOME}/victorialogs.pid"
 VLOGS_PORT="${VICTORIALOGS_PORT:-9428}"
+if [[ ! "$VLOGS_PORT" =~ ^[0-9]+$ || "$VLOGS_PORT" -lt 1 || "$VLOGS_PORT" -gt 65535 ]]; then
+    die "VICTORIALOGS_PORT 必须为 1..65535 整数，当前值: ${VLOGS_PORT}"
+fi
 if [[ -z "${VICTORIALOGS_LISTEN:-}" ]]; then
     if [[ "${IS_PRODUCTION:-0}" == "1" ]]; then
         VLOGS_LISTEN="127.0.0.1:${VLOGS_PORT}"
@@ -86,23 +89,28 @@ if [[ -n "$VLOGS_MEMORY_ALLOWED_PERCENT" ]]; then
     fi
 fi
 
-# 推导本机健康检查 host 与 port：兼容 IPv4、通配端口、带/不带端口 IPv6
+# 推导本机健康检查 host 与 port：兼容 IPv4、通配端口、带/不带端口 IPv6（校验 1..65535）
 if [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
     VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
     VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
 elif [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]$ ]]; then
     VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
-elif [[ "$VLOGS_LISTEN" =~ ^([^:]*):([0-9]+)$ ]]; then
+elif [[ "$VLOGS_LISTEN" =~ ^([^:\[\]]*):([0-9]+)$ ]]; then
     VLOGS_LISTEN_HOST="${BASH_REMATCH[1]}"
     VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
-elif [[ "$VLOGS_LISTEN" == *:* ]]; then
+elif [[ "$VLOGS_LISTEN" =~ ^[0-9A-Fa-f:]+$ && "$VLOGS_LISTEN" == *:* ]]; then
     # 裸 IPv6 地址（如 :: 或 ::1）不含端口，包方括号并补默认端口
     VLOGS_LISTEN_HOST="[${VLOGS_LISTEN}]"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
-else
+elif [[ "$VLOGS_LISTEN" != *:* && "$VLOGS_LISTEN" != *[* && "$VLOGS_LISTEN" != *]* ]]; then
     VLOGS_LISTEN_HOST="$VLOGS_LISTEN"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
+else
+    die "VICTORIALOGS_LISTEN 格式非法（期望 :port / host:port / [ipv6]:port），当前值: ${VLOGS_LISTEN}"
+fi
+if [[ ! "$VLOGS_HEALTH_PORT" =~ ^[0-9]+$ || "$VLOGS_HEALTH_PORT" -lt 1 || "$VLOGS_HEALTH_PORT" -gt 65535 ]]; then
+    die "VICTORIALOGS_LISTEN 端口非法（必须为 1..65535），当前值: ${VLOGS_LISTEN}"
 fi
 if [[ -z "$VLOGS_LISTEN_HOST" || "$VLOGS_LISTEN_HOST" == "0.0.0.0" ]]; then
     VLOGS_HEALTH_HOST="127.0.0.1"
