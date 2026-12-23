@@ -22,7 +22,7 @@ _SECRET_KEY_NAMES = (
     r"secret[-_]?key|app[-_]?secret|mch[-_]?key|partner[-_]?key|"
     r"x[-_]?api[-_]?key|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|"
     r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
-    r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt|credential|authorization|(?:set[-_]?)?cookie"
+    r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt(?:[-_]?data)?|credential|authorization|(?:set[-_]?)?cookie"
 )
 _SECRET_KEY_INDEX = r'''(?:(?:\\?\[|%(?:25)?5[bB])(?:\\?["']|%(?:25)?2[27])?[A-Za-z0-9_.-]{0,32}(?:\\?["']|%(?:25)?2[27])?(?:\\?\]|%(?:25)?5[dD]))?'''
 _SECRET_KEY_WRAP_CLOSE = r"(?:\\?\]|%(?:25)?5[dD])?"
@@ -35,12 +35,16 @@ _SECRET_AUTH_SCHEME = (
 # 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）；
 # 无引号值在 %26 处截断以兼容嵌套二次编码 query 参数分隔，同时在 %22/%27/%2522/%2527 处截断保留编码闭合引号。
 _SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]+(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,128}|(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){1,128})'''
+_SECRET_ENC_DQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2\r\n\f\x0b&]|%2[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
+_SECRET_ENC_SQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^67\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2\r\n\f\x0b&]|%2[^67\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
+_SECRET_DENC_DQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
+_SECRET_DENC_SQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^67\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^67\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
 _SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
 _SECRET_COOKIE_EXPIRES = (
     r"Expires=(?:[A-Za-z]{3,9},[ \t]{0,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
     r"[ \t]{1,2}[0-9]{1,2}:[0-9]{2}:[0-9]{2}[ \t]{0,2}(?:GMT|UTC|Z|[+-][0-9]{2}:?[0-9]{2})"
 )
-_SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]+(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){0,64}|(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){1,64})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\}\)\]%]*){1,64}))'''
+_SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]+(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){0,64}|(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){1,64})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\}\)\]%]*){1,64}))'''
 _SECRET_SINGLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_SINGLE_ENC_PASS_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_DOUBLE_ENC_USER_ESC = r"(?:%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^af \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
@@ -95,6 +99,18 @@ _SECRET_MULTI_COOKIE_PATTERN = re.compile(
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:,|%(?:25)?2[cC])(?:[ \t]|%(?:25)?20)*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
 )
+_SECRET_DOUBLE_ENC_DOUBLE_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%2522{_SECRET_AUTH_SCHEME}){_SECRET_DENC_DQ_VAL}(%2522)'''
+)
+_SECRET_DOUBLE_ENC_SINGLE_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%2527{_SECRET_AUTH_SCHEME}){_SECRET_DENC_SQ_VAL}(%2527)'''
+)
+_SECRET_SINGLE_ENC_DOUBLE_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%22{_SECRET_AUTH_SCHEME}){_SECRET_ENC_DQ_VAL}(%22)'''
+)
+_SECRET_SINGLE_ENC_SINGLE_QUOTED_KV_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%27{_SECRET_AUTH_SCHEME}){_SECRET_ENC_SQ_VAL}(%27)'''
+)
 _SECRET_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:%(?:25)?2[27])?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
 )
@@ -108,7 +124,7 @@ _SECRET_BARE_BEARER_PATTERN = re.compile(
     r"(?i)((?:^|[^A-Za-z0-9_])Bearer(?:[ \t]+|%(?:25)?(?:20|2[bB])|\+))(?:[A-Za-z0-9._~+/=-]{12,}(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._~+/=-]*){0,64}|(?:[A-Za-z0-9._~+/=-]|%[0-9A-Fa-f]{2}){12,128}[A-Za-z0-9._~+/=-]*)"
 )
 _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
-    r"(?i)((?:^|[^A-Za-z0-9_])(?:passport[_:-]?session[_:-]|session:))[A-Za-z0-9._-]{8,}"
+    r"(?i)((?:^|[^A-Za-z0-9_])(?:passport[_:-]?session[_:-]|session:))[A-Za-z0-9._:-]{8,}"
 )
 
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
@@ -128,6 +144,10 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_SINGLE_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_MULTI_COOKIE_PATTERN, r"\1***", "${1}***"),
     (_SECRET_STRUCTURED_AUTH_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_DOUBLE_ENC_DOUBLE_QUOTED_KV_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_DOUBLE_ENC_SINGLE_QUOTED_KV_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_SINGLE_ENC_DOUBLE_QUOTED_KV_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_SINGLE_ENC_SINGLE_QUOTED_KV_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_BRACKET_PATTERN, r"\1***", "${1}***"),
     (_SECRET_JWT_PATTERN, r"\1***", "${1}***"),

@@ -191,8 +191,10 @@ def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple
         raise ValueError(f"时间窗非法: end_time ({end}) 必须晚于 start_time ({start})")
     max_delta = timedelta(hours=_MAX_WINDOW_HOURS)
     if delta > max_delta:
+        hours = delta.total_seconds() / 3600
+        hours_str = f">{_MAX_WINDOW_HOURS}h" if f"{hours:.2f}" == f"{_MAX_WINDOW_HOURS:.2f}" else f"{hours:.2f}h"
         raise ValueError(
-            f"时间窗超过上限: 当前 {delta.total_seconds() / 3600:.2f}h，最大允许 {_MAX_WINDOW_HOURS}h（7天）"
+            f"时间窗超过上限: 当前 {hours_str}，最大允许 {_MAX_WINDOW_HOURS}h（7天）"
         )
     return (
         start_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -557,7 +559,7 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "error": {"code": -32601, "message": f"Method not found: {method}"},
+                "error": {"code": -32601, "message": f"Method not found: {mask_sensitive(method)}"},
             }
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
     except Exception as exc:

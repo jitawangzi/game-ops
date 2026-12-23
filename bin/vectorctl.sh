@@ -69,7 +69,7 @@ while [[ "$VLOGS_URL" == */ ]]; do
 done
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
 GAME_ARCHIVE_LOG_GLOB="${VECTOR_APP_ARCHIVE_GLOB:-${APP_BASE_DIR}/*/logs/system/*/app.*.jsonl}"
-APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-86400}"
+APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-259200}"
 if [[ ! "$APP_IGNORE_OLDER_SECS" =~ ^[0-9]+$ ]]; then
     die "VECTOR_APP_IGNORE_OLDER_SECS 必须为非负整数秒，当前值: ${APP_IGNORE_OLDER_SECS}"
 fi
@@ -107,13 +107,13 @@ if [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
 elif [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]$ ]]; then
     VEC_API_HOST="[${BASH_REMATCH[1]}]"
     VEC_API_HEALTH_PORT="8686"
-elif [[ "$VEC_API_ADDRESS" =~ ^([^:\[\]]*):([0-9]+)$ ]]; then
+elif [[ "$VEC_API_ADDRESS" != *[* && "$VEC_API_ADDRESS" != *]* && "$VEC_API_ADDRESS" =~ ^([^:]*):([0-9]+)$ ]]; then
     VEC_API_HOST="${BASH_REMATCH[1]}"
     VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
 elif [[ "$VEC_API_ADDRESS" =~ ^[0-9A-Fa-f:]+$ && "$VEC_API_ADDRESS" == *:* ]]; then
     VEC_API_HOST="[${VEC_API_ADDRESS}]"
     VEC_API_HEALTH_PORT="8686"
-elif [[ "$VEC_API_ADDRESS" != *:* && "$VEC_API_ADDRESS" != *[* && "$VEC_API_ADDRESS" != *]* ]]; then
+elif [[ -n "$VEC_API_ADDRESS" && "$VEC_API_ADDRESS" != *:* && "$VEC_API_ADDRESS" != *[* && "$VEC_API_ADDRESS" != *]* ]]; then
     VEC_API_HOST="$VEC_API_ADDRESS"
     VEC_API_HEALTH_PORT="8686"
 else
@@ -123,6 +123,12 @@ if [[ ! "$VEC_API_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VEC_API_HEALTH_PORT < 1 
     die "VECTOR_API_ADDRESS 端口非法（必须为 1..65535），当前值: ${VEC_API_ADDRESS}"
 fi
 VEC_API_HEALTH_PORT="$((10#$VEC_API_HEALTH_PORT))"
+# 规范化回写带端口地址（兼顾裸 IPv4/域名/IPv6、:port 通配与去前导零），确保 Vector api.address 合法
+if [[ -z "$VEC_API_HOST" ]]; then
+    VEC_API_ADDRESS="0.0.0.0:${VEC_API_HEALTH_PORT}"
+else
+    VEC_API_ADDRESS="${VEC_API_HOST}:${VEC_API_HEALTH_PORT}"
+fi
 if [[ -z "$VEC_API_HOST" || "$VEC_API_HOST" == "0.0.0.0" ]]; then
     VEC_API_HEALTH_HOST="127.0.0.1"
 elif [[ "$VEC_API_HOST" == "[::]" ]]; then

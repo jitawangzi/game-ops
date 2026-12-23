@@ -627,9 +627,19 @@ if ($effectiveRunnerMode -eq 'remote') {
         'cn.game.simulation.client.ServerTestContext'
     )
 
+    function Format-StartProcessArg {
+        param([Parameter(Mandatory)][AllowEmptyString()][string]$Arg)
+        if ($Arg.Length -eq 0) { return '""' }
+        if ($Arg -notmatch '[\s"]') { return $Arg }
+        $escaped = [regex]::Replace($Arg, '(\\*)"', '$1$1\"')
+        $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+        return '"' + $escaped + '"'
+    }
+    $quotedJavaArgs = @($javaArgs | ForEach-Object { Format-StartProcessArg -Arg ([string]$_) })
+
     $startWall = Get-Date
     $proc = Start-Process -FilePath $javaExe `
-        -ArgumentList $javaArgs `
+        -ArgumentList $quotedJavaArgs `
         -WorkingDirectory $runDir `
         -RedirectStandardOutput $clientStdout `
         -RedirectStandardError $clientStderr `

@@ -141,9 +141,13 @@ main() {
     if ! mv "$staging_dir" "$GAME_DIR"; then
         log_error "目录切换失败，正在回滚至原目录..."
         if [[ -d "$prev_dir" ]]; then
-            mv "$prev_dir" "$GAME_DIR"
-            if [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
-                mv "${staging_dir}/logs" "${GAME_DIR}/logs"
+            if ! mv "$prev_dir" "$GAME_DIR"; then
+                log_error "回滚恢复原目录失败: ${prev_dir} -> ${GAME_DIR}（请立即人工介入检查）"
+            elif [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
+                if ! mv "${staging_dir}/logs" "${GAME_DIR}/logs"; then
+                    log_error "回滚还原 logs 目录失败: ${staging_dir}/logs -> ${GAME_DIR}/logs（保留暂存目录供人工恢复）"
+                    exit 1
+                fi
             fi
         fi
         rm -rf "$staging_dir"

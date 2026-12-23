@@ -621,12 +621,30 @@ function Invoke-RemoteSshCapture {
     $target = Get-SshTarget -Profile $Profile
     $sshArgs = @(Build-SshTransportArgs -Profile $Profile -Tool 'ssh' -Interactive:$Interactive)
     $sshArgs += @($target, (ConvertTo-NativeSshArg -Value $Command))
-    $output = & ssh @sshArgs 2>&1
-    $code = $LASTEXITCODE
-    if ($code -ne 0 -and -not $AllowFailure) {
-        throw "远程 SSH 命令执行失败 (ExitCode=$code): $Command`n$($output -join "`n")"
+    $stderrFile = [System.IO.Path]::GetTempFileName()
+    $prevEap = $ErrorActionPreference
+    $stdoutLines = @()
+    $stderrText = ''
+    $code = 0
+    try {
+        # 避免 PS 5.1 在 $ErrorActionPreference='Stop' 下把正常 SSH stderr 警告转为终止性错误，并防止警告污染 stdout
+        $ErrorActionPreference = 'Continue'
+        $stdoutLines = @(& ssh @sshArgs 2> $stderrFile | ForEach-Object { [string]$_ })
+        $code = $LASTEXITCODE
+        if (Test-Path $stderrFile) {
+            $stderrText = ([System.IO.File]::ReadAllText($stderrFile)).Trim()
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+        Remove-Item -Force -ErrorAction SilentlyContinue $stderrFile
     }
-    return @($output | ForEach-Object { [string]$_ })
+    if ($code -ne 0 -and -not $AllowFailure) {
+        $detailParts = New-Object System.Collections.Generic.List[string]
+        foreach ($line in $stdoutLines) { $detailParts.Add($line) }
+        if ($stderrText) { $detailParts.Add($stderrText) }
+        throw "远程 SSH 命令执行失败 (ExitCode=$code): $Command`n$($detailParts -join "`n")"
+    }
+    return $stdoutLines
 }
 
 function Sync-OpsToRemote {

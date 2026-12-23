@@ -1699,6 +1699,73 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(unknown_resp["error"]["code"], -32602)
         self.assertIn("Unknown tool", unknown_resp["error"]["message"])
 
+    def test_round24_redaction_and_protocol_hardening(self) -> None:
+        """回归测试：第24轮结构化 Auth 转义/单引号、编码引号 KV 含空格、多段 session:、receipt-data、-32601 脱敏与超窗微秒提示。"""
+        # 1. 结构化 Authorization 单层转义双引号与单引号
+        self.assertEqual(
+            mask_sensitive(r'{"headers":"Authorization: WECHATPAY2-SHA256-RSA2048 mchid=\"1900\",serial_no=\"ABC\",signature=\"REAL_SIG_999\""}'),
+            '{"headers":"Authorization: WECHATPAY2-SHA256-RSA2048 ***"}',
+        )
+        self.assertEqual(
+            mask_sensitive(r'Authorization: Digest username=\"alice\", response=\"REAL_DIGEST_999\"'),
+            "Authorization: Digest ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: WECHATPAY2-SHA256-RSA2048 mchid='1900', signature='REAL_SIG_999'"),
+            "Authorization: WECHATPAY2-SHA256-RSA2048 ***",
+        )
+
+        # 2. URL 编码引号 KV 含空格
+        self.assertEqual(mask_sensitive("token=%22my secret val%22&user=alice"), "token=%22***%22&user=alice")
+        self.assertEqual(mask_sensitive("token=%27my secret val%27&user=alice"), "token=%27***%27&user=alice")
+        self.assertEqual(mask_sensitive("token=%2522my secret val%2522&user=alice"), "token=%2522***%2522&user=alice")
+        self.assertEqual(mask_sensitive("token=%2527my secret val%2527&user=alice"), "token=%2527***%2527&user=alice")
+
+        # 3. 多段 session: 与 Apple IAP receipt-data
+        self.assertEqual(
+            mask_sensitive("redis key session:game:10086:REAL_SESSION_TOKEN ok"),
+            "redis key session:*** ok",
+        )
+        self.assertEqual(mask_sensitive("session: closed by peer"), "session: closed by peer")
+        self.assertEqual(
+            mask_sensitive('receipt-data=MIITXgYJKoZIhvcNAQcCoIIT receipt_data="MIIT_BASE64_DATA"'),
+            'receipt-data=*** receipt_data="***"',
+        )
+
+        # 4. -32601 Method not found 脱敏 method
+        resp_method = handle_rpc_request(
+            self.backend,
+            {"jsonrpc": "2.0", "id": 240, "method": "token=SECRET123"},
+        )
+        assert resp_method is not None
+        self.assertEqual(resp_method["error"]["code"], -32601)
+        self.assertNotIn("SECRET123", resp_method["error"]["message"])
+        self.assertIn("token=***", resp_method["error"]["message"])
+
+        # 5. 时间窗仅超 1 微秒时避免矛盾输出 "当前 168.00h，最大允许 168h"
+        with self.assertRaises(ValueError) as ctx_win:
+            call_tool(
+                self.backend,
+                "get_player_timeline",
+                {
+                    "player_id": "10086",
+                    "start_time": "2026-12-01T00:00:00Z",
+                    "end_time": "2026-12-08T00:00:00.000001Z",
+                },
+            )
+        self.assertIn(">168h", str(ctx_win.exception))
+        self.assertNotIn("168.00h", str(ctx_win.exception))
+
+        # 6. R24 ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive('Authorization: WECHATPAY2-SHA256-RSA2048 mchid="' + ("a" * 4000))
+        mask_sensitive(r'Authorization: WECHATPAY2-SHA256-RSA2048 mchid=\"' + ("a" * 4000))
+        mask_sensitive("Authorization: WECHATPAY2-SHA256-RSA2048 mchid='" + ("a" * 4000))
+        mask_sensitive("token=%22" + ("a" * 4000))
+        mask_sensitive("token=%22" + ("%20" * 2000))
+        mask_sensitive("token=%2522" + ("%20" * 2000))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
+
 
 if __name__ == "__main__":
     unittest.main()

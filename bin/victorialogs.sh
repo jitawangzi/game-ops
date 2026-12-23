@@ -99,14 +99,14 @@ if [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
 elif [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]$ ]]; then
     VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
-elif [[ "$VLOGS_LISTEN" =~ ^([^:\[\]]*):([0-9]+)$ ]]; then
+elif [[ "$VLOGS_LISTEN" != *[* && "$VLOGS_LISTEN" != *]* && "$VLOGS_LISTEN" =~ ^([^:]*):([0-9]+)$ ]]; then
     VLOGS_LISTEN_HOST="${BASH_REMATCH[1]}"
     VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
 elif [[ "$VLOGS_LISTEN" =~ ^[0-9A-Fa-f:]+$ && "$VLOGS_LISTEN" == *:* ]]; then
     # 裸 IPv6 地址（如 :: 或 ::1）不含端口，包方括号并补默认端口
     VLOGS_LISTEN_HOST="[${VLOGS_LISTEN}]"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
-elif [[ "$VLOGS_LISTEN" != *:* && "$VLOGS_LISTEN" != *[* && "$VLOGS_LISTEN" != *]* ]]; then
+elif [[ -n "$VLOGS_LISTEN" && "$VLOGS_LISTEN" != *:* && "$VLOGS_LISTEN" != *[* && "$VLOGS_LISTEN" != *]* ]]; then
     VLOGS_LISTEN_HOST="$VLOGS_LISTEN"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
 else
@@ -116,6 +116,12 @@ if [[ ! "$VLOGS_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_HEALTH_PORT < 1 || 1
     die "VICTORIALOGS_LISTEN 端口非法（必须为 1..65535），当前值: ${VLOGS_LISTEN}"
 fi
 VLOGS_HEALTH_PORT="$((10#$VLOGS_HEALTH_PORT))"
+# 规范化回写带端口监听地址（补全裸地址端口并去除端口前导零），确保 -httpListenAddr 合法
+if [[ -z "$VLOGS_LISTEN_HOST" ]]; then
+    VLOGS_LISTEN=":${VLOGS_HEALTH_PORT}"
+else
+    VLOGS_LISTEN="${VLOGS_LISTEN_HOST}:${VLOGS_HEALTH_PORT}"
+fi
 if [[ -z "$VLOGS_LISTEN_HOST" || "$VLOGS_LISTEN_HOST" == "0.0.0.0" ]]; then
     VLOGS_HEALTH_HOST="127.0.0.1"
 elif [[ "$VLOGS_LISTEN_HOST" == "[::]" ]]; then
