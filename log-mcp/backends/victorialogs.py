@@ -41,12 +41,16 @@ _SECRET_COOKIE_EXPIRES = (
     r"[ \t]{1,2}[0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]{0,2}(?:GMT|UTC|[+-][0-9]{2}:?[0-9]{2})"
 )
 _SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders[ \t]*=[ \t]*[A-Za-z0-9_;-]+|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|[^, \t\r\n\f\x0b;"'\\\}\)\]]+))'''
+_SECRET_ENCODED_URL_PASS_ESC = r'''(?:%[^234 \t\r\n\f\x0b&]|%2[^356f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&]|%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^f \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])'''
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?is)(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
     r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?://|\\\/\\\/)[^/ \t\r\n\f\x0b:@"'\\]{0,128}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
+)
+_SECRET_ENCODED_URL_USERINFO_PATTERN = re.compile(
+    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}%(?:25)?3a(?:%(?:25)?2f){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,128}}%(?:25)?3a)(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_ENCODED_URL_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_ENCODED_URL_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(%(?:25)?40)'''
 )
 _SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\{{3,16}}["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\{{3,16}}["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\{{3,16}}"{_SECRET_AUTH_SCHEME})(?:[^"\\\r\n]|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])+'''
@@ -74,7 +78,7 @@ _SECRET_SINGLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["'])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}'{_SECRET_AUTH_SCHEME})(?:[^'\\\r\n]|\\[^\r\n])+'''
 )
 _SECRET_MULTI_COOKIE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t;]{{0,8}}(?:(?:HttpOnly|Secure|Partitioned);[ \t;]{{0,8}}){{0,8}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?)){{0,64}}'''
+    rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t;]{{0,8}}(?:[A-Za-z0-9_.-]{{1,32}};[ \t;]{{0,8}}){{0,8}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?)){{0,64}}'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:,[ \t]*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
@@ -98,6 +102,7 @@ _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_PEM_KEY_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_ENCODED_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
@@ -188,8 +193,8 @@ def _validate_and_split_url(base_url: str) -> tuple[str, str]:
     else:
         if urllib.parse.unquote(decoded_path) != decoded_path:
             raise ValueError("非法 LOG_BACKEND_URL：路径包含过深嵌套百分号编码")
-    if "\\" in decoded_path or ";" in decoded_path:
-        raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含 '\\' 或 ';'")
+    if "\\" in decoded_path or ";" in decoded_path or "?" in decoded_path or "#" in decoded_path:
+        raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含 '\\'、';'、'?' 或 '#'")
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded_path):
         raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含控制字符")
     if ".." in decoded_path:

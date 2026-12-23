@@ -41,18 +41,6 @@ done
 
 load_ops_config "" "$ENV_NAME"
 
-assert_no_control_chars() {
-    local name="$1"
-    local val="$2"
-    if [[ "$val" == *[[:cntrl:]]* ]]; then
-        die "${name} 包含非法控制字符，已中止操作以防 YAML/curl 配置注入"
-    fi
-}
-
-regex_escape() {
-    printf '%s' "$1" | sed 's/[][\.^$*+?(){}|]/\\&/g'
-}
-
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
 fi
@@ -117,15 +105,20 @@ if [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
 elif [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]$ ]]; then
     VEC_API_HOST="[${BASH_REMATCH[1]}]"
     VEC_API_HEALTH_PORT="8686"
-elif [[ "$VEC_API_ADDRESS" =~ ^([^:]*):([0-9]+)$ ]]; then
+elif [[ "$VEC_API_ADDRESS" =~ ^([^:\[\]]*):([0-9]+)$ ]]; then
     VEC_API_HOST="${BASH_REMATCH[1]}"
     VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
-elif [[ "$VEC_API_ADDRESS" == *:* ]]; then
+elif [[ "$VEC_API_ADDRESS" =~ ^[0-9A-Fa-f:]+$ && "$VEC_API_ADDRESS" == *:* ]]; then
     VEC_API_HOST="[${VEC_API_ADDRESS}]"
     VEC_API_HEALTH_PORT="8686"
-else
+elif [[ "$VEC_API_ADDRESS" != *:* && "$VEC_API_ADDRESS" != *[* && "$VEC_API_ADDRESS" != *]* ]]; then
     VEC_API_HOST="$VEC_API_ADDRESS"
     VEC_API_HEALTH_PORT="8686"
+else
+    die "VECTOR_API_ADDRESS 格式非法（期望 host:port / [ipv6]:port / 合法地址），当前值: ${VEC_API_ADDRESS}"
+fi
+if [[ ! "$VEC_API_HEALTH_PORT" =~ ^[0-9]+$ || "$VEC_API_HEALTH_PORT" -lt 1 || "$VEC_API_HEALTH_PORT" -gt 65535 ]]; then
+    die "VECTOR_API_ADDRESS 端口非法（必须为 1..65535），当前值: ${VEC_API_ADDRESS}"
 fi
 if [[ -z "$VEC_API_HOST" || "$VEC_API_HOST" == "0.0.0.0" ]]; then
     VEC_API_HEALTH_HOST="127.0.0.1"
@@ -153,27 +146,8 @@ else
     VEC_BUFFER_LIMIT_LINE="max_events: ${VEC_BUFFER_MAX_EVENTS}"
 fi
 
-yaml_escape() {
-    local val="$1"
-    val="${val//\\/\\\\}"
-    val="${val//\"/\\\"}"
-    printf '%s' "$val"
-}
-
 rotate_daemon_log() {
-    if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
-        return 0
-    fi
-    local max_bytes="${1:-52428800}"
-    if [[ -f "$VEC_LOG_FILE" ]]; then
-        local size
-        size="$(stat -c%s "$VEC_LOG_FILE" 2>/dev/null || wc -c < "$VEC_LOG_FILE" 2>/dev/null || echo 0)"
-        if [[ "$size" -gt "$max_bytes" ]]; then
-            [[ -f "${VEC_LOG_FILE}.2" ]] && mv -f "${VEC_LOG_FILE}.2" "${VEC_LOG_FILE}.3"
-            [[ -f "${VEC_LOG_FILE}.1" ]] && mv -f "${VEC_LOG_FILE}.1" "${VEC_LOG_FILE}.2"
-            mv -f "$VEC_LOG_FILE" "${VEC_LOG_FILE}.1"
-        fi
-    fi
+    rotate_daemon_log_file "$VEC_LOG_FILE" "${1:-52428800}"
 }
 
 render_config() {
@@ -307,7 +281,7 @@ do_validate() {
 start_vector_with_existing_config() {
     rotate_daemon_log
     log_info "启动 Vector (sink=${VLOGS_URL}, cfg=${VEC_CFG}, log_level=${VEC_LOG_LEVEL})..."
-    VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null &
+    VECTOR_LOG="${VEC_LOG_LEVEL}" nohup "$VEC_BIN" --config "$VEC_CFG" >> "$VEC_LOG_FILE" 2>&1 < /dev/null 9>&- &
     local pid=$!
     echo "$pid" > "$VEC_PID_FILE"
 
@@ -446,15 +420,22 @@ do_stop() {
 do_restart() {
     do_validate || return 1
     local backup_cfg=""
+    _VEC_RESTART_BACKUP_CFG=""
+    trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"; exit 130' INT
+    trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"; exit 143' TERM
+
     if [[ -f "$VEC_CFG" ]]; then
         mkdir -p "$VEC_CFG_DIR"
-        backup_cfg="$(mktemp "${VEC_CFG_DIR}/.vector.backup.XXXXXX.yaml")"
+        backup_cfg="$(umask 077 && mktemp "${VEC_CFG_DIR}/.vector.backup.XXXXXX.yaml")"
+        _VEC_RESTART_BACKUP_CFG="$backup_cfg"
         if ! (
             umask 077
-            cp -p "$VEC_CFG" "$backup_cfg"
+            cat "$VEC_CFG" > "$backup_cfg"
             chmod 600 "$backup_cfg"
         ); then
             rm -f "$backup_cfg"
+            _VEC_RESTART_BACKUP_CFG=""
+            trap - INT TERM
             log_error "备份原 Vector 配置失败: ${VEC_CFG}"
             return 1
         fi
@@ -462,11 +443,15 @@ do_restart() {
 
     if ! do_stop; then
         [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
+        _VEC_RESTART_BACKUP_CFG=""
+        trap - INT TERM
         return 1
     fi
 
     if do_start; then
         [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
+        _VEC_RESTART_BACKUP_CFG=""
+        trap - INT TERM
         return 0
     fi
 
@@ -478,6 +463,7 @@ do_restart() {
             log_warn "新配置启动失败，正在回滚至上一个可用配置并尝试恢复 Vector..."
             chmod 600 "$backup_cfg"
             mv -f "$backup_cfg" "$VEC_CFG"
+            _VEC_RESTART_BACKUP_CFG=""
             if start_vector_with_existing_config; then
                 log_warn "已回滚并恢复旧配置运行，但本次 restart 仍返回失败以提醒排查新配置"
             else
@@ -487,9 +473,11 @@ do_restart() {
             local saved_backup="${VEC_CFG}.rollback.$(date +%Y%m%d%H%M%S)"
             chmod 600 "$backup_cfg"
             mv -f "$backup_cfg" "$saved_backup"
+            _VEC_RESTART_BACKUP_CFG=""
             log_warn "Vector 进程仍在后台运行 (PIDs: ${running_after_fail[*]})，已将旧配置备份保留至: ${saved_backup}"
         fi
     fi
+    trap - INT TERM
     return 1
 }
 
@@ -551,6 +539,12 @@ case "$ACTION" in
     status)   do_status ;;
     health)   do_health ;;
     validate) do_validate ;;
-    logs)     [[ -f "$VEC_LOG_FILE" ]] && tail -n "$LINES" "$VEC_LOG_FILE" || log_warn "日志文件不存在: ${VEC_LOG_FILE}" ;;
+    logs)
+        if [[ -f "$VEC_LOG_FILE" ]]; then
+            tail -n "$LINES" "$VEC_LOG_FILE"
+        else
+            log_warn "日志文件不存在: ${VEC_LOG_FILE}"
+        fi
+        ;;
     *)        usage; exit 1 ;;
 esac

@@ -1452,6 +1452,49 @@ class LogMcpTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 VictoriaLogsBackend(bad_url)
 
+    def test_round20_redaction_and_url_hardening(self) -> None:
+        """回归测试：第20轮 Cookie 未知无值属性、百分号编码 URL userinfo、ReDoS 保护及解码后 ?/# 拒绝。"""
+        # 1. Cookie 未知无值属性不再中断后续敏感 Cookie，同时保持尾部 HttpOnly 语义
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; foo; sid2=REAL_SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; Expires=Wed, 21 Oct 2015 07:28:00 GMT; HttpOnly"),
+            "Set-Cookie: ***; HttpOnly",
+        )
+
+        # 2. 百分号编码 URL userinfo（单/双重编码、空用户名）完整脱敏，非 userinfo URL 不误伤
+        self.assertEqual(
+            mask_sensitive("url=https%3A%2F%2Fadmin%3Asuperpass%40db.internal%3A5432%2Fgame"),
+            "url=https%3A%2F%2Fadmin%3A***%40db.internal%3A5432%2Fgame",
+        )
+        self.assertEqual(
+            mask_sensitive("https%253A%252F%252Fadmin%253Ap%252Bss%2540db.internal redis%3A%2F%2F%3Asuperpass%4010.0.0.1"),
+            "https%253A%252F%252Fadmin%253A***%2540db.internal redis%3A%2F%2F%3A***%4010.0.0.1",
+        )
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fexample.com%2Ffoo%3Abar%40baz"),
+            "https%3A%2F%2Fexample.com%2Ffoo%3Abar%40baz",
+        )
+
+        # 3. ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive("https%3A%2F%2Fadmin%3A" + ("a" * 4000))
+        mask_sensitive("https%3A%2F%2Fadmin%3A" + ("%2B" * 4000))
+        mask_sensitive("Set-Cookie: a=1" + (";foo" * 500))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        # 4. _validate_and_split_url 拒绝百分号编码后的 ? (%3F) 与 # (%23)
+        for bad_url in (
+            "http://127.0.0.1:9428/vlogs%3Ffoo=1",
+            "http://127.0.0.1:9428/vlogs%253Ffoo=1",
+            "http://127.0.0.1:9428/vlogs%23frag",
+            "http://127.0.0.1:9428/vlogs%2523frag",
+        ):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend(bad_url)
+
 
 if __name__ == "__main__":
     unittest.main()

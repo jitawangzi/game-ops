@@ -140,8 +140,12 @@ $effectiveLoginUrl = if (-not [string]::IsNullOrWhiteSpace($LoginServerUrl)) {
     $LoginServerUrl.TrimEnd('/')
 } elseif ($profile.ContainsKey('LoginServerUrl') -and -not [string]::IsNullOrWhiteSpace($profile.LoginServerUrl)) {
     $profile.LoginServerUrl.TrimEnd('/')
+} elseif ($profile.ContainsKey('SshHost') -and -not [string]::IsNullOrWhiteSpace([string]$profile['SshHost'])) {
+    "http://$($profile['SshHost']):9390"
+} elseif ($targetProfile.ContainsKey('SshHost') -and -not [string]::IsNullOrWhiteSpace([string]$targetProfile['SshHost'])) {
+    "http://$($targetProfile['SshHost']):9390"
 } else {
-    "http://$($profile.SshHost):9390"
+    throw "未配置 LoginServerUrl 或可用 SshHost，请显式传入 -LoginServerUrl"
 }
 
 $effectiveGameId = if (-not [string]::IsNullOrWhiteSpace($GameServerId)) {
@@ -542,7 +546,7 @@ if ($effectiveRunnerMode -eq 'remote') {
 
     Write-OpsLog -Level 'STEP' -Message "[4/6] 在远程压测机 $(Get-SshTarget -Profile $loadGenProfile) 启动 ServerTestContext (Xmx=$($loadGenProfile.MaxHeapMb)m)..."
     $startWall = Get-Date
-    $remotePid = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $remoteLaunch) | Select-Object -Last 1).Trim()
+    $remotePid = ([string]((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $remoteLaunch) | Select-Object -Last 1)).Trim()
     if ($remotePid -notmatch '^\d+$') {
         throw "远程压测客户端启动返回非法 PID: '$remotePid'（请检查 $remoteLoadGenRunDir/client-stderr.log）"
     }
@@ -552,7 +556,7 @@ if ($effectiveRunnerMode -eq 'remote') {
         if ($WarmupSeconds -gt 0) {
             Write-OpsLog -Level 'INFO' -Message "预热等待 ${WarmupSeconds}s..."
             Start-Sleep -Seconds $WarmupSeconds
-            $aliveCheck = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command "kill -0 $remotePid 2>/dev/null && echo ALIVE || echo EXITED" -AllowFailure) | Select-Object -Last 1).Trim()
+            $aliveCheck = ([string]((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command "kill -0 $remotePid 2>/dev/null && echo ALIVE || echo EXITED" -AllowFailure) | Select-Object -Last 1)).Trim()
             if ($aliveCheck -ne 'ALIVE') {
                 Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stdout.log" -LocalPath $clientStdout -AllowFailure
                 Invoke-RemoteScpDownload -Profile $loadGenProfile -RemotePath "$remoteLoadGenRunDir/client-stderr.log" -LocalPath $clientStderr -AllowFailure
@@ -567,7 +571,7 @@ if ($effectiveRunnerMode -eq 'remote') {
         while ($true) {
             $elapsed = ((Get-Date) - $startWall).TotalSeconds
             $probeCmd = "if ! kill -0 $remotePid 2>/dev/null; then echo STATE=EXITED; elif grep -Fq 'Main loop exited. run=false' $qStdoutLog 2>/dev/null; then find $qRunStatsDir -maxdepth 1 -name '*.csv' -print -quit 2>/dev/null | grep -q . && echo STATE=DONE_WITH_CSV || echo STATE=EXITING; else echo STATE=RUNNING; fi"
-            $stateLine = ((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $probeCmd -AllowFailure) | Select-Object -Last 1).Trim()
+            $stateLine = ([string]((Invoke-RemoteSshCapture -Profile $loadGenProfile -Command $probeCmd -AllowFailure) | Select-Object -Last 1)).Trim()
             if ($stateLine -eq 'STATE=EXITED' -or $stateLine -eq 'STATE=DONE_WITH_CSV') {
                 Start-Sleep -Seconds 2
                 Write-OpsLog -Level 'INFO' -Message "远程压测完成 ($stateLine)，终止残留非守护线程并拉回结果..."

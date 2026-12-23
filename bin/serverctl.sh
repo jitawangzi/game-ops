@@ -266,7 +266,7 @@ format_redacted_java_cmd() {
     shopt -q nocasematch && was_nocasematch=1
     shopt -s nocasematch
     for arg in "${JAVA_CMD_ARR[@]}"; do
-        if [[ "$arg" =~ ^(-D[^=]*(token|password|secret|apikey)=).+ ]]; then
+        if [[ "$arg" =~ ^(-D[^=]*(token|password|passwd|pwd|passphrase|secret|api[-_]?key|access[-_]?key|credential)=).+ ]]; then
             redacted+=("${BASH_REMATCH[1]}***")
         else
             redacted+=("$arg")
@@ -308,7 +308,7 @@ do_start() {
     if [[ "$mode" == "foreground" ]]; then
         log_info "前台启动 ${PROCESS_NAME} (${APP_SERVER_ID})，按 Ctrl+C 停止..."
         log_debug "执行命令: $(format_redacted_java_cmd)"
-        exec "${JAVA_CMD_ARR[@]}"
+        exec "${JAVA_CMD_ARR[@]}" 9>&-
     fi
 
     local log_start_line=0
@@ -319,7 +319,7 @@ do_start() {
     log_info "后台启动 ${PROCESS_NAME} (${APP_SERVER_ID}, env=${OPS_ENV}, mode=${SERVER_RUN_MODE})..."
     log_debug "执行命令: $(format_redacted_java_cmd)"
 
-    nohup "${JAVA_CMD_ARR[@]}" >> "$STDOUT_LOG" 2>&1 < /dev/null &
+    nohup "${JAVA_CMD_ARR[@]}" >> "$STDOUT_LOG" 2>&1 < /dev/null 9>&- &
     local pid=$!
     printf '%s\n' "$pid" > "$PID_FILE"
 

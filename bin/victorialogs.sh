@@ -41,18 +41,6 @@ done
 
 load_ops_config "" "$ENV_NAME"
 
-assert_no_control_chars() {
-    local name="$1"
-    local val="$2"
-    if [[ "$val" == *[[:cntrl:]]* ]]; then
-        die "${name} 包含非法控制字符，已中止操作以防 curl/命令行配置注入"
-    fi
-}
-
-regex_escape() {
-    printf '%s' "$1" | sed 's/[][\.^$*+?(){}|]/\\&/g'
-}
-
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
 fi
@@ -126,26 +114,7 @@ fi
 VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_HEALTH_PORT}/health"
 
 rotate_daemon_log() {
-    if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
-        return 0
-    fi
-    local max_bytes="${1:-52428800}"
-    if [[ -f "$VLOGS_LOG_FILE" ]]; then
-        local size
-        size="$(stat -c%s "$VLOGS_LOG_FILE" 2>/dev/null || wc -c < "$VLOGS_LOG_FILE" 2>/dev/null || echo 0)"
-        if [[ "$size" -gt "$max_bytes" ]]; then
-            [[ -f "${VLOGS_LOG_FILE}.2" ]] && mv -f "${VLOGS_LOG_FILE}.2" "${VLOGS_LOG_FILE}.3"
-            [[ -f "${VLOGS_LOG_FILE}.1" ]] && mv -f "${VLOGS_LOG_FILE}.1" "${VLOGS_LOG_FILE}.2"
-            mv -f "$VLOGS_LOG_FILE" "${VLOGS_LOG_FILE}.1"
-        fi
-    fi
-}
-
-curl_config_escape() {
-    local val="$1"
-    val="${val//\\/\\\\}"
-    val="${val//\"/\\\"}"
-    printf '%s' "$val"
+    rotate_daemon_log_file "$VLOGS_LOG_FILE" "${1:-52428800}"
 }
 
 curl_health() {
@@ -245,7 +214,7 @@ do_start() {
         "-retentionPeriod=${VLOGS_RETENTION}" \
         "-httpListenAddr=${VLOGS_LISTEN}" \
         "${extra_args[@]}" \
-        >> "$VLOGS_LOG_FILE" 2>&1 < /dev/null &
+        >> "$VLOGS_LOG_FILE" 2>&1 < /dev/null 9>&- &
     pid=$!
     echo "$pid" > "$VLOGS_PID_FILE"
 
@@ -360,6 +329,12 @@ case "$ACTION" in
     restart) do_stop && do_start ;;
     status)  do_status ;;
     health)  do_health ;;
-    logs)    [[ -f "$VLOGS_LOG_FILE" ]] && tail -n "$LINES" "$VLOGS_LOG_FILE" || log_warn "日志文件不存在: ${VLOGS_LOG_FILE}" ;;
+    logs)
+        if [[ -f "$VLOGS_LOG_FILE" ]]; then
+            tail -n "$LINES" "$VLOGS_LOG_FILE"
+        else
+            log_warn "日志文件不存在: ${VLOGS_LOG_FILE}"
+        fi
+        ;;
     *)       usage; exit 1 ;;
 esac

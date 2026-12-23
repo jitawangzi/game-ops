@@ -116,13 +116,13 @@ check_disk_space() {
 # 检查本地 TCP 端口是否处于监听状态（优先 ss，回退 netstat / python3）
 is_port_listening() {
     local port="$1"
-    [[ -n "$port" ]] || return 1
+    [[ "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]] || return 1
 
     if has_cmd ss; then
-        ss -tlnH 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${port}$"
+        ss -tlnH 2>/dev/null | awk -v p="$port" '$4 ~ ("(^|:)" p "$") { found=1 } END { exit !found }'
         return $?
     elif has_cmd netstat; then
-        netstat -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${port}$"
+        netstat -tln 2>/dev/null | awk -v p="$port" '$4 ~ ("(^|:)" p "$") { found=1 } END { exit !found }'
         return $?
     elif has_cmd python3; then
         python3 - "$port" <<'PY'
@@ -240,17 +240,19 @@ is_pid_matching() {
     return 0
 }
 
-# 按主类与可选节点 ID 查找 Java 进程 PID（精确过滤 /proc/*/cmdline）
+# 按主类与可选节点 ID 查找 Java 进程 PID（精确过滤 /proc/*/cmdline，校验 argv[0] 为 java）
 find_java_pids() {
     local main_class="$1"
     local app_arg="${2:-}"
-    local pid cmdline
+    local pid exe cmdline
     for proc_dir in /proc/[0-9]*; do
         pid="${proc_dir#/proc/}"
         [[ "$pid" == "$$" ]] && continue
         [[ -r "${proc_dir}/cmdline" ]] || continue
+        exe=""
+        IFS= read -r -d '' exe < "${proc_dir}/cmdline" 2>/dev/null || true
+        [[ "${exe##*/}" == "java" ]] || continue
         cmdline="$(tr '\0' ' ' < "${proc_dir}/cmdline" 2>/dev/null || true)"
-        [[ "$cmdline" == *java* ]] || continue
         [[ "$cmdline" == *"${main_class}"* ]] || continue
         if [[ -n "$app_arg" ]]; then
             # 边界匹配 serverId（避免 game_1 误匹配 game_10）
@@ -258,6 +260,50 @@ find_java_pids() {
         fi
         printf '%s\n' "$pid"
     done
+}
+
+# 禁止配置值/凭据包含控制字符（防 YAML/curl/logrotate 配置注入）
+assert_no_control_chars() {
+    local name="$1"
+    local val="$2"
+    if [[ "$val" == *[[:cntrl:]]* ]]; then
+        die "${name} 包含非法控制字符，已中止操作以防配置注入"
+    fi
+}
+
+# 转义 ERE 正则元字符（供 pgrep -f 精确锚定使用）
+regex_escape() {
+    printf '%s' "$1" | sed 's/[][\.^$*+?(){}|]/\\&/g'
+}
+
+# YAML / curl -K 双引号字符串转义（反斜杠与双引号）
+yaml_escape() {
+    local val="$1"
+    val="${val//\\/\\\\}"
+    val="${val//\"/\\\"}"
+    printf '%s' "$val"
+}
+
+curl_config_escape() {
+    yaml_escape "$1"
+}
+
+# 轻量兜底守护进程日志轮转（若系统已安装 logrotate 则交由 logrotate 接管）
+rotate_daemon_log_file() {
+    local log_file="$1"
+    local max_bytes="${2:-52428800}"
+    if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
+        return 0
+    fi
+    if [[ -f "$log_file" ]]; then
+        local size
+        size="$(stat -c%s "$log_file" 2>/dev/null || wc -c < "$log_file" 2>/dev/null || echo 0)"
+        if [[ "$size" -gt "$max_bytes" ]]; then
+            [[ -f "${log_file}.2" ]] && mv -f "${log_file}.2" "${log_file}.3"
+            [[ -f "${log_file}.1" ]] && mv -f "${log_file}.1" "${log_file}.2"
+            mv -f "$log_file" "${log_file}.1"
+        fi
+    fi
 }
 
 _GAME_OPS_FALLBACK_LOCK_DIRS=()

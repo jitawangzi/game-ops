@@ -394,6 +394,12 @@ function Resolve-NodeProfiles {
         if ($n.ContainsKey('RemoteBaseDir') -and -not $n.ContainsKey('RemoteOpsRoot')) {
             $out['RemoteOpsRoot'] = "$($out['RemoteBaseDir'])/ops"
         }
+        if ($n.ContainsKey('RemoteBaseDir') -and -not $n.ContainsKey('RemotePackageDir')) {
+            $out['RemotePackageDir'] = "$($out['RemoteBaseDir'])/packages"
+        }
+        if ($n.ContainsKey('RemoteBaseDir') -and -not $n.ContainsKey('RemoteAgentDir')) {
+            $out['RemoteAgentDir'] = "$($out['RemoteBaseDir'])/game/agent"
+        }
 
         $out['NodeId'] = $nodeId
         $out['NodeRole'] = $Role
@@ -732,8 +738,12 @@ function Sync-ConfigTables {
     $excludeFile = Join-Path $repo 'game\tool\exclude.txt'
     if (Test-Path $excludeFile) {
         $excludeList = Get-Content $excludeFile | ForEach-Object {
-            Split-Path -Leaf $_.Trim()
-        } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+            $_.Trim()
+        } | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_)
+        } | ForEach-Object {
+            Split-Path -Leaf $_
+        }
     }
 
     $copyPairs = @(
@@ -958,8 +968,29 @@ function Test-Log4j2ConfigSync {
         $crossTpl = Join-Path $OpsRoot 'config\servers\crossserver-log4j2.xml'
         if ((Test-Path $loginTpl) -and (Test-Path $crossTpl)) {
             try {
-                [xml]$loginXml = [System.IO.File]::ReadAllText($loginTpl, [System.Text.Encoding]::UTF8)
-                [xml]$crossXml = [System.IO.File]::ReadAllText($crossTpl, [System.Text.Encoding]::UTF8)
+                $loadSecureXml = {
+                    param([string]$Path)
+                    $xmlSettings = New-Object System.Xml.XmlReaderSettings
+                    $xmlSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+                    $xmlSettings.XmlResolver = $null
+                    $doc = New-Object System.Xml.XmlDocument
+                    $doc.XmlResolver = $null
+                    $rawText = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+                    $sr = New-Object System.IO.StringReader($rawText)
+                    try {
+                        $reader = [System.Xml.XmlReader]::Create($sr, $xmlSettings)
+                        try {
+                            $doc.Load($reader)
+                        } finally {
+                            $reader.Dispose()
+                        }
+                    } finally {
+                        $sr.Dispose()
+                    }
+                    return $doc
+                }
+                $loginXml = & $loadSecureXml $loginTpl
+                $crossXml = & $loadSecureXml $crossTpl
                 $normXmlNode = {
                     param($node)
                     if ($null -eq $node) { return '' }

@@ -99,7 +99,7 @@ main() {
         ensure_dir "$LOG_BASE_DIR"
         local bg_log="${LOG_BASE_DIR}/${SERVER_NAME}_release.log"
         log_info "已在后台触发 ${SERVER_NAME} 发布流程，日志: ${bg_log}"
-        nohup "${SCRIPT_DIR}/release.sh" "${orig_args[@]}" >> "$bg_log" 2>&1 < /dev/null &
+        nohup "${SCRIPT_DIR}/release.sh" "${orig_args[@]}" >> "$bg_log" 2>&1 < /dev/null 9>&- &
         log_info "后台发布进程 PID: $!"
         exit 0
     fi
@@ -152,7 +152,7 @@ main() {
     log_info "[Step 2/5] 停止服务..."
     local stop_args=("$service" "stop" "--env" "$OPS_ENV")
     [[ "$force_stop" == "1" ]] && stop_args+=("--force")
-    "${SCRIPT_DIR}/serverctl.sh" "${stop_args[@]}"
+    "${SCRIPT_DIR}/serverctl.sh" "${stop_args[@]}" 9>&-
 
     # 5. 清理旧文件并解压新包
     log_info "[Step 3/5] 清理旧代码并解压 ${pkg_path} -> ${GAME_DIR} ..."
@@ -191,7 +191,7 @@ main() {
             cp "${GAME_DIR}/log4j2.xml" "${GAME_DIR}/log4j2.xml.bak.$(date +%Y%m%d%H%M%S)"
             cp "$log4j_tpl" "${GAME_DIR}/log4j2.xml"
             # 仅保留最近 5 份 log4j2.xml 历史备份，避免长期积累随代码目录打包
-            ls -1t "${GAME_DIR}"/log4j2.xml.bak.* 2>/dev/null | tail -n +6 | xargs -r rm -f || true
+            ls -1t "${GAME_DIR}"/log4j2.xml.bak.* 2>/dev/null | tail -n +6 | xargs -r -d '\n' rm -f -- || true
             log_info "已按 --sync-log4j2 备份并刷新日志配置: ${log4j_tpl} -> ${GAME_DIR}/log4j2.xml"
         fi
     fi
@@ -211,7 +211,7 @@ main() {
     # 7. 启动并验证
     if [[ "$skip_start" == "0" ]]; then
         log_info "[Step 5/5] 启动并验证服务..."
-        "${SCRIPT_DIR}/serverctl.sh" "$service" start --env "$OPS_ENV"
+        "${SCRIPT_DIR}/serverctl.sh" "$service" start --env "$OPS_ENV" 9>&-
     else
         log_info "[Step 5/5] 已按 --skip-start 跳过启动"
     fi

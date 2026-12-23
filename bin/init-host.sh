@@ -106,7 +106,7 @@ EOF
 }
 
 resolve_ops_user() {
-    if [[ -n "${SUDO_USER:-}" ]]; then
+    if [[ -n "${SUDO_USER:-}" ]] && id "$SUDO_USER" >/dev/null 2>&1; then
         printf '%s\n' "$SUDO_USER"
         return 0
     fi
@@ -123,6 +123,11 @@ install_logging_logrotate() {
 
     local vec_log="${VECTOR_HOME:-/server/vector}/logs/vector.log"
     local vlogs_log="${VICTORIALOGS_HOME:-/server/victorialogs}/logs/victorialogs.log"
+    assert_no_control_chars "VECTOR_LOG_FILE" "$vec_log"
+    assert_no_control_chars "VLOGS_LOG_FILE" "$vlogs_log"
+    if [[ "$vec_log" == *\"* || "$vlogs_log" == *\"* ]]; then
+        die "日志路径包含非法双引号字符，已中止写入 logrotate 配置"
+    fi
     local ops_user
     ops_user="$(resolve_ops_user)"
     local ops_group

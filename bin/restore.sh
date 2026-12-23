@@ -98,7 +98,7 @@ main() {
     acquire_service_lock "$LOCK_FILE" 30 || exit 1
 
     # 先停止服务
-    "${SCRIPT_DIR}/serverctl.sh" "$service" stop --env "$OPS_ENV"
+    "${SCRIPT_DIR}/serverctl.sh" "$service" stop --env "$OPS_ENV" 9>&-
 
     local ts
     ts="$(date '+%Y%m%d_%H%M%S')"
@@ -141,7 +141,7 @@ main() {
     log_info "回滚完成！旧目录暂存于: ${prev_dir}（确认无误后可手动清理）"
 
     if [[ "$auto_start" == "1" ]]; then
-        "${SCRIPT_DIR}/serverctl.sh" "$service" start --env "$OPS_ENV"
+        "${SCRIPT_DIR}/serverctl.sh" "$service" start --env "$OPS_ENV" 9>&-
     fi
 }
 
