@@ -93,6 +93,9 @@ if [[ -n "$VLOGS_MEMORY_ALLOWED_PERCENT" ]]; then
 fi
 
 # 推导本机健康检查 host 与 port：兼容 IPv4、通配端口、带/不带端口 IPv6（校验 1..65535）
+if [[ "$VLOGS_LISTEN" == *[[:space:]]* ]]; then
+    die "VICTORIALOGS_LISTEN 格式非法（不允许包含空白字符），当前值: ${VLOGS_LISTEN}"
+fi
 if [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
     VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
     VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
@@ -128,6 +131,9 @@ elif [[ "$VLOGS_LISTEN_HOST" == "[::]" ]]; then
     VLOGS_HEALTH_HOST="[::1]"
 else
     VLOGS_HEALTH_HOST="$VLOGS_LISTEN_HOST"
+fi
+if [[ "$VLOGS_HEALTH_HOST" == \[*%*\] && "$VLOGS_HEALTH_HOST" != *%25* ]]; then
+    VLOGS_HEALTH_HOST="${VLOGS_HEALTH_HOST//%/%25}"
 fi
 VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_HEALTH_PORT}/health"
 

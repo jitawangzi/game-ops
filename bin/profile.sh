@@ -152,13 +152,14 @@ capture_os_snapshot() {
             awk '{s=$0; sub(/^.*\)[ ]+/, "", s); split(s, a, " "); printf "proc_ticks=%s\n", (a[12]+a[13])}' "/proc/${pid}/stat" 2>/dev/null || true
         fi
         local err_lines=0 warn_lines=0 timeout_lines=0 ef wf
-        for ef in "${SERVER_DIR:-}/logs/system/error.log" "${LOG_BASE_DIR:-}/${SERVER_NAME:-}/error.log"; do
+        local sys_log_dir="${SERVICE_LOG_DIR:-${GAME_DIR:-}/logs}/system"
+        for ef in "${sys_log_dir}/err.log" "${sys_log_dir}/error.log" "${LOG_BASE_DIR:-}/${SERVER_NAME:-}/err.log" "${LOG_BASE_DIR:-}/${SERVER_NAME:-}/error.log"; do
             if [[ -n "$ef" && -r "$ef" ]]; then
                 err_lines="$(wc -l < "$ef" 2>/dev/null | tr -d ' ' || echo 0)"
                 break
             fi
         done
-        for wf in "${SERVER_DIR:-}/logs/system/warn.log" "${LOG_BASE_DIR:-}/${SERVER_NAME:-}/warn.log"; do
+        for wf in "${sys_log_dir}/warn.log" "${LOG_BASE_DIR:-}/${SERVER_NAME:-}/warn.log"; do
             if [[ -n "$wf" && -r "$wf" ]]; then
                 warn_lines="$(wc -l < "$wf" 2>/dev/null | tr -d ' ' || echo 0)"
                 timeout_lines="$(grep -Fc 'ExecutionMonitor' "$wf" 2>/dev/null || true)"
@@ -940,19 +941,19 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)         env_name="$2"; shift 2 ;;
-            -d|--duration)    duration="$2"; shift 2 ;;
-            -s|--settings)    settings="$2"; shift 2 ;;
+            -e|--env)         [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
+            -d|--duration)    [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; duration="$2"; shift 2 ;;
+            -s|--settings)    [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; settings="$2"; shift 2 ;;
             --no-cpu-time)    enable_cpu_time="0"; shift ;;
             --no-vthreads)    enable_vthreads="0"; shift ;;
             --mid-vthreads)   enable_mid_vthreads="1"; shift ;;
             --no-gc)          enable_gc="0"; shift ;;
-            --method-timing)  method_timing="$2"; shift 2 ;;
-            --tag)            tag="$2"; shift 2 ;;
-            -o|--out)         out_dir="$2"; shift 2 ;;
-            --name)           rec_name="$2"; shift 2 ;;
-            --keep)           keep="$2"; shift 2 ;;
-            --top)            top_n="$2"; shift 2 ;;
+            --method-timing)  [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; method_timing="$2"; shift 2 ;;
+            --tag)            [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; tag="$2"; shift 2 ;;
+            -o|--out)         [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; out_dir="$2"; shift 2 ;;
+            --name)           [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; rec_name="$2"; shift 2 ;;
+            --keep)           [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; keep="$2"; shift 2 ;;
+            --top)            [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; top_n="$2"; shift 2 ;;
             --allow-prod)     allow_prod="1"; shift ;;
             -h|--help)        usage; exit 0 ;;
             *)                die "未知选项: $1" ;;

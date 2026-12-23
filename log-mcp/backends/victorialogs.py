@@ -29,7 +29,7 @@ _SECRET_KEY_WRAP_CLOSE = r"(?:\\?\]|%(?:25)?5[dD])?"
 _SECRET_SEP = r"(?:[ \t]|%(?:25)?(?:20|09))*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t]|%(?:25)?(?:20|09))*"
 _SECRET_AUTH_SCHEME = (
     r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
-    r"(?:[ \t]+|%(?:25)?20))?"
+    r"(?:[ \t]+|%(?:25)?(?:20|09)))?"
 )
 # 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
 # 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）；
@@ -54,7 +54,7 @@ _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?is)(-----BEGIN [A-Z0-9 _-]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?://|\\{1,7}/\\{1,7}/)[^/ \t\r\n\f\x0b:@"'\\]{0,256}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
+    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?:\\{0,7}/\\{0,7}/)[^/ \t\r\n\f\x0b:@"'\\]{0,256}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
 )
 _SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN = re.compile(
     rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}%3a(?:%2f){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,256}}(?:{_SECRET_SINGLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}%3a)(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(%40)'''
@@ -97,7 +97,7 @@ _SECRET_MULTI_COOKIE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP})(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL})(?:;[ \t;]{{0,8}}(?:(?:[A-Za-z0-9_.-]{{1,32}}|[A-Za-z0-9_.-]{{1,32}}[ \t]*=[ \t]*[^; \t,\r\n"'\}}\)\]]{{1,32}}[ \t]+[^;,\r\n"'\}}\)\]]{{1,64}});[ \t;]{{0,8}}){{0,16}}(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?)){{0,64}}'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest)(?:[ \t]+|%(?:25)?20)){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:,|%(?:25)?2[cC])(?:[ \t]|%(?:25)?20)*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
+    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest)(?:[ \t]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:,|%(?:25)?2[cC])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
 )
 _SECRET_DOUBLE_ENC_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%2522{_SECRET_AUTH_SCHEME}){_SECRET_DENC_DQ_VAL}(%2522)'''
@@ -121,7 +121,7 @@ _SECRET_JWT_PATTERN = re.compile(
     r"(^|[^A-Za-z0-9_])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
 )
 _SECRET_BARE_BEARER_PATTERN = re.compile(
-    r"(?i)((?:^|[^A-Za-z0-9_])Bearer(?:[ \t]+|%(?:25)?(?:20|2[bB])|\+))(?:[A-Za-z0-9._~+/=-]{12,}(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._~+/=-]*){0,64}|(?:[A-Za-z0-9._~+/=-]|%[0-9A-Fa-f]{2}){12,128}[A-Za-z0-9._~+/=-]*)"
+    r"(?i)((?:^|[^A-Za-z0-9_])Bearer(?:[ \t]+|%(?:25)?(?:20|09|2[bB])|\+))(?:[A-Za-z0-9._~+/=-]{12,}(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._~+/=-]*){0,64}|(?:[A-Za-z0-9._~+/=-]|%[0-9A-Fa-f]{2}){12,128}[A-Za-z0-9._~+/=-]*)"
 )
 _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
     r"(?i)((?:^|[^A-Za-z0-9_])(?:passport[_:-]?session[_:-]|session:))[A-Za-z0-9._:-]{8,}"
@@ -168,10 +168,12 @@ _FORBIDDEN_AUTH_HEADER_NAMES = frozenset(
         "te",
         "trailer",
         "keep-alive",
+        "proxy-authorization",
     }
 )
 
 _RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
+_LOGSQL_CTRL_CHARS_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _MAX_STACK_CHARS = 1500
 _MAX_MSG_CHARS = 1000
 _MAX_SAMPLE_MSG_CHARS = 400
@@ -256,14 +258,14 @@ def escape_re2_literal(value: str) -> str:
 
 
 def quote_logsql(value: str) -> str:
-    """将用户输入安全转义为 LogsQL 双引号字面量，防止查询语法注入与 NUL 字节污染。"""
+    """将用户输入安全转义为 LogsQL 双引号字面量，防止查询语法注入与控制字符污染。"""
     escaped = (
         value.replace("\\", "\\\\")
         .replace('"', '\\"')
-        .replace("\x00", " ")
         .replace("\n", " ")
         .replace("\r", " ")
     )
+    escaped = _LOGSQL_CTRL_CHARS_PATTERN.sub(" ", escaped)
     return f'"{escaped}"'
 
 
@@ -775,6 +777,9 @@ class VictoriaLogsBackend(LogBackend):
         groups: list[dict[str, Any]] = []
         for row in rows:
             item = dict(row)
+            logger_val = item.get("logger")
+            if logger_val is not None and logger_val != "":
+                item["logger"] = mask_sensitive(str(logger_val))
             sample_msg = item.get("sample_msg")
             if sample_msg is None or sample_msg == "":
                 item.pop("sample_msg", None)

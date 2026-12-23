@@ -1766,6 +1766,65 @@ class LogMcpTest(unittest.TestCase):
         mask_sensitive("token=%2522" + ("%20" * 2000))
         self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
 
+    def test_round25_redaction_and_backend_hardening(self) -> None:
+        """回归测试：第25轮 %09/%2509 空白、混合斜杠 URL userinfo、proxy-authorization 禁用、quote_logsql 控制符清理与 aggregate_errors logger 脱敏。"""
+        # 1. 结构化 Authorization 与裸 Bearer 兼容 %09 / %2509
+        self.assertEqual(
+            mask_sensitive("Authorization%3A%20WECHATPAY2-SHA256-RSA2048%09mchid%3D%221900%22%2Csignature%3D%22secret123%22"),
+            "Authorization%3A%20WECHATPAY2-SHA256-RSA2048%09***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization%3A%20Digest%20username%3D%22a%22%2C%09response%3D%22secret123%22"),
+            "Authorization%3A%20Digest%20***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization%253A%2520Digest%2520username%253D%2522a%2522%252C%2509response%253D%2522secret123%2522"),
+            "Authorization%253A%2520Digest%2520***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: Bearer%09topSecretToken1234"),
+            "Authorization: Bearer%09***",
+        )
+        self.assertEqual(
+            mask_sensitive("Bearer%09abcdef123456 Bearer%2509abcdef123456"),
+            "Bearer%09*** Bearer%2509***",
+        )
+
+        # 2. 混合斜杠/反斜杠转义 URL userinfo 完整脱敏
+        self.assertEqual(
+            mask_sensitive(r"http:/\/user:s3cr3t@example.com/ http:\//user:s3cr3t@example.com/"),
+            r"http:/\/user:***@example.com/ http:\//user:***@example.com/",
+        )
+
+        # 3. LOG_AUTH_HEADER 禁止覆盖 Proxy-Authorization
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Proxy-Authorization: Basic dXNlcjpwYXNz")
+
+        # 4. quote_logsql 清理其余 ASCII 控制字符（保留 \t）
+        quoted = quote_logsql("a\x01b\x07c\x0bd\x1fe\x7ff\tg")
+        self.assertEqual(quoted, '"a b c d e f\tg"')
+
+        # 5. aggregate_errors 对聚合结果中的 logger 也执行脱敏
+        fake_row = {
+            "service": "gameserver",
+            "node_id": "game_1",
+            "level": "ERROR",
+            "logger": "bi.token=SUPER_SECRET_999",
+            "err_class": "",
+            "cnt": "3",
+            "last_seen": "2026-12-23T00:00:00Z",
+            "sample_msg": "password=MY_PASS",
+        }
+        old_query = self.backend._query_ndjson
+        try:
+            self.backend._query_ndjson = lambda *args, **kwargs: [dict(fake_row)]  # type: ignore[method-assign]
+            res = self.backend.aggregate_errors(start_time="2026-12-23T00:00:00Z", end_time="2026-12-23T01:00:00Z")
+        finally:
+            self.backend._query_ndjson = old_query  # type: ignore[method-assign]
+        self.assertEqual(res["count"], 1)
+        self.assertEqual(res["groups"][0]["logger"], "bi.token=***")
+        self.assertEqual(res["groups"][0]["sample_msg"], "password=***")
+
 
 if __name__ == "__main__":
     unittest.main()

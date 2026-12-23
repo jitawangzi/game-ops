@@ -101,6 +101,9 @@ if [[ ! "$VEC_START_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || (( 10#$VEC_START_TIMEOUT_SEC 
     die "VECTOR_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VEC_START_TIMEOUT_SEC}"
 fi
 VEC_START_TIMEOUT_SEC="$((10#$VEC_START_TIMEOUT_SEC))"
+if [[ "$VEC_API_ADDRESS" == *[[:space:]]* ]]; then
+    die "VECTOR_API_ADDRESS 格式非法（不允许包含空白字符），当前值: ${VEC_API_ADDRESS}"
+fi
 if [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
     VEC_API_HOST="[${BASH_REMATCH[1]}]"
     VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
@@ -135,6 +138,9 @@ elif [[ "$VEC_API_HOST" == "[::]" ]]; then
     VEC_API_HEALTH_HOST="[::1]"
 else
     VEC_API_HEALTH_HOST="$VEC_API_HOST"
+fi
+if [[ "$VEC_API_HEALTH_HOST" == \[*%*\] && "$VEC_API_HEALTH_HOST" != *%25* ]]; then
+    VEC_API_HEALTH_HOST="${VEC_API_HEALTH_HOST//%/%25}"
 fi
 VEC_API_HEALTH_URL="http://${VEC_API_HEALTH_HOST}:${VEC_API_HEALTH_PORT}/health"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
@@ -208,6 +214,7 @@ render_config() {
         : > "$tmp_out"
         local line
         while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%$'\r'}"
             if [[ "$line" == "__VECTOR_SINK_AUTH_BLOCK__" ]]; then
                 if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
                     local esc_user esc_pass

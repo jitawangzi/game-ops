@@ -103,10 +103,14 @@ main() {
 
     local ts
     ts="$(date '+%Y%m%d_%H%M%S')"
-    local staging_dir="${GAME_DIR}.restore_staging_${ts}"
-    local prev_dir="${GAME_DIR}.pre_restore_${ts}"
-
-    mkdir -p "$staging_dir"
+    local staging_dir
+    staging_dir="$(mktemp -d "${GAME_DIR}.restore_staging_${ts}.XXXXXX")"
+    local prev_dir="${GAME_DIR}.pre_restore_${ts}_$$"
+    local prev_seq=1
+    while [[ -e "$prev_dir" ]]; do
+        prev_dir="${GAME_DIR}.pre_restore_${ts}_$$_${prev_seq}"
+        prev_seq=$((prev_seq + 1))
+    done
 
     log_info "正在解压到临时暂存目录: ${staging_dir} ..."
     if ! tar -xzf "$backup_file" -C "$staging_dir"; then

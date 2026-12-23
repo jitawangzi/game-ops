@@ -41,8 +41,8 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)  env_name="$2"; shift 2 ;;
-            --keep)    keep_count="$2"; shift 2 ;;
+            -e|--env)  [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
+            --keep)    [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; keep_count="$2"; shift 2 ;;
             -h|--help) usage; exit 0 ;;
             *)         die "未知选项: $1" ;;
         esac
@@ -59,14 +59,25 @@ main() {
     local ts
     ts="$(date '+%Y%m%d_%H%M%S')"
     local archive="${BACKUP_DIR}/${SERVER_NAME}_${ts}.tar.gz"
+    if [[ -e "$archive" ]]; then
+        archive="${BACKUP_DIR}/${SERVER_NAME}_${ts}_$$.tar.gz"
+    fi
 
     log_info "正在备份 ${GAME_DIR} -> ${archive} ..."
-    tar -czf "$archive" \
-        --exclude="./logs" \
-        --exclude="./*.pid" \
-        --exclude="./*.hprof" \
-        --exclude="./*.dump" \
-        -C "$GAME_DIR" .
+    (
+        tmp_archive=""
+        trap 'rm -f "${tmp_archive:-}"' EXIT INT TERM
+        tmp_archive="$(mktemp "${BACKUP_DIR}/.${SERVER_NAME}_${ts}.XXXXXX.tmp")"
+        tar -czf "$tmp_archive" \
+            --exclude="./logs" \
+            --exclude="./*.pid" \
+            --exclude="./*.hprof" \
+            --exclude="./*.dump" \
+            -C "$GAME_DIR" .
+        mv -f "$tmp_archive" "$archive"
+        tmp_archive=""
+        trap - EXIT INT TERM
+    )
 
     local size_h
     size_h="$(du -h "$archive" | awk '{print $1}')"
@@ -75,7 +86,14 @@ main() {
     # 轮转清理旧备份
     if [[ "$keep" =~ ^[0-9]+$ && "$keep" -gt 0 ]]; then
         local old_files=()
-        mapfile -t old_files < <(ls -1t "${BACKUP_DIR}/${SERVER_NAME}"_*.tar.gz 2>/dev/null | tail -n +"$((keep + 1))")
+        local idx=0 entry path
+        while IFS= read -r -d '' entry; do
+            idx=$((idx + 1))
+            if (( idx > keep )); then
+                path="${entry#*$'\t'}"
+                old_files+=("$path")
+            fi
+        done < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name "${SERVER_NAME}_*.tar.gz" -printf '%T@\t%p\0' 2>/dev/null | sort -z -t $'\t' -k1,1rn)
         if [[ ${#old_files[@]} -gt 0 ]]; then
             local f
             for f in "${old_files[@]}"; do
