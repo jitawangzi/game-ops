@@ -1632,6 +1632,73 @@ class LogMcpTest(unittest.TestCase):
         # 5. _validate_and_split_url 精简为单 str 返回
         self.assertEqual(_validate_and_split_url("http://127.0.0.1:9428/"), "http://127.0.0.1:9428")
 
+    def test_round23_redaction_url_and_unknown_tool(self) -> None:
+        """回归测试：第23轮 URL 编码态结构化 Authorization、3/7 反斜杠 URL userinfo、URL 路径段校验与未知工具 -32602。"""
+        from backends.victorialogs import _validate_and_split_url
+
+        # 1. URL 编码 / 二次编码结构化 Authorization 头（WECHATPAY2 / Digest / AWS4）
+        self.assertEqual(
+            mask_sensitive("Authorization%3A%20WECHATPAY2-SHA256-RSA2048%20mchid%3D%221900%22%2Csignature%3D%22SECRET_SIG%22&other=1"),
+            "Authorization%3A%20WECHATPAY2-SHA256-RSA2048%20***&other=1",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization%253A%2520WECHATPAY2-SHA256-RSA2048%2520mchid%253D%25221900%2522%252Csignature%253D%2522SECRET_SIG%2522"),
+            "Authorization%253A%2520WECHATPAY2-SHA256-RSA2048%2520***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization%3A%20Digest%20username%3D%22alice%22%2Cresponse%3D%22SECRETMD5HASH%22"),
+            "Authorization%3A%20Digest%20***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization%3A%20AWS4-HMAC-SHA256%20Credential%3DAKIA123%2Faws4_request%2CSignedHeaders%3Dcontent-type%3Bhost%2CSignature%3DSECRET_AWS_SIG%26next%3D1"),
+            "Authorization%3A%20AWS4-HMAC-SHA256%20***%26next%3D1",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization%253A%2520AWS4-HMAC-SHA256%2520Credential%253DAKIA123%252Faws4_request%252CSignedHeaders%253Dcontent-type%253Bhost%252CSignature%253DSECRET_AWS_SIG"),
+            "Authorization%253A%2520AWS4-HMAC-SHA256%2520***",
+        )
+
+        # 2. 3/7 反斜杠多层 JSON 转义 URL userinfo
+        self.assertEqual(
+            mask_sensitive(r"https:\\\/\\\/user:s3cr3t@example.com/path"),
+            r"https:\\\/\\\/user:***@example.com/path",
+        )
+        bs7 = "\\" * 7
+        self.assertEqual(
+            mask_sensitive(f"https:{bs7}/{bs7}/user:s3cr3t@example.com/path"),
+            f"https:{bs7}/{bs7}/user:***@example.com/path",
+        )
+
+        # 3. 编码态结构化 Authorization ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive("Authorization%3A%20WECHATPAY2-SHA256-RSA2048%20mchid%3D%22" + ("a" * 4000))
+        mask_sensitive("Authorization%253A%2520Digest%2520username%253D%2522" + ("%20" * 2000))
+        mask_sensitive("Authorization%3A%20AWS4-HMAC-SHA256%20" + ("SignedHeaders%3Da%3Bb%2C" * 200))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        # 4. _validate_and_split_url：允许合法包含 ".." 的非穿越路径名，拒绝真实 ".." 穿越段，畸形 IPv6 报中文错
+        self.assertEqual(
+            _validate_and_split_url("http://127.0.0.1:9428/prefix/foo..bar/"),
+            "http://127.0.0.1:9428/prefix/foo..bar",
+        )
+        with self.assertRaises(ValueError) as ctx_trav:
+            _validate_and_split_url("http://127.0.0.1:9428/a/../b")
+        self.assertIn("..", str(ctx_trav.exception))
+        with self.assertRaises(ValueError) as ctx_ipv6:
+            _validate_and_split_url("http://[invalid")
+        self.assertIn("IPv6", str(ctx_ipv6.exception))
+        self.assertIn("非法 LOG_BACKEND_URL", str(ctx_ipv6.exception))
+
+        # 5. tools/call 未知工具名按 MCP 规范返回 JSON-RPC -32602
+        unknown_resp = handle_rpc_request(
+            self.backend,
+            {"jsonrpc": "2.0", "id": 230, "method": "tools/call", "params": {"name": "no_such_tool", "arguments": {}}},
+        )
+        assert unknown_resp is not None
+        self.assertIn("error", unknown_resp)
+        self.assertEqual(unknown_resp["error"]["code"], -32602)
+        self.assertIn("Unknown tool", unknown_resp["error"]["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

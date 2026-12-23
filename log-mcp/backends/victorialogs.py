@@ -34,13 +34,13 @@ _SECRET_AUTH_SCHEME = (
 # 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
 # 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）；
 # 无引号值在 %26 处截断以兼容嵌套二次编码 query 参数分隔，同时在 %22/%27/%2522/%2527 处截断保留编码闭合引号。
-_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]|\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&])+'''
+_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\}\)\]%]+(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,128}|(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^2 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){1,128})'''
 _SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|{_SECRET_UNQUOTED_VAL})'''
 _SECRET_COOKIE_EXPIRES = (
     r"Expires=(?:[A-Za-z]{3,9},[ \t]{0,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
     r"[ \t]{1,2}[0-9]{1,2}:[0-9]{2}:[0-9]{2}[ \t]{0,2}(?:GMT|UTC|Z|[+-][0-9]{2}:?[0-9]{2})"
 )
-_SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders[ \t]*=[ \t]*[A-Za-z0-9_;-]+|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|[^, \t\r\n\f\x0b;"'\\\}\)\]]+))'''
+_SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]+(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){0,64}|(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){1,64})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\}\)\]%]*){1,64}))'''
 _SECRET_SINGLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_SINGLE_ENC_PASS_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_DOUBLE_ENC_USER_ESC = r"(?:%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^af \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
@@ -50,7 +50,7 @@ _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?is)(-----BEGIN [A-Z0-9 _-]{0,32}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,32}PRIVATE KEY(?: BLOCK)?-----|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?://|\\{1,2}/\\{1,2}/)[^/ \t\r\n\f\x0b:@"'\\]{0,256}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
+    r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?://|\\{1,7}/\\{1,7}/)[^/ \t\r\n\f\x0b:@"'\\]{0,256}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
 )
 _SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN = re.compile(
     rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}%3a(?:%2f){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,256}}(?:{_SECRET_SINGLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}%3a)(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(%40)'''
@@ -182,7 +182,10 @@ def _validate_and_split_url(base_url: str) -> str:
     raw = (base_url or "").strip()
     if not raw or any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in raw):
         raise ValueError("非法 LOG_BACKEND_URL：不能为空或包含空白/控制字符")
-    parsed = urllib.parse.urlsplit(raw)
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+    except ValueError as exc:
+        raise ValueError("非法 LOG_BACKEND_URL：URL 语法或 IPv6 主机格式无效") from exc
     if parsed.scheme.lower() not in ("http", "https"):
         raise ValueError(f"非法 LOG_BACKEND_URL 协议: {parsed.scheme!r}，仅允许 http / https")
     if not parsed.hostname:
@@ -212,8 +215,18 @@ def _validate_and_split_url(base_url: str) -> str:
         raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含 '\\'、';'、'?' 或 '#'")
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded_path):
         raise ValueError("非法 LOG_BACKEND_URL：解码后路径不允许包含控制字符")
-    if ".." in decoded_path:
+    if ".." in decoded_path.split("/"):
         raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含 '..' 穿越段")
+    for raw_seg in parsed.path.split("/"):
+        if "%" in raw_seg:
+            dec_seg = raw_seg
+            for _ in range(5):
+                nxt_seg = urllib.parse.unquote(dec_seg)
+                if nxt_seg == dec_seg:
+                    break
+                dec_seg = nxt_seg
+            if ".." in dec_seg:
+                raise ValueError("非法 LOG_BACKEND_URL：路径不允许包含百分号编码的 '..'")
     return raw.rstrip("/")
 
 

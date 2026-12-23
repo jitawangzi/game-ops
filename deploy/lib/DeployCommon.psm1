@@ -502,12 +502,20 @@ function Build-SshTransportArgs {
 
 function ConvertTo-NativeSshArg {
     param([Parameter(Mandatory)][string]$Value)
-    # Windows PowerShell 5.1 与 PS 7 Legacy 模式在调用原生 ssh.exe 时会剥离未转义的字面量双引号
+    # Windows PowerShell 5.1 与 PS 7 Legacy 模式在调用原生 ssh.exe 时会剥离未转义的字面量双引号，
+    # 且当参数含空白并由外层自动加引号时，尾部连续反斜杠会转义闭合双引号
     $isLegacyPassing = ($PSVersionTable.PSVersion.Major -lt 7) -or (
         (Test-Path Variable:PSNativeCommandArgumentPassing) -and ([string]$PSNativeCommandArgumentPassing -eq 'Legacy')
     )
-    if ($isLegacyPassing -and $Value.Contains('"')) {
-        return [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    if ($isLegacyPassing) {
+        $escaped = $Value
+        if ($escaped.Contains('"')) {
+            $escaped = [regex]::Replace($escaped, '(\\*)"', '$1$1\"')
+        }
+        if (($escaped -match '\s') -and $escaped.EndsWith('\')) {
+            $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+        }
+        return $escaped
     }
     return $Value
 }

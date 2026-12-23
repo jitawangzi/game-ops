@@ -117,8 +117,10 @@ main() {
     # 保留现有 logs 目录
     local moved_logs="0"
     if [[ -d "${GAME_DIR}/logs" ]]; then
-        rm -rf "${staging_dir}/logs"
-        mv "${GAME_DIR}/logs" "${staging_dir}/logs"
+        if ! rm -rf "${staging_dir}/logs" || ! mv "${GAME_DIR}/logs" "${staging_dir}/logs"; then
+            rm -rf "$staging_dir"
+            die "迁移现有 logs 目录失败，未改动现网目录"
+        fi
         moved_logs="1"
     else
         mkdir -p "${staging_dir}/logs"

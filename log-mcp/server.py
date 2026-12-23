@@ -528,6 +528,12 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
                     "id": req_id,
                     "error": {"code": -32602, "message": "Invalid params: tool name must be a non-empty string"},
                 }
+            if not any(t["name"] == tool_name for t in TOOL_DEFINITIONS):
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": f"Invalid params: Unknown tool: {mask_sensitive(tool_name)}"},
+                }
             raw_args = params.get("arguments")
             if raw_args is not None and not isinstance(raw_args, dict):
                 return {

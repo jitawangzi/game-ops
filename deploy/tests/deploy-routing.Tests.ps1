@@ -238,6 +238,28 @@ try {
     Assert-True ($dryLog -notmatch '\[DRY-RUN\] ssh[^\r\n]*"') 'CLI log-query (grep) remote cmd contains no bare double quotes (PS 5.1 safe)'
     Pass-Test 'deploy.ps1 CLI end-to-end routing & safety gates'
 
+    # 9. ConvertTo-NativeSshArg 在 Legacy 模式下正确转义双引号与含空格尾部反斜杠
+    $deployMod = Get-Module DeployCommon | Select-Object -First 1
+    $legacyRes = & $deployMod {
+        $prevPassing = if (Test-Path Variable:PSNativeCommandArgumentPassing) { $PSNativeCommandArgumentPassing } else { $null }
+        try {
+            $PSNativeCommandArgumentPassing = 'Legacy'
+            return @{
+                TrailingSlashWithSpace = (ConvertTo-NativeSshArg -Value 'echo C:\dir\')
+                TrailingSlashNoSpace   = (ConvertTo-NativeSshArg -Value 'C:\dir\')
+                QuotedAndTrailingSlash = (ConvertTo-NativeSshArg -Value 'echo "a" C:\dir\')
+            }
+        } finally {
+            if ($null -ne $prevPassing) {
+                $PSNativeCommandArgumentPassing = $prevPassing
+            }
+        }
+    }
+    Assert-Equal 'echo C:\dir\\' $legacyRes.TrailingSlashWithSpace 'Legacy mode doubles trailing backslash when value contains whitespace'
+    Assert-Equal 'C:\dir\' $legacyRes.TrailingSlashNoSpace 'Legacy mode keeps trailing backslash untouched without whitespace'
+    Assert-Equal 'echo \"a\" C:\dir\\' $legacyRes.QuotedAndTrailingSlash 'Legacy mode escapes both quotes and trailing backslash'
+    Pass-Test 'ConvertTo-NativeSshArg legacy quote & trailing backslash escaping'
+
     Write-Host "`nAll $passed deploy-routing tests passed!" -ForegroundColor Green
 } finally {
     if (Test-Path $tmpOps) {
