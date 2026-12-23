@@ -135,7 +135,10 @@ main() {
         if ! mv "$GAME_DIR" "$prev_dir"; then
             log_error "移出原目录失败，正在还原 logs 目录..."
             if [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
-                mv "${staging_dir}/logs" "${GAME_DIR}/logs" || true
+                if ! mv "${staging_dir}/logs" "${GAME_DIR}/logs"; then
+                    log_error "还原 logs 目录失败: ${staging_dir}/logs -> ${GAME_DIR}/logs（保留暂存目录供人工恢复）"
+                    exit 1
+                fi
             fi
             rm -rf "$staging_dir"
             exit 1
@@ -146,7 +149,8 @@ main() {
         log_error "目录切换失败，正在回滚至原目录..."
         if [[ -d "$prev_dir" ]]; then
             if ! mv "$prev_dir" "$GAME_DIR"; then
-                log_error "回滚恢复原目录失败: ${prev_dir} -> ${GAME_DIR}（请立即人工介入检查）"
+                log_error "回滚恢复原目录失败: ${prev_dir} -> ${GAME_DIR}（保留暂存目录 ${staging_dir} 与原目录备份 ${prev_dir} 供人工恢复）"
+                exit 1
             elif [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
                 if ! mv "${staging_dir}/logs" "${GAME_DIR}/logs"; then
                     log_error "回滚还原 logs 目录失败: ${staging_dir}/logs -> ${GAME_DIR}/logs（保留暂存目录供人工恢复）"

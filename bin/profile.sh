@@ -67,7 +67,7 @@ get_service_pid() {
     if [[ -f "$PID_FILE" ]]; then
         local file_pid
         file_pid="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"
-        if [[ -n "$file_pid" ]] && is_pid_matching "$file_pid" "$MAIN_CLASS"; then
+        if [[ -n "$file_pid" ]] && is_pid_matching "$file_pid" "$MAIN_CLASS" "$APP_SERVER_ID"; then
             printf '%s\n' "$file_pid"
             return 0
         fi
@@ -959,6 +959,8 @@ main() {
             *)                die "未知选项: $1" ;;
         esac
     done
+
+    [[ "$rec_name" =~ ^[A-Za-z0-9._-]+$ ]] || die "非法 JFR 录制名称（仅允许字母/数字/._-）: ${rec_name}"
 
     local service
     service="$(normalize_service_name "$raw_service")"

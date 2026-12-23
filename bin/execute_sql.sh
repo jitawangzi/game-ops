@@ -98,8 +98,8 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)      env_name="$2"; shift 2 ;;
-            -f|--file)     sql_file="$2"; shift 2 ;;
+            -e|--env)      [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
+            -f|--file)     [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; sql_file="$2"; shift 2 ;;
             --dry-run)     dry_run="1"; shift ;;
             --no-archive)  no_archive="1"; shift ;;
             -h|--help)     usage; exit 0 ;;
@@ -125,9 +125,9 @@ main() {
 
     init_record_table || die "初始化 sql_updates 表失败"
 
-    local tmp_sql
-    tmp_sql="$(mktemp /tmp/game_ops_sql.XXXXXX)"
-    trap 'rm -f "$tmp_sql"' EXIT
+    _EXECUTE_SQL_TMP=""
+    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"' EXIT INT TERM
+    _EXECUTE_SQL_TMP="$(mktemp /tmp/game_ops_sql.XXXXXX)"
 
     local current_sql=""
     local executed_cnt=0
@@ -158,8 +158,8 @@ main() {
                 log_info "[DRY-RUN 待执行] ${formatted}"
                 executed_cnt=$((executed_cnt + 1))
             else
-                printf '%s\n' "$formatted" > "$tmp_sql"
-                if run_mysql < "$tmp_sql"; then
+                printf '%s\n' "$formatted" > "$_EXECUTE_SQL_TMP"
+                if run_mysql < "$_EXECUTE_SQL_TMP"; then
                     record_sql "$hash" "$formatted"
                     log_info "执行成功: ${formatted}"
                     executed_cnt=$((executed_cnt + 1))

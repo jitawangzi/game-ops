@@ -1825,6 +1825,69 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(res["groups"][0]["logger"], "bi.token=***")
         self.assertEqual(res["groups"][0]["sample_msg"], "password=***")
 
+    def test_round26_list_json_array_jwt_and_url_hardening(self) -> None:
+        """回归测试：第26轮列表/JSON数组凭据脱敏、短Payload与编码点号JWT、jwt键名、二次编码URL混合用户名及URL校验严格化。"""
+        # 1. Java List / JSON 数组凭据完整脱敏且保留外层方括号与引号结构
+        self.assertEqual(
+            mask_sensitive("headers={Authorization=[Bearer mySecretToken123456]}"),
+            "headers={Authorization=[Bearer ***]}",
+        )
+        self.assertEqual(
+            mask_sensitive("headers={Authorization=[Basic dXNlcjpwYXNzMTIzNDU=]}"),
+            "headers={Authorization=[Basic ***]}",
+        )
+        self.assertEqual(
+            mask_sensitive('headers={Authorization=[WECHATPAY2-SHA256-RSA2048 mchid="1900",signature="SecretSig12345=="]}'),
+            "headers={Authorization=[WECHATPAY2-SHA256-RSA2048 ***]}",
+        )
+        self.assertEqual(
+            mask_sensitive('{"Authorization": ["Basic dXNlcjpwYXNzMTIzNDU="]}'),
+            '{"Authorization": ["Basic ***"]}',
+        )
+        self.assertEqual(
+            mask_sensitive('{"Cookie": ["sid=secret123; other=secret456"]}'),
+            '{"Cookie": ["***"]}',
+        )
+        self.assertEqual(
+            mask_sensitive("headers={Cookie=[sid=secret123; other=secret456]}"),
+            "headers={Cookie=[***]}",
+        )
+        self.assertEqual(
+            mask_sensitive('{"Authorization": []}'),
+            '{"Authorization": []}',
+        )
+
+        # 2. 短 Payload JWT、URL 编码点号 JWT、jwt 键名与二次编码 URL 混合用户名
+        self.assertEqual(
+            mask_sensitive("tok=eyJhbGciOiJIUzI1NiJ9.eyJpZCI6MX0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "tok=***",
+        )
+        self.assertEqual(
+            mask_sensitive("raw eyJhbGciOiJIUzI1NiJ9%2EeyJzdWIiOiIxMjM0NTY3ODkwIn0%2ESflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c end"),
+            "raw *** end",
+        )
+        self.assertEqual(
+            mask_sensitive("jwt=opaque_jwt_token_value_12345"),
+            "jwt=***",
+        )
+        self.assertEqual(
+            mask_sensitive("http%253A%252F%252Fuser%2B1%253AMySecret99%2540host"),
+            "http%253A%252F%252Fuser%2B1%253A***%2540host",
+        )
+
+        # 3. _validate_and_split_url 在 strip 前拒绝 CR/LF 并拒绝 '.' 路径段（容忍首尾空格/Tab）
+        for bad_url in (
+            "http://127.0.0.1:9428\n",
+            "http://127.0.0.1:9428\r\n",
+            "http://127.0.0.1:9428/./vlogs",
+            "http://127.0.0.1:9428/%2e/vlogs",
+            "http://127.0.0.1:9428/%252e/vlogs",
+        ):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend(bad_url)
+        ok_backend = VictoriaLogsBackend("  http://127.0.0.1:9428/vlogs/  ")
+        self.assertEqual(ok_backend.base_url, "http://127.0.0.1:9428/vlogs")
+
 
 if __name__ == "__main__":
     unittest.main()
