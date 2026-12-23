@@ -57,8 +57,8 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)   env_name="$2"; shift 2 ;;
-            -f|--file)  backup_file="$2"; shift 2 ;;
+            -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
+            -f|--file)  [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; backup_file="$2"; shift 2 ;;
             -l|--list)  list_only="1"; shift ;;
             -y|--yes)   auto_yes="1"; shift ;;
             --start)    auto_start="1"; shift ;;
@@ -69,6 +69,7 @@ main() {
 
     local service
     service="$(normalize_service_name "$raw_service")"
+    [[ "$service" == "all" ]] && die "restore.sh 请逐个指定具体服务（gameserver / crossserver / loginserver）"
     load_ops_config "$service" "$env_name"
 
     [[ -d "$BACKUP_DIR" ]] || die "备份目录不存在: ${BACKUP_DIR}"
@@ -114,23 +115,32 @@ main() {
     fi
 
     # 保留现有 logs 目录
+    local moved_logs="0"
     if [[ -d "${GAME_DIR}/logs" ]]; then
         rm -rf "${staging_dir}/logs"
         mv "${GAME_DIR}/logs" "${staging_dir}/logs"
+        moved_logs="1"
     else
         mkdir -p "${staging_dir}/logs"
     fi
 
     # 原子切换目录
     if [[ -d "$GAME_DIR" ]]; then
-        mv "$GAME_DIR" "$prev_dir"
+        if ! mv "$GAME_DIR" "$prev_dir"; then
+            log_error "移出原目录失败，正在还原 logs 目录..."
+            if [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
+                mv "${staging_dir}/logs" "${GAME_DIR}/logs" || true
+            fi
+            rm -rf "$staging_dir"
+            exit 1
+        fi
     fi
 
     if ! mv "$staging_dir" "$GAME_DIR"; then
         log_error "目录切换失败，正在回滚至原目录..."
         if [[ -d "$prev_dir" ]]; then
             mv "$prev_dir" "$GAME_DIR"
-            if [[ -d "${staging_dir}/logs" ]]; then
+            if [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
                 mv "${staging_dir}/logs" "${GAME_DIR}/logs"
             fi
         fi

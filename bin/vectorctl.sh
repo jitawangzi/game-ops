@@ -30,8 +30,8 @@ while [[ $# -gt 0 ]]; do
         -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
         -n|--lines)
             [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
-            [[ "$2" =~ ^[0-9]+$ && "$2" -ge 1 ]] || die "选项 $1 需要正整数参数，收到: $2"
-            LINES="$2"
+            [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 )) || die "选项 $1 需要正整数参数，收到: $2"
+            LINES="$((10#$2))"
             shift 2
             ;;
         -h|--help)  usage; exit 0 ;;
@@ -73,6 +73,7 @@ APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-86400}"
 if [[ ! "$APP_IGNORE_OLDER_SECS" =~ ^[0-9]+$ ]]; then
     die "VECTOR_APP_IGNORE_OLDER_SECS 必须为非负整数秒，当前值: ${APP_IGNORE_OLDER_SECS}"
 fi
+APP_IGNORE_OLDER_SECS="$((10#$APP_IGNORE_OLDER_SECS))"
 VEC_TZ_OFFSET="${VECTOR_TIMEZONE_OFFSET:-+08:00}"
 if [[ ! "$VEC_TZ_OFFSET" =~ ^[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00)$ ]]; then
     die "VECTOR_TIMEZONE_OFFSET 格式非法（期望如 +08:00 / -05:00 / +14:00），当前值: ${VEC_TZ_OFFSET}"
@@ -96,9 +97,10 @@ if [[ "$VEC_API_ENABLED" != "true" && "$VEC_API_ENABLED" != "false" ]]; then
 fi
 VEC_API_ADDRESS="${VECTOR_API_ADDRESS:-127.0.0.1:8686}"
 VEC_START_TIMEOUT_SEC="${VECTOR_START_TIMEOUT_SEC:-15}"
-if [[ ! "$VEC_START_TIMEOUT_SEC" =~ ^[0-9]+$ || "$VEC_START_TIMEOUT_SEC" -lt 1 ]]; then
+if [[ ! "$VEC_START_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || (( 10#$VEC_START_TIMEOUT_SEC < 1 )); then
     die "VECTOR_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VEC_START_TIMEOUT_SEC}"
 fi
+VEC_START_TIMEOUT_SEC="$((10#$VEC_START_TIMEOUT_SEC))"
 if [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
     VEC_API_HOST="[${BASH_REMATCH[1]}]"
     VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
@@ -117,9 +119,10 @@ elif [[ "$VEC_API_ADDRESS" != *:* && "$VEC_API_ADDRESS" != *[* && "$VEC_API_ADDR
 else
     die "VECTOR_API_ADDRESS 格式非法（期望 host:port / [ipv6]:port / 合法地址），当前值: ${VEC_API_ADDRESS}"
 fi
-if [[ ! "$VEC_API_HEALTH_PORT" =~ ^[0-9]+$ || "$VEC_API_HEALTH_PORT" -lt 1 || "$VEC_API_HEALTH_PORT" -gt 65535 ]]; then
+if [[ ! "$VEC_API_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VEC_API_HEALTH_PORT < 1 || 10#$VEC_API_HEALTH_PORT > 65535 )); then
     die "VECTOR_API_ADDRESS 端口非法（必须为 1..65535），当前值: ${VEC_API_ADDRESS}"
 fi
+VEC_API_HEALTH_PORT="$((10#$VEC_API_HEALTH_PORT))"
 if [[ -z "$VEC_API_HOST" || "$VEC_API_HOST" == "0.0.0.0" ]]; then
     VEC_API_HEALTH_HOST="127.0.0.1"
 elif [[ "$VEC_API_HOST" == "[::]" ]]; then
@@ -133,16 +136,18 @@ if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     if [[ ! "$VEC_BUFFER_MAX_SIZE" =~ ^[0-9]+$ ]]; then
         die "VECTOR_BUFFER_MAX_SIZE 必须为纯字节整数（如 536870912），当前值: ${VEC_BUFFER_MAX_SIZE}"
     fi
-    if [[ "$VEC_BUFFER_MAX_SIZE" -lt 268435488 ]]; then
+    VEC_BUFFER_MAX_SIZE="$((10#$VEC_BUFFER_MAX_SIZE))"
+    if (( VEC_BUFFER_MAX_SIZE < 268435488 )); then
         log_warn "VECTOR_BUFFER_MAX_SIZE=${VEC_BUFFER_MAX_SIZE} 小于 Vector disk buffer 最小要求 268435488，已自动调整"
         VEC_BUFFER_MAX_SIZE=268435488
     fi
     VEC_BUFFER_LIMIT_LINE="max_size: ${VEC_BUFFER_MAX_SIZE}"
 else
     VEC_BUFFER_MAX_EVENTS="${VECTOR_BUFFER_MAX_EVENTS:-10000}"
-    if [[ ! "$VEC_BUFFER_MAX_EVENTS" =~ ^[0-9]+$ || "$VEC_BUFFER_MAX_EVENTS" -lt 1 ]]; then
+    if [[ ! "$VEC_BUFFER_MAX_EVENTS" =~ ^[0-9]+$ ]] || (( 10#$VEC_BUFFER_MAX_EVENTS < 1 )); then
         die "VECTOR_BUFFER_MAX_EVENTS 必须为正整数，当前值: ${VEC_BUFFER_MAX_EVENTS}"
     fi
+    VEC_BUFFER_MAX_EVENTS="$((10#$VEC_BUFFER_MAX_EVENTS))"
     VEC_BUFFER_LIMIT_LINE="max_events: ${VEC_BUFFER_MAX_EVENTS}"
 fi
 
@@ -499,11 +504,11 @@ do_status() {
 curl_sink_health() {
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
         local esc_cred
-        esc_cred="$(yaml_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
+        esc_cred="$(curl_config_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
         printf 'user = "%s"\n' "$esc_cred" | curl -sf --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
     elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
         local esc_token
-        esc_token="$(yaml_escape "${VICTORIALOGS_AUTH_TOKEN}")"
+        esc_token="$(curl_config_escape "${VICTORIALOGS_AUTH_TOKEN}")"
         printf 'header = "Authorization: Bearer %s"\n' "$esc_token" | curl -sf --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
     else
         curl -sf --connect-timeout 2 --max-time 5 "${VLOGS_URL}/health" >/dev/null 2>&1

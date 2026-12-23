@@ -164,9 +164,7 @@ install_logging_logrotate() {
             log_info "已安装 Vector/VictoriaLogs logrotate 配置: ${target}"
         else
             log_warn "无权写入 ${target}，请以 root 安装以下 logrotate 配置："
-            log_warn "  sudo tee ${target} >/dev/null <<'EOF'"
-            log_warn "${rendered}"
-            log_warn "  EOF"
+            printf "sudo tee %s >/dev/null <<'EOF'\n%s\nEOF\n" "$target" "$rendered" >&2
         fi
     fi
 }

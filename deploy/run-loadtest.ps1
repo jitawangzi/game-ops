@@ -832,6 +832,14 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineReport) -and (Test-Path $Baseline
 
 $topSlowProtocols = @($protocolStats | Sort-Object -Property p99Ms -Descending | Select-Object -First 15)
 
+function Get-OptionalPropValue {
+    param($Obj, [string]$Name, $Default = $null)
+    if ($null -ne $Obj -and $Obj.PSObject.Properties[$Name]) {
+        return $Obj.PSObject.Properties[$Name].Value
+    }
+    return $Default
+}
+
 # 计算单请求资源成本（效率核心标尺：cpuMsPerRequest / sqlPerRequest / redisPerRequest / rpcPerRequest）与服务端异常增量
 $windowCpuMs = $null
 $windowWallMs = $null
@@ -841,12 +849,15 @@ $warnLogDelta = 0
 $timeoutLogDelta = 0
 if ($serverProfile -and $serverProfile.PSObject.Properties['os'] -and $serverProfile.os.PSObject.Properties['window'] -and $null -ne $serverProfile.os.window) {
     $osWin = $serverProfile.os.window
-    $windowCpuMs = $osWin.cpuMs
-    $windowWallMs = $osWin.wallMs
-    $windowCpuPct = $osWin.windowCpuPercent
-    if ($null -ne $osWin.errorLogDelta) { $errorLogDelta = [int]$osWin.errorLogDelta }
-    if ($null -ne $osWin.warnLogDelta) { $warnLogDelta = [int]$osWin.warnLogDelta }
-    if ($null -ne $osWin.timeoutLogDelta) { $timeoutLogDelta = [int]$osWin.timeoutLogDelta }
+    $windowCpuMs = Get-OptionalPropValue -Obj $osWin -Name 'cpuMs'
+    $windowWallMs = Get-OptionalPropValue -Obj $osWin -Name 'wallMs'
+    $windowCpuPct = Get-OptionalPropValue -Obj $osWin -Name 'windowCpuPercent'
+    $rawErrDelta = Get-OptionalPropValue -Obj $osWin -Name 'errorLogDelta'
+    $rawWarnDelta = Get-OptionalPropValue -Obj $osWin -Name 'warnLogDelta'
+    $rawTimeoutDelta = Get-OptionalPropValue -Obj $osWin -Name 'timeoutLogDelta'
+    if ($null -ne $rawErrDelta) { $errorLogDelta = [int]$rawErrDelta }
+    if ($null -ne $rawWarnDelta) { $warnLogDelta = [int]$rawWarnDelta }
+    if ($null -ne $rawTimeoutDelta) { $timeoutLogDelta = [int]$rawTimeoutDelta }
 }
 
 $telemetryWindowReqs = $null
@@ -855,10 +866,14 @@ $redisPerReq = $null
 $rpcPerReq = $null
 if ($serverTelemetry -and $serverTelemetry.PSObject.Properties['amplification'] -and $null -ne $serverTelemetry.amplification) {
     $amp = $serverTelemetry.amplification
-    $telemetryWindowReqs = [long]$amp.windowRequests
-    $sqlPerReq = [double]$amp.sqlPerRequest
-    $redisPerReq = [double]$amp.redisPerRequest
-    $rpcPerReq = [double]$amp.rpcPerRequest
+    $rawWinReqs = Get-OptionalPropValue -Obj $amp -Name 'windowRequests'
+    $rawSqlPerReq = Get-OptionalPropValue -Obj $amp -Name 'sqlPerRequest'
+    $rawRedisPerReq = Get-OptionalPropValue -Obj $amp -Name 'redisPerRequest'
+    $rawRpcPerReq = Get-OptionalPropValue -Obj $amp -Name 'rpcPerRequest'
+    if ($null -ne $rawWinReqs) { $telemetryWindowReqs = [long]$rawWinReqs }
+    if ($null -ne $rawSqlPerReq) { $sqlPerReq = [double]$rawSqlPerReq }
+    if ($null -ne $rawRedisPerReq) { $redisPerReq = [double]$rawRedisPerReq }
+    if ($null -ne $rawRpcPerReq) { $rpcPerReq = [double]$rawRpcPerReq }
 }
 
 $estimatedProfileWindowReqs = if ($windowWallMs -and $windowWallMs -gt 0) {

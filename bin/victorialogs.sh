@@ -30,8 +30,8 @@ while [[ $# -gt 0 ]]; do
         -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
         -n|--lines)
             [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
-            [[ "$2" =~ ^[0-9]+$ && "$2" -ge 1 ]] || die "选项 $1 需要正整数参数，收到: $2"
-            LINES="$2"
+            [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 )) || die "选项 $1 需要正整数参数，收到: $2"
+            LINES="$((10#$2))"
             shift 2
             ;;
         -h|--help)  usage; exit 0 ;;
@@ -54,9 +54,10 @@ if [[ "${VICTORIALOGS_AUTH_USER:-}" == *:* ]]; then
     die "VICTORIALOGS_AUTH_USER 不能包含冒号 ':'（RFC 7617 Basic Auth 限制）"
 fi
 VLOGS_START_TIMEOUT_SEC="${VICTORIALOGS_START_TIMEOUT_SEC:-45}"
-if [[ ! "$VLOGS_START_TIMEOUT_SEC" =~ ^[0-9]+$ || "$VLOGS_START_TIMEOUT_SEC" -lt 1 ]]; then
+if [[ ! "$VLOGS_START_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_START_TIMEOUT_SEC < 1 )); then
     die "VICTORIALOGS_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VLOGS_START_TIMEOUT_SEC}"
 fi
+VLOGS_START_TIMEOUT_SEC="$((10#$VLOGS_START_TIMEOUT_SEC))"
 
 VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
 VLOGS_BIN="${VLOGS_HOME}/bin/victoria-logs-prod"
@@ -65,9 +66,10 @@ VLOGS_LOG_DIR="${VLOGS_HOME}/logs"
 VLOGS_LOG_FILE="${VLOGS_LOG_DIR}/victorialogs.log"
 VLOGS_PID_FILE="${VLOGS_HOME}/victorialogs.pid"
 VLOGS_PORT="${VICTORIALOGS_PORT:-9428}"
-if [[ ! "$VLOGS_PORT" =~ ^[0-9]+$ || "$VLOGS_PORT" -lt 1 || "$VLOGS_PORT" -gt 65535 ]]; then
+if [[ ! "$VLOGS_PORT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_PORT < 1 || 10#$VLOGS_PORT > 65535 )); then
     die "VICTORIALOGS_PORT 必须为 1..65535 整数，当前值: ${VLOGS_PORT}"
 fi
+VLOGS_PORT="$((10#$VLOGS_PORT))"
 if [[ -z "${VICTORIALOGS_LISTEN:-}" ]]; then
     if [[ "${IS_PRODUCTION:-0}" == "1" ]]; then
         VLOGS_LISTEN="127.0.0.1:${VLOGS_PORT}"
@@ -84,9 +86,10 @@ if [[ -n "$VLOGS_MAX_DISK" && ! "$VLOGS_MAX_DISK" =~ ^[0-9]+([KkMmGgTt][iI]?[Bb]
 fi
 VLOGS_MEMORY_ALLOWED_PERCENT="${VICTORIALOGS_MEMORY_ALLOWED_PERCENT:-}"
 if [[ -n "$VLOGS_MEMORY_ALLOWED_PERCENT" ]]; then
-    if [[ ! "$VLOGS_MEMORY_ALLOWED_PERCENT" =~ ^[0-9]+$ ]] || [[ "$VLOGS_MEMORY_ALLOWED_PERCENT" -lt 1 || "$VLOGS_MEMORY_ALLOWED_PERCENT" -gt 100 ]]; then
+    if [[ ! "$VLOGS_MEMORY_ALLOWED_PERCENT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_MEMORY_ALLOWED_PERCENT < 1 || 10#$VLOGS_MEMORY_ALLOWED_PERCENT > 100 )); then
         die "VICTORIALOGS_MEMORY_ALLOWED_PERCENT 必须是 1..100 的整数，当前值: ${VLOGS_MEMORY_ALLOWED_PERCENT}"
     fi
+    VLOGS_MEMORY_ALLOWED_PERCENT="$((10#$VLOGS_MEMORY_ALLOWED_PERCENT))"
 fi
 
 # 推导本机健康检查 host 与 port：兼容 IPv4、通配端口、带/不带端口 IPv6（校验 1..65535）
@@ -109,9 +112,10 @@ elif [[ "$VLOGS_LISTEN" != *:* && "$VLOGS_LISTEN" != *[* && "$VLOGS_LISTEN" != *
 else
     die "VICTORIALOGS_LISTEN 格式非法（期望 :port / host:port / [ipv6]:port），当前值: ${VLOGS_LISTEN}"
 fi
-if [[ ! "$VLOGS_HEALTH_PORT" =~ ^[0-9]+$ || "$VLOGS_HEALTH_PORT" -lt 1 || "$VLOGS_HEALTH_PORT" -gt 65535 ]]; then
+if [[ ! "$VLOGS_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_HEALTH_PORT < 1 || 10#$VLOGS_HEALTH_PORT > 65535 )); then
     die "VICTORIALOGS_LISTEN 端口非法（必须为 1..65535），当前值: ${VLOGS_LISTEN}"
 fi
+VLOGS_HEALTH_PORT="$((10#$VLOGS_HEALTH_PORT))"
 if [[ -z "$VLOGS_LISTEN_HOST" || "$VLOGS_LISTEN_HOST" == "0.0.0.0" ]]; then
     VLOGS_HEALTH_HOST="127.0.0.1"
 elif [[ "$VLOGS_LISTEN_HOST" == "[::]" ]]; then

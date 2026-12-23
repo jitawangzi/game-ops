@@ -1560,6 +1560,78 @@ class LogMcpTest(unittest.TestCase):
         trace_res = self.backend.get_trace_detail("trace_abc", start_time="2026-01-01T00:00:00Z", end_time="2026-01-01T01:00:00Z")
         self.assertEqual(trace_res["window"], {"start": "2026-01-01T00:00:00Z", "end": "2026-01-01T01:00:00Z"})
 
+    def test_round22_redaction_and_hardening(self) -> None:
+        """回归测试：第22轮 7/15 反斜杠闭合保留、3 反斜杠内嵌 5 反斜杠引号、Set-Cookie 扩展、Bearer %2B、转义方括号键、PEM 连字符、200 字符用户名及 _validate_and_split_url 单值返回。"""
+        from backends.victorialogs import _validate_and_split_url
+
+        # 1. 7/15 反斜杠深层 JSON 闭合引号不被吞噬，后续字段完整保留
+        self.assertEqual(
+            mask_sensitive(r'{\\\\\\\"password\\\\\\\":\\\\\\\"topsecret\\\\\\\",\\\\\\\"userId\\\\\\\":12345,\\\\\\\"status\\\\\\\":\\\\\\\"ok\\\\\\\"}'),
+            r'{\\\\\\\"password\\\\\\\":\\\\\\\"***\\\\\\\",\\\\\\\"userId\\\\\\\":12345,\\\\\\\"status\\\\\\\":\\\\\\\"ok\\\\\\\"}',
+        )
+        self.assertEqual(
+            mask_sensitive(r'{\\\\\\\\\\\\\\\"password\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"supersecret\\\\\\\\\\\\\\\",\\\\\\\\\\\\\\\"ok\\\\\\\\\\\\\\\":1}'),
+            r'{\\\\\\\\\\\\\\\"password\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"***\\\\\\\\\\\\\\\",\\\\\\\\\\\\\\\"ok\\\\\\\\\\\\\\\":1}',
+        )
+        self.assertEqual(
+            mask_sensitive(r"{\\\\\\\'token\\\\\\\':\\\\\\\'topsecret\\\\\\\',\\\\\\\'ok\\\\\\\':1}"),
+            r"{\\\\\\\'token\\\\\\\':\\\\\\\'***\\\\\\\',\\\\\\\'ok\\\\\\\':1}",
+        )
+        # 3 反斜杠 JSON 内嵌 5 反斜杠转义引号不再截断漏脱敏
+        self.assertEqual(
+            mask_sensitive(r'\\\"token\\\": \\\"abc\\\\\"defSecret99\\\"'),
+            r'\\\"token\\\": \\\"***\\\"',
+        )
+        self.assertEqual(
+            mask_sensitive(r"\\\'token\\\': \\\'abc\\\\\'defSecret99\\\'"),
+            r"\\\'token\\\': \\\'***\\\'",
+        )
+
+        # 2. Set-Cookie：Expires 逗号无空格、Z 时区、中间含空格扩展属性均不截断，且不误吞尾随普通日志
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; Expires=Wed,21 Oct 2026 07:28:00 GMT; sid2=REAL_SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 Z; sid2=REAL_SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=mySidVal123; CustomAttr=foo bar; sid2=secondSecret456"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=mySidVal123; Path=/ user=alice status=ok"),
+            "Set-Cookie: *** user=alice status=ok",
+        )
+
+        # 3. Bearer %2B/%252B、转义方括号键、PEM 连字符/下划线算法名、200 字符 URL 用户名
+        self.assertEqual(
+            mask_sensitive("Bearer%2BREAL_TOKEN_12345 Bearer%252BREAL_TOKEN_67890"),
+            "Bearer%2B*** Bearer%252B***",
+        )
+        self.assertEqual(
+            mask_sensitive(r"headers\[token\]=SECRET123 token\[mykey\]=SECRET456"),
+            r"headers\[token\]=*** token\[mykey\]=***",
+        )
+        self.assertEqual(
+            mask_sensitive("-----BEGIN ED25519-SK PRIVATE KEY-----\nSECRET_KEY_DATA\n-----END ED25519-SK PRIVATE KEY-----"),
+            "-----BEGIN ED25519-SK PRIVATE KEY-----***-----END ED25519-SK PRIVATE KEY-----",
+        )
+        long_user = "u" * 200
+        self.assertEqual(
+            mask_sensitive(f"https://{long_user}:SECRET_PASS@example.com/api"),
+            f"https://{long_user}:***@example.com/api",
+        )
+
+        # 4. 中间含空格属性 Cookie ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive("Set-Cookie: a=1" + ("; k=v w" * 500))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        # 5. _validate_and_split_url 精简为单 str 返回
+        self.assertEqual(_validate_and_split_url("http://127.0.0.1:9428/"), "http://127.0.0.1:9428")
+
 
 if __name__ == "__main__":
     unittest.main()

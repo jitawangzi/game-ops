@@ -334,12 +334,13 @@ acquire_service_lock() {
     ensure_dir "$(dirname "$lock_file")"
 
     if has_cmd flock; then
-        exec 9>"$lock_file"
+        exec 9>>"$lock_file"
         if ! flock -w "$timeout" 9; then
             exec 9>&-
             log_error "获取锁超时 (${timeout}s): ${lock_file}（可能有另一个发布/启停任务正在执行）"
             return 1
         fi
+        : > "$lock_file"
         printf '%s\n' "$$" >&9
         return 0
     fi

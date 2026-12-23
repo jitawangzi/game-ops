@@ -393,8 +393,12 @@ do_status() {
 }
 
 do_health() {
-    local pid=""
-    if ! pid="$(get_service_pid)"; then
+    local pid="" rc=0
+    pid="$(get_service_pid)" || rc=$?
+    if [[ "$rc" -eq 2 ]]; then
+        log_error "${PROCESS_NAME} 健康检查失败: 检测到多个运行实例"
+        return 1
+    elif [[ "$rc" -ne 0 ]]; then
         log_error "${PROCESS_NAME} 健康检查失败: 进程未运行"
         return 1
     fi
@@ -479,8 +483,8 @@ main() {
             -f|--force)  force="1"; shift ;;
             -n|--lines)
                 [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
-                [[ "$2" =~ ^[0-9]+$ && "$2" -ge 1 ]] || die "选项 $1 需要正整数参数，收到: $2"
-                lines="$2"
+                [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 )) || die "选项 $1 需要正整数参数，收到: $2"
+                lines="$((10#$2))"
                 shift 2
                 ;;
             --follow)    follow="1"; shift ;;
