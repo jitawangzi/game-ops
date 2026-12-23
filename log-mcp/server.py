@@ -6,9 +6,10 @@
   LOG_DEFAULT_ENV  默认环境过滤，例如 test / prod（留空则查询全部环境）
   LOG_DEFAULT_TZ   无时区偏移时间戳的默认解析时区（如 +08:00 / Z / UTC，默认 UTC）
   LOG_AUTH_HEADER  可选认证头；自定义 Header 须含空格（如 "X-Api-Key: secret"、"Authorization: Bearer xxx"），不含空格的 "key_id:secret" 按裸 Bearer Token 处理
-  LOG_AUTH_USER    可选 Basic Auth 用户名（当 LOG_AUTH_HEADER 为空时与 LOG_AUTH_PASS 组合使用）
-  LOG_AUTH_PASS    可选 Basic Auth 密码
-  LOG_TIMEOUT_SEC  单次 HTTP 查询超时秒数，默认 15
+  LOG_AUTH_USER        可选 Basic Auth 用户名（当 LOG_AUTH_HEADER 为空时与 LOG_AUTH_PASS 组合使用）
+  LOG_AUTH_PASS        可选 Basic Auth 密码
+  LOG_TIMEOUT_SEC      单次 HTTP 查询超时秒数，默认 15
+  LOG_ALLOW_ENV_PROXY  是否允许继承宿主机 HTTP_PROXY/HTTPS_PROXY 环境变量，默认 false（防内网鉴权头泄露至外部代理）
 """
 
 from __future__ import annotations
@@ -121,6 +122,7 @@ def build_backend() -> LogBackend:
             token = base64.b64encode(f"{auth_user}:{auth_pass}".encode("utf-8")).decode("ascii")
             auth_header = f"Authorization: Basic {token}"
     timeout_sec = _parse_timeout_sec(os.environ.get("LOG_TIMEOUT_SEC"))
+    allow_env_proxy = _parse_bool(os.environ.get("LOG_ALLOW_ENV_PROXY"), False)
 
     if backend_name == "victorialogs":
         return VictoriaLogsBackend(
@@ -128,6 +130,7 @@ def build_backend() -> LogBackend:
             default_env=default_env,
             auth_header=auth_header,
             timeout_sec=timeout_sec,
+            allow_env_proxy=allow_env_proxy,
         )
     raise ValueError(
         f"不支持的 LOG_BACKEND={backend_name!r}，当前已实现: victorialogs"
@@ -203,6 +206,7 @@ def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple
 
 
 _TIME_PARAM_DESC_START = "开始时间（强烈建议带时区偏移如 2026-12-20T14:00:00+08:00 或 Z；缺省时区按 LOG_DEFAULT_TZ/默认 UTC 解析；默认近 24h）"
+_TIME_PARAM_DESC_START_48H = "开始时间（强烈建议带时区偏移如 2026-12-20T14:00:00+08:00 或 Z；缺省时区按 LOG_DEFAULT_TZ/默认 UTC 解析；默认近 48h）"
 _TIME_PARAM_DESC_END = "结束时间（强烈建议带时区偏移如 2026-12-20T16:00:00+08:00 或 Z；缺省时区按 LOG_DEFAULT_TZ/默认 UTC 解析；默认当前时间）"
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -255,7 +259,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["trace_id"],
             "properties": {
                 "trace_id": {"type": "string", "description": "链路追踪 ID"},
-                "start_time": {"type": "string", "description": _TIME_PARAM_DESC_START},
+                "start_time": {"type": "string", "description": _TIME_PARAM_DESC_START_48H},
                 "end_time": {"type": "string", "description": _TIME_PARAM_DESC_END},
                 "env": {"type": "string", "description": "可选环境名"},
                 "limit": {"type": "integer", "description": "返回最大条数（默认 200，上限 500）"},

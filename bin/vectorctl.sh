@@ -439,6 +439,7 @@ do_restart() {
     do_validate || return 1
     local backup_cfg=""
     _VEC_RESTART_BACKUP_CFG=""
+    trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"' EXIT
     trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"; exit 130' INT
     trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"; exit 143' TERM
 
@@ -453,7 +454,7 @@ do_restart() {
         ); then
             rm -f "$backup_cfg"
             _VEC_RESTART_BACKUP_CFG=""
-            trap - INT TERM
+            trap - EXIT INT TERM
             log_error "备份原 Vector 配置失败: ${VEC_CFG}"
             return 1
         fi
@@ -462,14 +463,14 @@ do_restart() {
     if ! do_stop; then
         [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
         _VEC_RESTART_BACKUP_CFG=""
-        trap - INT TERM
+        trap - EXIT INT TERM
         return 1
     fi
 
     if do_start; then
         [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
         _VEC_RESTART_BACKUP_CFG=""
-        trap - INT TERM
+        trap - EXIT INT TERM
         return 0
     fi
 
@@ -495,7 +496,7 @@ do_restart() {
             log_warn "Vector 进程仍在后台运行 (PIDs: ${running_after_fail[*]})，已将旧配置备份保留至: ${saved_backup}"
         fi
     fi
-    trap - INT TERM
+    trap - EXIT INT TERM
     return 1
 }
 

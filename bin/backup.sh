@@ -66,7 +66,9 @@ main() {
     log_info "正在备份 ${GAME_DIR} -> ${archive} ..."
     (
         tmp_archive=""
-        trap 'rm -f "${tmp_archive:-}"' EXIT INT TERM
+        trap 'rm -f "${tmp_archive:-}"' EXIT
+        trap 'rm -f "${tmp_archive:-}"; exit 130' INT
+        trap 'rm -f "${tmp_archive:-}"; exit 143' TERM
         tmp_archive="$(mktemp "${BACKUP_DIR}/.${SERVER_NAME}_${ts}.XXXXXX.tmp")"
         tar -czf "$tmp_archive" \
             --exclude="./logs" \

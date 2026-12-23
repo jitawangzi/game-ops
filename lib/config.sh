@@ -107,6 +107,9 @@ load_ops_config() {
 
     if [[ -n "${SERVER_NAME:-}" ]]; then
         GAME_DIR="${GAME_DIR:-${APP_BASE_DIR}/${SERVER_NAME}}"
+        while [[ "$GAME_DIR" != "/" && "$GAME_DIR" == */ ]]; do
+            GAME_DIR="${GAME_DIR%/}"
+        done
         BACKUP_DIR="${BACKUP_DIR:-${BACKUP_BASE_DIR}/${SERVER_NAME}}"
         PACKAGE_DIR="${PACKAGE_DIR:-${PACKAGE_BASE_DIR}/${SERVER_NAME}}"
         SQL_DIR="${SQL_DIR:-${GAME_DIR}/sql}"

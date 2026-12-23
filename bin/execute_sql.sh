@@ -126,7 +126,9 @@ main() {
     init_record_table || die "初始化 sql_updates 表失败"
 
     _EXECUTE_SQL_TMP=""
-    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"' EXIT INT TERM
+    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"' EXIT
+    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"; exit 130' INT
+    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"; exit 143' TERM
     _EXECUTE_SQL_TMP="$(mktemp /tmp/game_ops_sql.XXXXXX)"
 
     local current_sql=""
@@ -158,7 +160,8 @@ main() {
                 log_info "[DRY-RUN 待执行] ${formatted}"
                 executed_cnt=$((executed_cnt + 1))
             else
-                printf '%s\n' "$formatted" > "$_EXECUTE_SQL_TMP"
+                # 执行保留原始换行的 current_sql，避免行内 -- 注释被压平后吞掉后续 SET/WHERE 子句
+                printf '%s\n' "$current_sql" > "$_EXECUTE_SQL_TMP"
                 if run_mysql < "$_EXECUTE_SQL_TMP"; then
                     record_sql "$hash" "$formatted"
                     log_info "执行成功: ${formatted}"

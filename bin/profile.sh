@@ -960,7 +960,7 @@ main() {
         esac
     done
 
-    [[ "$rec_name" =~ ^[A-Za-z0-9._-]+$ ]] || die "非法 JFR 录制名称（仅允许字母/数字/._-）: ${rec_name}"
+    [[ "$rec_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$rec_name" != *".."* ]] || die "非法 JFR 录制名称（须以字母/数字开头，仅允许字母/数字/._- 且禁止 ..）: ${rec_name}"
 
     local service
     service="$(normalize_service_name "$raw_service")"

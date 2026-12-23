@@ -1830,19 +1830,19 @@ class LogMcpTest(unittest.TestCase):
         # 1. Java List / JSON 数组凭据完整脱敏且保留外层方括号与引号结构
         self.assertEqual(
             mask_sensitive("headers={Authorization=[Bearer mySecretToken123456]}"),
-            "headers={Authorization=[Bearer ***]}",
+            "headers={Authorization=[***]}",
         )
         self.assertEqual(
             mask_sensitive("headers={Authorization=[Basic dXNlcjpwYXNzMTIzNDU=]}"),
-            "headers={Authorization=[Basic ***]}",
+            "headers={Authorization=[***]}",
         )
         self.assertEqual(
             mask_sensitive('headers={Authorization=[WECHATPAY2-SHA256-RSA2048 mchid="1900",signature="SecretSig12345=="]}'),
-            "headers={Authorization=[WECHATPAY2-SHA256-RSA2048 ***]}",
+            "headers={Authorization=[***]}",
         )
         self.assertEqual(
             mask_sensitive('{"Authorization": ["Basic dXNlcjpwYXNzMTIzNDU="]}'),
-            '{"Authorization": ["Basic ***"]}',
+            '{"Authorization": ["***"]}',
         )
         self.assertEqual(
             mask_sensitive('{"Cookie": ["sid=secret123; other=secret456"]}'),
@@ -1887,6 +1887,104 @@ class LogMcpTest(unittest.TestCase):
                 VictoriaLogsBackend(bad_url)
         ok_backend = VictoriaLogsBackend("  http://127.0.0.1:9428/vlogs/  ")
         self.assertEqual(ok_backend.base_url, "http://127.0.0.1:9428/vlogs")
+
+    def test_round27_array_url_jwt_proxy_and_entry_hardening(self) -> None:
+        """回归测试：第27轮多元素/多行/编码数组、正文含[无引号值、字面\\n/\\t边界、带换行JWT、混合编码URL、出口字段脱敏、Schema与代理禁用。"""
+        from backends.victorialogs import _normalize_entry
+        from server import TOOL_DEFINITIONS
+
+        # 1. 多元素 / 美化多行 / URL 编码列表数组脱敏，且不破坏空数组与正文含 [ 的无引号值
+        self.assertEqual(
+            mask_sensitive('{"Authorization": ["Basic dXNlcjpwYXNzMTIzNDU=", "Basic b3RoZXI6c2VjcmV0OTk="]}'),
+            '{"Authorization": ["***"]}',
+        )
+        self.assertEqual(
+            mask_sensitive('{"token": ["secret1", "secret2"]}'),
+            '{"token": ["***"]}',
+        )
+        self.assertEqual(
+            mask_sensitive('headers={Cookie=[sid=secret123, other=secret456]}'),
+            'headers={Cookie=[***]}',
+        )
+        self.assertEqual(
+            mask_sensitive('{"password": [\n"secret1"\n]}'),
+            '{"password": [\n"***"\n]}',
+        )
+        self.assertEqual(
+            mask_sensitive('{"Authorization": %5B"Basic dXNlcjpwYXNzMTIzNDU="%5D}'),
+            '{"Authorization": %5B***%5D}',
+        )
+        self.assertEqual(
+            mask_sensitive("token=%5B%22secret1%22%2C%22secret2%22%5D token=%255B%2522secret1%2522%255D token=%5B%5D"),
+            "token=%5B***%5D token=%255B***%255D token=%5B%5D",
+        )
+        self.assertEqual(mask_sensitive("token=abc[def"), "token=***")
+
+        # 2. 字面 \n / \t 边界、带换行 JSON Payload JWT 与混合编码 URL userinfo
+        self.assertEqual(
+            mask_sensitive(r"msg:\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc123def456 header:\tBearer abcdef1234567890"),
+            r"msg:\n*** header:\tBearer ***",
+        )
+        self.assertEqual(
+            mask_sensitive("eyJhbGciOiJIUzI1NiJ9.ewogICJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"),
+            "***",
+        )
+        self.assertEqual(
+            mask_sensitive("https://user%3Apass%40example.com/path http:%2f%2fuser:pass@example.com/path http%3a//user:pass@example.com/path"),
+            "https://user%3A***%40example.com/path http:%2f%2fuser:***@example.com/path http%3a//user:***@example.com/path",
+        )
+        self.assertEqual(
+            mask_sensitive("https://example.com:8080/api?email=bob@x.com"),
+            "https://example.com:8080/api?email=bob@x.com",
+        )
+
+        # 3. _normalize_entry 对 logger / event / msg_name 同样执行出口脱敏
+        normalized = _normalize_entry(
+            {
+                "logger": "bi.token=LOGGER_SECRET",
+                "event": "pay?secret=EVENT_SECRET",
+                "msg_name": "GET /cb?access_token=MSG_SECRET",
+                "msg": "ok",
+            }
+        )
+        self.assertEqual(normalized["logger"], "bi.token=***")
+        self.assertEqual(normalized["event"], "pay?secret=***")
+        self.assertEqual(normalized["msg_name"], "GET /cb?access_token=***")
+
+        # 4. get_trace_detail Schema 描述与 default_hours=48 对齐
+        trace_tool = next(t for t in TOOL_DEFINITIONS if t["name"] == "get_trace_detail")
+        self.assertIn("48h", trace_tool["inputSchema"]["properties"]["start_time"]["description"])
+
+        # 5. 默认禁用宿主机环境代理，显式 allow_env_proxy=True 才允许继承代理
+        import urllib.request
+
+        old_http_proxy = os.environ.get("HTTP_PROXY")
+        os.environ["HTTP_PROXY"] = "http://127.0.0.1:1"
+        try:
+            default_be = VictoriaLogsBackend("http://127.0.0.1:9428")
+            self.assertFalse(default_be.allow_env_proxy)
+            self.assertEqual(
+                [h for h in default_be._opener.handlers if isinstance(h, urllib.request.ProxyHandler)],
+                [],
+            )
+            env_proxy_be = VictoriaLogsBackend("http://127.0.0.1:9428", allow_env_proxy=True)
+            self.assertTrue(env_proxy_be.allow_env_proxy)
+            env_proxy_handlers = [h for h in env_proxy_be._opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            self.assertTrue(env_proxy_handlers)
+        finally:
+            if old_http_proxy is None:
+                os.environ.pop("HTTP_PROXY", None)
+            else:
+                os.environ["HTTP_PROXY"] = old_http_proxy
+
+        # 6. R27 列表/编码数组/混合 URL ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive('{"token": ["' + ("a" * 4000))
+        mask_sensitive("headers={Authorization=[" + ("a" * 4000))
+        mask_sensitive("headers={Authorization=[" + ('"a" ' * 500))
+        mask_sensitive("token=%5B" + ("a" * 4000))
+        mask_sensitive("token=%255B" + ("%20" * 2000))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
 
 
 if __name__ == "__main__":
