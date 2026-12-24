@@ -312,12 +312,17 @@ _GAME_OPS_LOCK_TRAP_INSTALLED="0"
 
 _cleanup_fallback_locks() {
     local rc=$?
-    local -a dirs=("${_GAME_OPS_FALLBACK_LOCK_DIRS[@]}")
+    local -a dirs=()
+    if [[ ${#_GAME_OPS_FALLBACK_LOCK_DIRS[@]} -gt 0 ]]; then
+        dirs=("${_GAME_OPS_FALLBACK_LOCK_DIRS[@]}")
+    fi
     _GAME_OPS_FALLBACK_LOCK_DIRS=()
-    local d
-    for d in "${dirs[@]}"; do
-        [[ -n "$d" ]] && rmdir "$d" 2>/dev/null || true
-    done
+    if [[ ${#dirs[@]} -gt 0 ]]; then
+        local d
+        for d in "${dirs[@]}"; do
+            [[ -n "$d" ]] && rmdir "$d" 2>/dev/null || true
+        done
+    fi
     local prev="${_GAME_OPS_PREV_EXIT_TRAP:-}"
     _GAME_OPS_PREV_EXIT_TRAP=""
     if [[ -n "$prev" ]]; then
@@ -372,6 +377,12 @@ acquire_service_lock() {
             _GAME_OPS_PREV_EXIT_TRAP="$existing_trap"
         fi
         trap _cleanup_fallback_locks EXIT
+        if [[ -z "$(trap -p INT || true)" ]]; then
+            trap 'exit 130' INT
+        fi
+        if [[ -z "$(trap -p TERM || true)" ]]; then
+            trap 'exit 143' TERM
+        fi
         _GAME_OPS_LOCK_TRAP_INSTALLED="1"
     fi
     return 0

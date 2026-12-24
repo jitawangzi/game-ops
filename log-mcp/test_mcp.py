@@ -2225,6 +2225,72 @@ class LogMcpTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             _resolve_time_window({"start_time": "0001-01-01T00:00:00+08:00", "end_time": "0001-01-02T00:00:00Z"})
 
+    def test_round31_cookie_trailing_comma_auth_mixed_url_and_keys(self) -> None:
+        """回归测试：第31轮单引号Cookie、分号前空白、数组尾逗号、通用Auth scheme兜底、混合编码URL与预过滤、嵌套引号括号、e30/%5C边界、时区偏移与新键名。"""
+        # 1. 单引号 Cookie 与分号前空格/制表符
+        self.assertEqual(mask_sensitive("Cookie: sid='SECRET1'; tok=SECRET2"), "Cookie: ***")
+        self.assertEqual(mask_sensitive("Set-Cookie: sid='SECRET1'; Path=/; tok='SECRET2'"), "Set-Cookie: ***")
+        self.assertEqual(mask_sensitive("Cookie: a=1; b=2\t; c=SECRET1"), "Cookie: ***")
+        self.assertEqual(mask_sensitive("Cookie: a=1 ; b=2  ; c=SECRET1"), "Cookie: ***")
+
+        # 2. 引号数组尾逗号
+        self.assertEqual(mask_sensitive('tokens=["tok_secret_1", "tok_secret_2",]'), 'tokens=["***",]')
+        self.assertEqual(mask_sensitive(r'tokens=[\"tok_secret_1\", \"tok_secret_2\",]'), r'tokens=[\"***\",]')
+        self.assertEqual(mask_sensitive(r"tokens=[\'tok_secret_1\', \'tok_secret_2\',]"), r"tokens=[\'***\',]")
+
+        # 3. 通用非内置 Auth scheme 兜底（保留 Bearer/Basic 语义，不误吞错误文本与 kv 字段）
+        self.assertEqual(mask_sensitive("Authorization: CustomScheme MY_SECRET_TOKEN"), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: MAC abc123def456"), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: HOBA a1b2c3d4e5f6=="), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: CustomScheme dXNlcjpwYXNz=="), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: CustomScheme dXNlcjpwYXNz= ok=1"), "Authorization: *** ok=1")
+        self.assertEqual(mask_sensitive("Authorization: Bearer mySecretToken123"), "Authorization: Bearer ***")
+        self.assertEqual(mask_sensitive("Authorization: Basic dXNlcjpwYXNz"), "Authorization: Basic ***")
+        self.assertEqual(mask_sensitive("Authorization: failed"), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: invalid token"), "Authorization: *** token")
+        self.assertEqual(mask_sensitive("Authorization: failed trace_id=abc123"), "Authorization: *** trace_id=abc123")
+        self.assertEqual(mask_sensitive("Authorization: failed 401"), "Authorization: *** 401")
+
+        # 4. 混合编码 URL userinfo 与 R21 负面保护
+        self.assertEqual(mask_sensitive("http:%252f%252fuser:MySecretPass@example.com"), "http:%252f%252fuser:***@example.com")
+        self.assertEqual(mask_sensitive("http%253a%2f%2fuser:MySecretPass@example.com"), "http%253a%2f%2fuser:***@example.com")
+        self.assertEqual(mask_sensitive("http%3a%2f%2fuser%253aSECRET%2540host"), "http%3a%2f%2fuser%253a***%2540host")
+        self.assertEqual(mask_sensitive("http%253a//user:SECRET@host"), "http%253a//user:***@host")
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fexample.com%3A8080%2Fapi%3Femail%3Dbob%40x.com"),
+            "https%3A%2F%2Fexample.com%3A8080%2Fapi%3Femail%3Dbob%40x.com",
+        )
+        self.assertTrue(vl_mod._may_contain_sensitive_data("http%253a%2f%2fuser:MySecretPass@example.com"))
+        self.assertTrue(vl_mod._may_contain_sensitive_data("http:%252f%252fuser:MySecretPass@example.com"))
+
+        # 5. 嵌套引号括号、e30* JWT、%5C 边界、GMT+08:00/UTC-0500 时区、新键名与长下标
+        self.assertEqual(mask_sensitive('tokens=[a[k="]"], secret_val_2]'), "tokens=[***]")
+        self.assertEqual(
+            mask_sensitive("hdr%5CeyJhbGciOiJIUzI1NiJ9.e30.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "hdr%5C***",
+        )
+        self.assertEqual(
+            mask_sensitive("eyJhbGciOiJIUzI1NiJ9.e30abc12.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "***",
+        )
+        self.assertEqual(mask_sensitive("x%5CBearer%20abcdef1234567890"), "x%5CBearer%20***")
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT+08:00; tok=SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Set-Cookie: sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 UTC-0500; tok=SECRET"),
+            "Set-Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive('{"aes_key": "1234567890abcdef", "rsaKey": "privval", "master_key": "mk", "encryption-key": "ek"}'),
+            '{"aes_key": "***", "rsaKey": "***", "master_key": "***", "encryption-key": "***"}',
+        )
+        self.assertEqual(
+            mask_sensitive("token[very_long_index_name_over_thirty_two_characters_1234567890]=SECRET"),
+            "token[***]=***",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

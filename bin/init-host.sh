@@ -134,13 +134,28 @@ install_logging_logrotate() {
     ops_group="$(id -gn "$ops_user")"
     local target="/etc/logrotate.d/game-ops-logging"
 
+    local py_bin
+    py_bin="$(command -v python3 || command -v python || true)"
+    [[ -n "$py_bin" ]] || die "未找到 python3（用于单遍渲染 logrotate 配置模板）"
+    "$py_bin" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1 \
+        || die "需要 Python 3（当前 ${py_bin} 版本过低）"
     local rendered
-    rendered="$(sed \
-        -e "s|__VECTOR_LOG_FILE__|$(sed_escape "$vec_log")|g" \
-        -e "s|__VLOGS_LOG_FILE__|$(sed_escape "$vlogs_log")|g" \
-        -e "s|__OPS_USER__|$(sed_escape "$ops_user")|g" \
-        -e "s|__OPS_GROUP__|$(sed_escape "$ops_group")|g" \
-        "$tmpl")"
+    rendered="$(_LR_VEC_LOG="$vec_log" _LR_VLOGS_LOG="$vlogs_log" _LR_USER="$ops_user" _LR_GROUP="$ops_group" \
+        "$py_bin" - "$tmpl" <<'PY'
+import os, re, sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    content = f.read()
+mapping = {
+    "__VECTOR_LOG_FILE__": os.environ["_LR_VEC_LOG"],
+    "__VLOGS_LOG_FILE__": os.environ["_LR_VLOGS_LOG"],
+    "__OPS_USER__": os.environ["_LR_USER"],
+    "__OPS_GROUP__": os.environ["_LR_GROUP"],
+}
+pat = re.compile("|".join(re.escape(k) for k in mapping))
+sys.stdout.write(pat.sub(lambda m: mapping[m.group(0)], content))
+PY
+    )"
 
     if [[ -d "/etc/logrotate.d" ]]; then
         if [[ -w "/etc/logrotate.d" ]]; then

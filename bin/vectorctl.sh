@@ -196,7 +196,9 @@ render_config() {
         tmp_out="$(mktemp "${target_dir}/.vector.render.XXXXXX")"
         local py_bin
         py_bin="$(command -v python3 || command -v python || true)"
-        [[ -n "$py_bin" ]] || die "未找到 python3/python（用于单遍无二次展开渲染 Vector 配置模板）"
+        [[ -n "$py_bin" ]] || die "未找到 python3（用于单遍无二次展开渲染 Vector 配置模板）"
+        "$py_bin" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1 \
+            || die "需要 Python 3（当前 ${py_bin} 版本过低）"
         _VEC_R_DATA="$(yaml_escape "$VEC_DATA")" \
         _VEC_R_API_ENABLED="$VEC_API_ENABLED" \
         _VEC_R_API_ADDR="$(yaml_escape "$VEC_API_ADDRESS")" \
@@ -465,7 +467,8 @@ do_stop() {
 _restore_vector_restart_traps() {
     if [[ "${_GAME_OPS_LOCK_TRAP_INSTALLED:-0}" == "1" ]]; then
         trap _cleanup_fallback_locks EXIT
-        trap - INT TERM
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
     else
         trap - EXIT INT TERM
     fi

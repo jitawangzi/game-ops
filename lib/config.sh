@@ -56,8 +56,15 @@ load_ops_config() {
 
     local service
     service="$(normalize_service_name "$raw_service")"
+    case "$service" in
+        ""|all|gameserver|crossserver|loginserver) ;;
+        *) die "非法服务名: ${service}（允许: gameserver|crossserver|loginserver|all）" ;;
+    esac
     local env_name
     env_name="$(resolve_ops_env "$raw_env")"
+    if [[ ! "$env_name" =~ ^[A-Za-z0-9._-]+$ || "$env_name" == "." || "$env_name" == ".." ]]; then
+        die "非法环境名: ${env_name}（仅允许字母/数字/._- 且禁止 . 或 ..）"
+    fi
 
     export OPS_ENV="$env_name"
     export CONFIG_DIR="${OPS_ROOT}/config"

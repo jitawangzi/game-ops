@@ -133,20 +133,17 @@ main() {
 
     local py_bin
     py_bin="$(command -v python3 || command -v python || true)"
-    [[ -n "$py_bin" ]] || die "未找到 python3/python（用于安全解析 SQL 引号、注释与多行语句）"
+    [[ -n "$py_bin" ]] || die "未找到 python3（用于安全解析 SQL 引号、注释与多行语句）"
+    "$py_bin" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1 \
+        || die "需要 Python 3（当前 ${py_bin} 版本过低）"
 
     local -a sql_stmts=()
     if ! "$py_bin" - "$sql_file" "$_EXECUTE_SQL_TMP" <<'PY'
-import re, sys
+import sys
 
 path, out_path = sys.argv[1], sys.argv[2]
 with open(path, "r", encoding="utf-8-sig") as f:
     src = f.read()
-
-for line_no, raw_line in enumerate(src.splitlines(), 1):
-    if re.match(r"^\s*DELIMITER\b", raw_line, flags=re.IGNORECASE):
-        sys.stderr.write(f"SQL 解析失败: 第 {line_no} 行使用了 DELIMITER 指令（当前切分器不支持存储过程/触发器自定义分隔符），请改用 mysql 客户端直接执行\n")
-        sys.exit(2)
 
 stmts = []
 buf = []
@@ -159,6 +156,17 @@ while i < n:
     ch = src[i]
     nxt = src[i + 1] if i + 1 < n else ""
     if state == "normal":
+        if (
+            not has_code
+            and ch in ("d", "D")
+            and src[i : i + 9].upper() == "DELIMITER"
+            and (i + 9 >= n or not (src[i + 9].isalnum() or src[i + 9] == "_"))
+        ):
+            line_no = src.count("\n", 0, i) + 1
+            sys.stderr.write(
+                f"SQL 解析失败: 第 {line_no} 行使用了 DELIMITER 指令（当前切分器不支持存储过程/触发器自定义分隔符），请改用 mysql 客户端直接执行\n"
+            )
+            sys.exit(2)
         if ch == "'":
             state = "sq"
             has_code = True
@@ -280,30 +288,32 @@ PY
 
     local executed_cnt=0
     local skipped_cnt=0
-    local current_sql
-    for current_sql in "${sql_stmts[@]}"; do
-        local formatted hash
-        # 保留单行 format_sql 口径以兼容既有 sql_updates.sql_hash 记录；展示与执行保留原始换行
-        formatted="$(format_sql "$current_sql")"
-        hash="$(printf '%s' "$formatted" | md5sum | awk '{print $1}')"
+    if [[ ${#sql_stmts[@]} -gt 0 ]]; then
+        local current_sql
+        for current_sql in "${sql_stmts[@]}"; do
+            local formatted hash
+            # 保留单行 format_sql 口径以兼容既有 sql_updates.sql_hash 记录；展示与执行保留原始换行
+            formatted="$(format_sql "$current_sql")"
+            hash="$(printf '%s' "$formatted" | md5sum | awk '{print $1}')"
 
-        if sql_already_executed "$hash"; then
-            log_debug "已跳过 (hash=${hash}): ${formatted}"
-            skipped_cnt=$((skipped_cnt + 1))
-        elif [[ "$dry_run" == "1" ]]; then
-            log_info "[DRY-RUN 待执行]"$'\n'"${current_sql}"
-            executed_cnt=$((executed_cnt + 1))
-        else
-            printf '%s\n;\n' "$current_sql" > "$_EXECUTE_SQL_TMP"
-            if run_mysql < "$_EXECUTE_SQL_TMP"; then
-                record_sql "$hash" "$formatted"
-                log_info "执行成功 (hash=${hash}): ${formatted}"
+            if sql_already_executed "$hash"; then
+                log_debug "已跳过 (hash=${hash}): ${formatted}"
+                skipped_cnt=$((skipped_cnt + 1))
+            elif [[ "$dry_run" == "1" ]]; then
+                log_info "[DRY-RUN 待执行]"$'\n'"${current_sql}"
                 executed_cnt=$((executed_cnt + 1))
             else
-                die "SQL 执行失败，已中止:"$'\n'"${current_sql}"
+                printf '%s\n;\n' "$current_sql" > "$_EXECUTE_SQL_TMP"
+                if run_mysql < "$_EXECUTE_SQL_TMP"; then
+                    record_sql "$hash" "$formatted"
+                    log_info "执行成功 (hash=${hash}): ${formatted}"
+                    executed_cnt=$((executed_cnt + 1))
+                else
+                    die "SQL 执行失败，已中止:"$'\n'"${current_sql}"
+                fi
             fi
-        fi
-    done
+        done
+    fi
 
     if [[ "$dry_run" == "1" ]]; then
         log_info "DRY-RUN 完成: 待执行 ${executed_cnt} 条，已跳过 ${skipped_cnt} 条"

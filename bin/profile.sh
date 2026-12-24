@@ -48,6 +48,7 @@ usage() {
   --tag <label>               本次采样标签（用于目录命名与摘要，如 baseline / iter1）
   -o, --out <dir>             指定输出目录（默认 /server/log/profiles/<service>/<ts>_<tag>）
   --name <rec_name>           jfr-start / jfr-stop 录制名（默认 ops_prof）
+  --force                     jfr-start 时强制覆盖同名运行中录制
   --keep <N>                  prune 保留最新份数（默认 20）
   --top <N>                   heap-histo 显示类数量（默认 40）
   --allow-prod                显式允许对 PRODUCTION 环境采样（默认拦截高开销 profile）
@@ -191,6 +192,8 @@ start_jfr_recording() {
     local cmd=("${JAVA_HOME}/bin/jcmd" "$pid" "JFR.start" "name=${rec_name}" "settings=${settings}" "filename=${jfr_file}" "disk=true")
     if [[ -n "$duration" && "$duration" != "0" ]]; then
         cmd+=("duration=${duration}s")
+    else
+        cmd+=("maxage=2h" "maxsize=1024m")
     fi
     if [[ -n "$method_timing" ]]; then
         cmd+=("method-timing=${method_timing}")
@@ -805,12 +808,20 @@ do_jfr_start() {
     local tag="$6"
     local explicit_out="$7"
     local allow_prod="$8"
+    local force="${9:-0}"
 
     guard_production "$allow_prod" "$settings"
     ensure_java || return 1
 
     local pid
     pid="$(require_running_pid)"
+    if [[ "$force" != "1" ]]; then
+        local check_out=""
+        check_out="$("${JAVA_HOME}/bin/jcmd" "$pid" JFR.check 2>/dev/null || true)"
+        if printf '%s\n' "$check_out" | grep -E "name=${rec_name//./\\.}([,[:space:]]|$)" | grep -viq "(stopped)"; then
+            die "JFR 录制 ${rec_name} 已在运行中（PID=${pid}）。请先执行 jfr-stop，或使用 --name 指定其他名称，或加 --force 强制覆盖"
+        fi
+    fi
     local out_dir
     out_dir="$(make_output_dir "$explicit_out" "${tag:-jfr}")"
     local jfr_file="${out_dir}/recording.jfr"
@@ -837,15 +848,18 @@ do_jfr_stop() {
     local jfr_file="${out_dir}/recording.jfr"
 
     log_info "停止并导出 JFR 录制 (PID=${pid}, name=${rec_name}) -> ${jfr_file}"
-    "${JAVA_HOME}/bin/jcmd" "$pid" JFR.dump "name=${rec_name}" "filename=${jfr_file}" || true
-    "${JAVA_HOME}/bin/jcmd" "$pid" JFR.stop "name=${rec_name}" || true
+    local dump_rc=0
+    "${JAVA_HOME}/bin/jcmd" "$pid" JFR.dump "name=${rec_name}" "filename=${jfr_file}" || dump_rc=$?
+    if [[ "$dump_rc" -ne 0 || ! -s "$jfr_file" ]]; then
+        log_error "JFR.dump 失败或导出文件为空 (rc=${dump_rc}, file=${jfr_file})，保留录制与标记文件 ${marker}"
+        return 1
+    fi
+    "${JAVA_HOME}/bin/jcmd" "$pid" JFR.stop "name=${rec_name}" || log_warn "JFR.stop 返回非零（可能已自动结束）: name=${rec_name}"
     rm -f "$marker"
 
-    if [[ -s "$jfr_file" ]]; then
-        export_jfr_views "$jfr_file" "${out_dir}/views" ""
-        capture_os_snapshot "$pid" "${out_dir}/os-post.txt"
-        generate_profile_summary "$out_dir" "$SERVER_NAME" "$APP_SERVER_ID" "$OPS_ENV" "$pid" "0" "$rec_name" "manual"
-    fi
+    export_jfr_views "$jfr_file" "${out_dir}/views" ""
+    capture_os_snapshot "$pid" "${out_dir}/os-post.txt"
+    generate_profile_summary "$out_dir" "$SERVER_NAME" "$APP_SERVER_ID" "$OPS_ENV" "$pid" "0" "$rec_name" "manual"
     echo "PROFILE_DIR=${out_dir}"
 }
 
@@ -938,6 +952,7 @@ main() {
     local tag=""
     local out_dir=""
     local rec_name="ops_prof"
+    local force="0"
     local keep="${PROFILE_RETENTION_COUNT:-20}"
     local top_n="40"
     local allow_prod="0"
@@ -955,6 +970,7 @@ main() {
             --tag)            [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; tag="$2"; shift 2 ;;
             -o|--out)         [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; out_dir="$2"; shift 2 ;;
             --name)           [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; rec_name="$2"; shift 2 ;;
+            --force)          force="1"; shift ;;
             --keep)           [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; keep="$2"; shift 2 ;;
             --top)            [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; top_n="$2"; shift 2 ;;
             --allow-prod)     allow_prod="1"; shift ;;
@@ -990,7 +1006,7 @@ main() {
         capture)    do_capture "$duration" "$settings" "$enable_cpu_time" "$enable_vthreads" "$enable_mid_vthreads" "$enable_gc" "$method_timing" "$tag" "$out_dir" "$allow_prod" ;;
         vthreads)   do_vthreads "$tag" "$out_dir" "$allow_prod" ;;
         heap-histo) do_heap_histo "$top_n" "$tag" "$out_dir" "$allow_prod" ;;
-        jfr-start)  do_jfr_start "$rec_name" "$settings" "$duration" "$enable_cpu_time" "$method_timing" "$tag" "$out_dir" "$allow_prod" ;;
+        jfr-start)  do_jfr_start "$rec_name" "$settings" "$duration" "$enable_cpu_time" "$method_timing" "$tag" "$out_dir" "$allow_prod" "$force" ;;
         jfr-stop)   do_jfr_stop "$rec_name" "$out_dir" ;;
         jfr-status) do_jfr_status ;;
         analyze)    do_analyze "$jfr_target" "$out_dir" ;;
