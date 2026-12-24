@@ -352,6 +352,8 @@ def _parse_optional_str(
         raise ValueError(f"非法参数 {key}: 必须为字符串，收到 bool ({raw!r})")
     if isinstance(raw, str):
         text = raw.strip()
+        if allow_int and text and re.fullmatch(r"-[0-9]+", text):
+            raise ValueError(f"非法参数 {key}: 必须为非负整数，收到 {text!r}")
         return text or None
     if allow_int and isinstance(raw, int):
         if raw < 0:
@@ -369,10 +371,15 @@ def _parse_levels(raw: Any) -> list[str] | None:
             f"非法参数 levels: 必须为字符串数组（如 [\"WARN\", \"ERROR\"]），收到 {type(raw).__name__}"
         )
     parsed: list[str] = []
+    if len(raw) > 16:
+        raise ValueError(f"非法参数 levels: 最多支持 16 个级别，收到 {len(raw)} 个")
     for idx, item in enumerate(raw):
         if not isinstance(item, str) or not item.strip():
             raise ValueError(f"非法参数 levels[{idx}]: 必须为非空字符串，收到 {item!r}")
-        parsed.append(item.strip())
+        text = item.strip()
+        if len(text) > 32:
+            raise ValueError(f"非法参数 levels[{idx}]: 长度超过上限 (32 字符)")
+        parsed.append(text)
     return parsed or None
 
 

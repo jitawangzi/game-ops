@@ -2382,6 +2382,89 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(agg["groups"][0]["err_class"], "Err token=***")
         self.assertEqual(agg["groups"][0]["sample_trace_id"], "tr-secret=***")
 
+    def test_round33_escaped_brackets_3d_unclosed_auth_mcp_guards(self) -> None:
+        """回归测试：第33轮转义外括号数组、三层嵌套数组、截断未闭合数组、Auth逗号前空白/空SignedHeaders/分号参数、MAC/Hawk鉴权头、URL长度上限、无空格受保护头、session%3A与负数字符串ID。"""
+        # 1. 转义外括号 + 未转义内引号数组（不泄漏且不破坏 \[）
+        self.assertEqual(mask_sensitive(r'tokens=\["SECRET_EB1","SECRET_EB2"\]'), r'tokens=\["***"\]')
+
+        # 2. 三层嵌套数组与混合深层数组
+        self.assertEqual(mask_sensitive('tokens=[[["SECRET_DEEP_12345"]]]'), "tokens=[***]")
+        self.assertEqual(mask_sensitive('tokens=[["a", ["SECRET_L3_999"]]]'), "tokens=[***]")
+        self.assertEqual(mask_sensitive('tokens=[1, [["SECRET_3L"]]]'), "tokens=[***]")
+
+        # 3. 截断未闭合单行数组（不误吞后续已闭合字段）
+        self.assertEqual(mask_sensitive('tokens=["SECRET_1","SECRET_2"'), "tokens=[***")
+        self.assertEqual(mask_sensitive('tokens=[["SECRET_OK"],["SECRET_UNCLOSED'), "tokens=[***")
+        self.assertEqual(mask_sensitive('{"tokens": ["***"], "other": [1, 2'), '{"tokens": ["***"], "other": [1, 2')
+
+        # 4. 结构化 Auth：逗号前空白、空 SignedHeaders=、OAuth 分号续接常规参数（保留 R17 ; ok=1）
+        self.assertEqual(
+            mask_sensitive("Authorization: AWS4-HMAC-SHA256 Credential=AKIA123 , Signature=SPACE_BEFORE_COMMA_SEC"),
+            "Authorization: AWS4-HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: MAC id=123 , mac=SECRET_MAC"),
+            "Authorization: MAC ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: AWS4-HMAC-SHA256 Credential=AKIA1, SignedHeaders=, Signature=SECRET_EMPTY_SH"),
+            "Authorization: AWS4-HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: OAuth oauth_token="t1"; realm="x"; mac="SECRET_MAC"'),
+            "Authorization: OAuth ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: WECHATPAY2-SHA256-RSA2048 mchid="1900",signature="SecretSig12345=="; ok=1'),
+            "Authorization: WECHATPAY2-SHA256-RSA2048 ***; ok=1",
+        )
+
+        # 5. 编码冒号 session%3A / session%253A
+        self.assertEqual(mask_sensitive("session%3Aabcd1234efgh"), "session%3A***")
+        self.assertEqual(mask_sensitive("session%253Aabcd1234efgh"), "session%253A***")
+        self.assertEqual(mask_sensitive("passport-session%3Aabcd1234efgh"), "passport-session%3A***")
+
+        # 6. _AUTH_HEADER_SCHEMES 同步 MAC / Hawk，及空凭据拦截
+        b_hawk = VictoriaLogsBackend("http://127.0.0.1:9428", auth_header='Hawk id="abc" mac="def"')
+        self.assertEqual(b_hawk._headers()["Authorization"], 'Hawk id="abc" mac="def"')
+        b_mac = VictoriaLogsBackend("http://127.0.0.1:9428", auth_header='Authorization:MAC id="abc"')
+        self.assertEqual(b_mac._headers()["Authorization"], 'MAC id="abc"')
+        for empty_hdr in ("Authorization: MAC", "MAC", "Authorization: Hawk", "Hawk"):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend("http://127.0.0.1:9428", auth_header=empty_hdr)
+
+        # 7. 无空格受保护 HTTP 头泛化拦截
+        for bad_hdr in ("Host:evil.com", "Content-Length:10", "Transfer-Encoding:chunked", "Proxy-Authorization:Bearer x"):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend("http://127.0.0.1:9428", auth_header=bad_hdr)
+
+        # 8. levels 数量/长度上限、中文 3x 膨胀 GET URL 字节上限与负数字符串 ID
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"player_id": "1", "levels": ["ERR" + "X" * 40]})
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"player_id": "1", "levels": ["ERROR"] * 17})
+        with self.assertRaises(ValueError):
+            self.backend.get_player_timeline(player_id="1", levels=["ERR" + "X" * 40])
+        with self.assertRaises(ValueError):
+            self.backend.search_by_code_anchor(
+                logger_or_class=None,
+                keyword="中" * 1024,
+                start_time="2026-01-01T00:00:00Z",
+                end_time="2026-01-01T01:00:00Z",
+                search_stack=True,
+            )
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"player_id": "-1"})
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "server_id": "-5"})
+
+        # 9. R33 3D/未闭合数组 ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive('tokens=[' + ('[["a"]],' * 1000))
+        mask_sensitive('tokens=[[[' + ('a' * 8000))
+        mask_sensitive('tokens=[["a"],' * 500)
+        self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
+
 
 if __name__ == "__main__":
     unittest.main()

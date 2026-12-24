@@ -36,7 +36,7 @@ _SECRET_AUTH_SCHEME = (
 # 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
 # 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）；
 # 无引号值在 %26 处截断以兼容嵌套二次编码 query 参数分隔，同时在 %22/%27/%2522/%2527 处截断保留编码闭合引号，仅首字符排除 [ 以保留未闭合数组结构而不截断正文内 [。
-_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\[\}\)\]%][^& \t\r\n\f\x0b,;"'\\\}\)\]%]*(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^dD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^dD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,128}|(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^bBdD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^bBdD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^dD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^dD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,127})'''
+_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\[\}\)\]%][^& \t\r\n\f\x0b,;"'\\\}\)\]%]*(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^dD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^dD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,128}|(?:\\[^"'\\\[ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^bBdD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^bBdD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*(?:(?:\\[^"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^dD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^dD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,127})'''
 _SECRET_ENC_DQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2\r\n\f\x0b&]|%2[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
 _SECRET_ENC_SQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^67\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2\r\n\f\x0b&]|%2[^67\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
 _SECRET_DENC_DQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^26\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
@@ -50,7 +50,9 @@ _SECRET_COOKIE_CONT = (
     rf'''(?:[ \t]{{0,8}};[ \t;]{{0,8}}(?:(?:[A-Za-z0-9_.-]{{1,32}}|[A-Za-z0-9_.-]{{1,32}}[ \t]*=[ \t]*[^; \t,\r\n"'\}}\)\]]{{1,32}}[ \t]+[^;,\r\n"'\}}\)\]]{{1,64}})[ \t]{{0,8}};[ \t;]{{0,8}}){{0,16}}'''
     rf'''(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?))'''
 )
-_SECRET_STRUCTURED_AUTH_PAIR = r'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]+(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){0,64}|(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){1,64})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\{3}"[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\{3}"|\\\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\\\"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){1,64}))'''
+_SECRET_STRUCTURED_AUTH_VAL = r'''(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\{3}"[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\{3}"|\\\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\\\"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){1,64})'''
+_SECRET_STRUCTURED_AUTH_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
+_SECRET_STRUCTURED_AUTH_SEMI_KEY = r"(?:oauth_[A-Za-z0-9_.-]*|realm|nonce|mac|signature|ts|ext|app|dlg|id|hash|qop|nc|cnonce|response|uri|username|opaque|algorithm)"
 _SECRET_SINGLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_SINGLE_ENC_PASS_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_DOUBLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^356f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&]|%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^af \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
@@ -75,7 +77,7 @@ _SECRET_ENCODED_URL_USERINFO_DOUBLE_PATTERN = re.compile(
     rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}(?::|%(?:25)?3a)(?:%252f){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,256}}(?:{_SECRET_DOUBLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}(?::|%(?:25)?3a))(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(@|%(?:25)?40)'''
 )
 _SECRET_QUOTED_LIST_VALUE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\[|%5[bB])[ \t\r\n]*"){_SECRET_DQ_ITEM}(?:"[ \t\r\n]*,[ \t\r\n]*"{_SECRET_DQ_ITEM}){{0,2048}}("[ \t\r\n]*(?:,[ \t\r\n]*)?(?:\]|%5[dD]))'''
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%5[bB])[ \t\r\n]*"){_SECRET_DQ_ITEM}(?:"[ \t\r\n]*,[ \t\r\n]*"{_SECRET_DQ_ITEM}){{0,2048}}("[ \t\r\n]*(?:,[ \t\r\n]*)?(?:\\?\]|%5[dD]))'''
 )
 _SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[[ \t\r\n]*\\{{1,3}}"[ \t\r\n]*){_SECRET_ESC_DQ_ITEM}(?:\\{{1,3}}"[ \t\r\n]*,[ \t\r\n]*\\{{1,3}}"[ \t\r\n]*{_SECRET_ESC_DQ_ITEM}){{0,2048}}(\\{{1,3}}"[ \t\r\n]*(?:,[ \t\r\n]*)?\\?\])'''
@@ -88,11 +90,15 @@ _SECRET_PLAIN_LIST_VALUE_PATTERN = re.compile(
 )
 _SECRET_NESTED_INNER_PLAIN = r'''[^\[\]\r\n"'\\]*'''
 _SECRET_NESTED_INNER_SPECIAL = r'''(?:"[^"\\\r\n]{0,256}"|'[^'\\\r\n]{0,256}'|\\"[^"\\\r\n]{0,256}\\"|\\'[^'\\\r\n]{0,256}\\'|\\[^"'\]\r\n])'''
-_SECRET_NESTED_FLAT_ELEM = rf'''\\?\[{_SECRET_NESTED_INNER_PLAIN}(?:{_SECRET_NESTED_INNER_SPECIAL}{_SECRET_NESTED_INNER_PLAIN}){{0,256}}\\?\]'''
+_SECRET_NESTED_FLAT_ELEM = rf'''\\?\[{_SECRET_NESTED_INNER_PLAIN}(?:{_SECRET_NESTED_INNER_SPECIAL}{_SECRET_NESTED_INNER_PLAIN}){{0,128}}\\?\]'''
+_SECRET_NESTED_L2_ELEM = rf'''\\?\[{_SECRET_NESTED_INNER_PLAIN}(?:(?:{_SECRET_NESTED_FLAT_ELEM}|{_SECRET_NESTED_INNER_SPECIAL}){_SECRET_NESTED_INNER_PLAIN}){{0,64}}\\?\]'''
 _SECRET_NESTED_SCALAR_ELEM = r'''(?:"[^"\\\r\n]{0,256}"|'[^'\\\r\n]{0,256}'|\\"[^"\\\r\n]{0,256}\\"|\\'[^'\\\r\n]{0,256}\\'|[^\[\], \t\r\n"'\\]{1,256})'''
-_SECRET_NESTED_ELEM_OR_SCALAR = rf'''(?:{_SECRET_NESTED_FLAT_ELEM}|{_SECRET_NESTED_SCALAR_ELEM})'''
+_SECRET_NESTED_ELEM_OR_SCALAR = rf'''(?:{_SECRET_NESTED_L2_ELEM}|{_SECRET_NESTED_SCALAR_ELEM})'''
 _SECRET_NESTED_LIST_VALUE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[)[ \t\r\n]*(?:{_SECRET_NESTED_FLAT_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}}|{_SECRET_NESTED_SCALAR_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_SCALAR_ELEM}){{0,64}}[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_FLAT_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}})[ \t\r\n]*(?:,[ \t\r\n]*)?(\\?\])'''
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[)[ \t\r\n]*(?:{_SECRET_NESTED_L2_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}}|{_SECRET_NESTED_SCALAR_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_SCALAR_ELEM}){{0,64}}[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_L2_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}})[ \t\r\n]*(?:,[ \t\r\n]*)?(\\?\])'''
+)
+_SECRET_UNCLOSED_LIST_VALUE_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%5[bB]))(?:(?:[^%\r\n\]]+(?:(?:%[^5\r\n\]]|%5[^dD\r\n\]])[^%\r\n\]]*){{0,64}}|(?:(?:%[^5\r\n\]]|%5[^dD\r\n\]])[^%\r\n\]]*){{1,64}})$|[ \t]*\\?\[[^\[\]\r\n]*\\?\](?:[ \t]*,[ \t]*\\?\[[^\[\]\r\n]*\\?\]){{0,64}}[ \t]*,[ \t]*\\?\[[^\[\]\r\n]*$)'''
 )
 _SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%255[bB])(?:[^&\r\n\f\x0b%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{0,64}}|(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{1,64}})(%255[dD])'''
@@ -135,7 +141,7 @@ _SECRET_MULTI_COOKIE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})(?:(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'){_SECRET_COOKIE_CONT}{{1,64}}|(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL}){_SECRET_COOKIE_CONT}{{0,64}})'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest|OAuth|MAC|Hawk)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_PAIR}|(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*oauth_{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
+    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest|OAuth|MAC|Hawk)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_PAIR}|(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_SEMI_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}){{0,32}}'''
 )
 _SECRET_DOUBLE_ENC_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}{_SECRET_LIST_OPEN}%2522{_SECRET_AUTH_SCHEME}){_SECRET_DENC_DQ_VAL}(%2522)'''
@@ -165,7 +171,7 @@ _SECRET_BARE_BEARER_PATTERN = re.compile(
     rf'''(?i)({_SECRET_PREFIX_BOUNDARY}Bearer(?:[ \t\f\x0b]+|%(?:25)?(?:20|09|2[bB])|\+))(?:[A-Za-z0-9._~+/=-]{{12,}}(?:%[0-9A-Fa-f]{{2}}[A-Za-z0-9._~+/=%-]*)?|[A-Za-z0-9._~+/=-]*%[0-9A-Fa-f]{{2}}[A-Za-z0-9._~+/=%-]{{6,}})'''
 )
 _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
-    rf'''(?i)({_SECRET_PREFIX_BOUNDARY}(?:passport[_:-]?session[_:-]|session:))[A-Za-z0-9._:-]{{8,}}'''
+    rf'''(?i)({_SECRET_PREFIX_BOUNDARY}(?:passport[_:-]?session(?:[_:-]|%(?:25)?3[aA])|session(?::|%(?:25)?3[aA])))[A-Za-z0-9._:-]{{8,}}'''
 )
 
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
@@ -180,6 +186,7 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_NESTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_SINGLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_UNCLOSED_LIST_VALUE_PATTERN, r"\1***", "${1}***"),
     (_SECRET_STRUCTURED_AUTH_PATTERN, r"\1***", "${1}***"),
     (_SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_TRIPLE_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
@@ -204,7 +211,7 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_BARE_SESSION_KEY_PATTERN, r"\1***", "${1}***"),
 )
 
-_AUTH_HEADER_SCHEMES = r"(?i:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
+_AUTH_HEADER_SCHEMES = r"(?i:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|MAC|Hawk|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
 _FORBIDDEN_AUTH_HEADER_NAMES = frozenset(
     {
         "host",
@@ -464,9 +471,10 @@ class VictoriaLogsBackend(LogBackend):
             # 拦截 RFC 7230 禁止的 Header 名与冒号间空白（如 "Authorization : Bearer xxx"），防止静默回退为 Bearer
             if re.match(r"^[A-Za-z0-9_-]+[ \t]+:", self.auth_header):
                 raise ValueError("非法 LOG_AUTH_HEADER：Header 名称与冒号 ':' 之间禁止包含空白字符")
-            # 拦截无空格变体的 Proxy-Authorization:Bearer ...，防止静默回落为 Authorization: Bearer
-            if re.match(r"^(?i:proxy-authorization):", self.auth_header):
-                raise ValueError("非法 LOG_AUTH_HEADER：禁止覆盖受保护 HTTP 协议头 (proxy-authorization)")
+            # 拦截无空格变体的受保护 HTTP 协议头（如 "Proxy-Authorization:Bearer ..."、"Host:evil.com"），防止静默回落为 Authorization: Bearer
+            m_nospace_hdr = re.match(r"^([A-Za-z0-9_-]+):", self.auth_header)
+            if m_nospace_hdr and m_nospace_hdr.group(1).lower() in _FORBIDDEN_AUTH_HEADER_NAMES:
+                raise ValueError(f"非法 LOG_AUTH_HEADER：禁止覆盖受保护 HTTP 协议头 ({m_nospace_hdr.group(1).lower()})")
             if re.match(r"^[A-Za-z0-9_-]+:\s+\S", self.auth_header):
                 hdr_name = self.auth_header.split(":", 1)[0].strip().lower()
                 if hdr_name in _FORBIDDEN_AUTH_HEADER_NAMES:
@@ -577,12 +585,18 @@ class VictoriaLogsBackend(LogBackend):
 
         return b"".join(decoded_chunks).decode("utf-8", errors="replace")
 
+    _MAX_GET_URL_BYTES = 8192
+
     def _http_get(self, path: str, params: dict[str, Any] | None = None) -> str:
         url = f"{self.base_url}{path}"
         if params:
             filtered = {k: v for k, v in params.items() if v is not None and v != ""}
             if filtered:
                 url = f"{url}?{urllib.parse.urlencode(filtered)}"
+        if len(url.encode("utf-8")) > self._MAX_GET_URL_BYTES:
+            raise ValueError(
+                f"VictoriaLogs GET 查询 URL 长度超过上限 ({self._MAX_GET_URL_BYTES} bytes)，请缩短关键词或减少过滤条件"
+            )
         req = urllib.request.Request(url, headers=self._headers(), method="GET")
         deadline = time.monotonic() + max(1, self.timeout_sec)
         try:
@@ -746,11 +760,16 @@ class VictoriaLogsBackend(LogBackend):
         if levels is not None:
             if not isinstance(levels, list):
                 raise ValueError(f"非法 levels 参数: 必须为字符串数组，收到 {type(levels).__name__}")
+            if len(levels) > 16:
+                raise ValueError(f"非法 levels 参数: 最多支持 16 个级别，收到 {len(levels)} 个")
             valid_levels: list[str] = []
             for idx, lv in enumerate(levels):
                 if not isinstance(lv, str) or not lv.strip():
                     raise ValueError(f"非法 levels[{idx}] 参数: 必须为非空字符串，收到 {lv!r}")
-                valid_levels.append(quote_logsql(lv.strip().upper()))
+                lv_norm = lv.strip().upper()
+                if len(lv_norm) > 32:
+                    raise ValueError(f"非法 levels[{idx}] 参数: 长度超过上限 (32 字符)")
+                valid_levels.append(quote_logsql(lv_norm))
             if len(valid_levels) == 1:
                 clauses.append(f"level:={valid_levels[0]}")
             elif valid_levels:

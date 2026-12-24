@@ -690,10 +690,22 @@ do_capture() {
     local rec_name="ops_prof_$$"
     local jfr_file="${out_dir}/recording.jfr"
 
-    # 异常退出时清理 JFR 录制，避免残留后台录制拖慢 JVM；INT/TERM 清理后立即退出，避免继续跑完后续采集
-    trap '"${JAVA_HOME}/bin/jcmd" "'"$pid"'" JFR.stop "name='"$rec_name"'" >/dev/null 2>&1 || true' EXIT
-    trap '"${JAVA_HOME}/bin/jcmd" "'"$pid"'" JFR.stop "name='"$rec_name"'" >/dev/null 2>&1 || true; exit 130' INT
-    trap '"${JAVA_HOME}/bin/jcmd" "'"$pid"'" JFR.stop "name='"$rec_name"'" >/dev/null 2>&1 || true; exit 143' TERM
+    # 异常退出时单次清理 JFR 录制（INT/TERM 仅退出由 EXIT trap 统一执行，避免重复 jcmd JFR.stop）
+    _CAPTURE_JFR_PID="$pid"
+    _CAPTURE_JFR_NAME="$rec_name"
+    _CAPTURE_JFR_CLEANED=0
+    _cleanup_capture_jfr() {
+        local rc=$?
+        trap - EXIT INT TERM
+        if [[ "${_CAPTURE_JFR_CLEANED:-0}" != "1" ]]; then
+            _CAPTURE_JFR_CLEANED=1
+            "${JAVA_HOME}/bin/jcmd" "${_CAPTURE_JFR_PID}" JFR.stop "name=${_CAPTURE_JFR_NAME}" >/dev/null 2>&1 || true
+        fi
+        exit "$rc"
+    }
+    trap '_cleanup_capture_jfr' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     log_info "开始采样 ${PROCESS_NAME} (${APP_SERVER_ID}, PID=${pid}, duration=${duration}s) -> ${out_dir}"
 
@@ -826,6 +838,7 @@ do_jfr_start() {
     out_dir="$(make_output_dir "$explicit_out" "${tag:-jfr}")"
     local jfr_file="${out_dir}/recording.jfr"
 
+    ensure_dir "$(resolve_profile_base_dir)"
     start_jfr_recording "$pid" "$rec_name" "$settings" "$duration" "$jfr_file" "$enable_cpu_time" "$method_timing"
     printf '%s\n' "$out_dir" > "$(resolve_profile_base_dir)/.${rec_name}.dir"
     echo "PROFILE_DIR=${out_dir}"
@@ -845,6 +858,7 @@ do_jfr_stop() {
         out_dir="$(cat "$marker")"
     fi
     [[ -n "$out_dir" ]] || out_dir="$(make_output_dir "" "jfr_stop")"
+    ensure_dir "$out_dir"
     local jfr_file="${out_dir}/recording.jfr"
 
     log_info "停止并导出 JFR 录制 (PID=${pid}, name=${rec_name}) -> ${jfr_file}"
