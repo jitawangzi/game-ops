@@ -655,6 +655,10 @@ wait_for_jfr_finish() {
     local waited=0
 
     while [[ "$waited" -lt "$max_wait" ]]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            log_warn "目标进程 PID=${pid} 已退出，提前结束 JFR 等待"
+            return 0
+        fi
         local chk=""
         chk="$("${JAVA_HOME}/bin/jcmd" "$pid" JFR.check "name=${rec_name}" 2>&1 || true)"
         if printf '%s' "$chk" | grep -qiE "Could not find|No available recordings|\(stopped\)"; then

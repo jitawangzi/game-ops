@@ -879,7 +879,8 @@ function Build-GameArtifacts {
                 & $sevenZip a -tzip -mx=1 -x!log4j2.xml $t.Zip "$($t.Classes)\*" | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "7z 压缩失败: $($t.Zip)" }
             } else {
-                Compress-Archive -Path "$($t.Classes)\*" -DestinationPath $t.Zip -CompressionLevel Fastest -Force
+                $items = Get-ChildItem -Path $t.Classes -Force | Where-Object { $_.Name -ne 'log4j2.xml' } | Select-Object -ExpandProperty FullName
+                Compress-Archive -Path $items -DestinationPath $t.Zip -CompressionLevel Fastest -Force
             }
             $sizeMB = [math]::Round((Get-Item $t.Zip).Length / 1MB, 2)
             Write-OpsLog -Level 'INFO' -Message "快速包已生成: $($t.Zip) (${sizeMB} MB)"

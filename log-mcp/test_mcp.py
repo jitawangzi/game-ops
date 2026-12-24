@@ -2553,6 +2553,67 @@ class LogMcpTest(unittest.TestCase):
             )
         self.assertIn("search_stack=False", str(ctx.exception))
 
+    def test_round35_pem_lazy_cookies_bearer_multiline_bi_levels_and_guards(self) -> None:
+        """回归测试：第35轮短单行PEM惰性匹配、复数cookies与Bearer前缀、多行引号未闭合数组、2D数组转义引号、复数密钥名、include_bi+levels、孤立代理项与畸形Authorization头。"""
+        # 1. 短单行 PEM 私钥（必须掩码私钥体且保留私钥后文本！）
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PRIVATE KEY-----MIIEvgIBADANBgkqhkiG9w0BAQ-----END PRIVATE KEY----- after=ok"),
+            "-----BEGIN PRIVATE KEY-----***-----END PRIVATE KEY----- after=ok",
+        )
+        self.assertEqual(
+            mask_sensitive("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nnext=1"),
+            "-----BEGIN RSA PRIVATE KEY-----***-----END RSA PRIVATE KEY-----\nnext=1",
+        )
+
+        # 2. 复数 cookies / set-cookies 与 Cookie auth=Bearer SECRET
+        self.assertEqual(mask_sensitive("cookies=a=SECRET1; b=SECRET2"), "cookies=***")
+        self.assertEqual(mask_sensitive("set-cookies: sid=SECRET1; tok=SECRET2"), "set-cookies: ***")
+        self.assertEqual(mask_sensitive("Cookie: auth=Bearer SECRET1; sid=SECRET2"), "Cookie: ***")
+
+        # 3. 多行引号未闭合数组（不破坏闭合多行转义数组）
+        self.assertEqual(mask_sensitive('tokens=["s1",\n"s2"'), "tokens=[***")
+        self.assertEqual(mask_sensitive('tokens=["s1",\n"s2"\nnext=ok'), "tokens=[***\nnext=ok")
+        self.assertEqual(
+            mask_sensitive('token=[\\"\n tok1\\", \\"tok2\\"]'),
+            'token=[\\"\n ***\\"]',
+        )
+
+        # 4. 2D 嵌套数组内含单层转义引号
+        self.assertEqual(mask_sensitive(r'tokens=[["a\"b", "c"]]'), "tokens=[***]")
+
+        # 5. 复数密钥名
+        for k in ("credentials", "secret_keys", "private_keys", "access_keys", "master_keys", "encryption_keys", "session_keys", "jsapi_tickets"):
+            self.assertEqual(mask_sensitive(f'{k}=["s1","s2"]'), f'{k}=["***"]', msg=k)
+
+        # 6. include_bi=True + levels 不丢弃 BI 日志
+        with mock.patch.object(self.backend, "_query_ndjson", return_value=[]) as mq:
+            self.backend.get_player_timeline(
+                player_id="100",
+                start_time="2026-01-01T00:00:00Z",
+                end_time="2026-01-01T01:00:00Z",
+                include_bi=True,
+                levels=["WARN", "ERROR"],
+            )
+            q = mq.call_args[0][0]
+            self.assertIn('(log_type:="bi" OR (level:="WARN" OR level:="ERROR"))', q)
+
+        # 7. 孤立 UTF-16 代理项抛 ValueError 而非 UnicodeEncodeError
+        with self.assertRaises(ValueError):
+            self.backend.search_by_code_anchor(
+                logger_or_class=None,
+                keyword="\ud800bad",
+                start_time="2026-01-01T00:00:00Z",
+                end_time="2026-01-01T01:00:00Z",
+            )
+        with self.assertRaises(ValueError):
+            self.backend._http_get("/select/logsql/query", {"query": "\ud800"})
+
+        # 8. 畸形无空格 Authorization:Foo bar 显式报错，AWS4-HMAC-SHA256-V2 正常识别
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Authorization:Foo bar")
+        b_aws = VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="AWS4-HMAC-SHA256-V2 Credential=AKIA123")
+        self.assertEqual(b_aws._headers()["Authorization"], "AWS4-HMAC-SHA256-V2 Credential=AKIA123")
+
 
 if __name__ == "__main__":
     unittest.main()

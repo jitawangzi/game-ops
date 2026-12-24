@@ -284,6 +284,14 @@ yaml_escape() {
     printf '%s' "$val"
 }
 
+# Vector YAML 双引号字符串转义（额外将 $ 转义为 $$，避免运行时环境变量展开导致 401/凭据泄露）
+vector_yaml_escape() {
+    local val
+    val="$(yaml_escape "$1")"
+    val="${val//\$/\$\$}"
+    printf '%s' "$val"
+}
+
 curl_config_escape() {
     yaml_escape "$1"
 }

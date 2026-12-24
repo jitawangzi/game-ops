@@ -108,9 +108,15 @@ main() {
     _RESTORE_STAGING_DIR="$staging_dir"
     _RESTORE_KEEP_STAGING=0
     _cleanup_restore_staging() {
+        local rc=$?
+        trap - EXIT
         if [[ "${_RESTORE_KEEP_STAGING:-0}" != "1" && -n "${_RESTORE_STAGING_DIR:-}" && -d "${_RESTORE_STAGING_DIR}" ]]; then
             rm -rf "${_RESTORE_STAGING_DIR}"
         fi
+        if declare -F _cleanup_fallback_locks >/dev/null 2>&1; then
+            _cleanup_fallback_locks
+        fi
+        exit "$rc"
     }
     trap '_cleanup_restore_staging' EXIT
     local prev_dir="${GAME_DIR}.pre_restore_${ts}_$$"
@@ -158,10 +164,12 @@ main() {
         log_error "目录切换失败，正在回滚至原目录..."
         if [[ -d "$prev_dir" ]]; then
             if ! mv "$prev_dir" "$GAME_DIR"; then
+                _RESTORE_KEEP_STAGING=1
                 log_error "回滚恢复原目录失败: ${prev_dir} -> ${GAME_DIR}（保留暂存目录 ${staging_dir} 与原目录备份 ${prev_dir} 供人工恢复）"
                 exit 1
             elif [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
                 if ! mv "${staging_dir}/logs" "${GAME_DIR}/logs"; then
+                    _RESTORE_KEEP_STAGING=1
                     log_error "回滚还原 logs 目录失败: ${staging_dir}/logs -> ${GAME_DIR}/logs（保留暂存目录供人工恢复）"
                     exit 1
                 fi

@@ -44,6 +44,9 @@ load_ops_config "" "$ENV_NAME"
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
 fi
+if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_USER//[[:space:]]/}" ]] || [[ -n "${VICTORIALOGS_AUTH_PASS:-}" && -z "${VICTORIALOGS_AUTH_PASS//[[:space:]]/}" ]]; then
+    die "Basic Auth 配置非法：VICTORIALOGS_AUTH_USER / VICTORIALOGS_AUTH_PASS 不能为纯空白字符"
+fi
 if [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" && -z "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
     log_warn "检测到配置了 VICTORIALOGS_AUTH_TOKEN 但未配置 Basic Auth：VictoriaLogs 原生仅支持 Basic Auth，Bearer Token 须依赖前置 vmauth/Nginx 反代验签；如直连暴露请改配 VICTORIALOGS_AUTH_USER/PASS"
 fi

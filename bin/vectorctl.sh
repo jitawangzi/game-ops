@@ -44,6 +44,9 @@ load_ops_config "" "$ENV_NAME"
 if [[ ( -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ) || ( -z "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ) ]]; then
     die "Basic Auth 配置不完整：VICTORIALOGS_AUTH_USER 与 VICTORIALOGS_AUTH_PASS 必须同时配置，禁止单边配置导致静默无鉴权"
 fi
+if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_USER//[[:space:]]/}" ]] || [[ -n "${VICTORIALOGS_AUTH_PASS:-}" && -z "${VICTORIALOGS_AUTH_PASS//[[:space:]]/}" ]]; then
+    die "Basic Auth 配置非法：VICTORIALOGS_AUTH_USER / VICTORIALOGS_AUTH_PASS 不能为纯空白字符"
+fi
 if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" && -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
     log_warn "同时配置了 Basic Auth 与 VICTORIALOGS_AUTH_TOKEN：Vector 将优先使用 Basic Auth，VICTORIALOGS_AUTH_TOKEN 不会生效"
 fi
@@ -68,8 +71,8 @@ assert_no_control_chars "VICTORIALOGS_URL" "$VLOGS_URL"
 while [[ "$VLOGS_URL" == */ ]]; do
     VLOGS_URL="${VLOGS_URL%/}"
 done
-if [[ ! "$VLOGS_URL" =~ ^https?://[^/?#[:space:]] || "$VLOGS_URL" == *'?'* || "$VLOGS_URL" == *'#'* || "$VLOGS_URL" == *[[:space:]]* || "$VLOGS_URL" == *'"'* || "$VLOGS_URL" == *'\'* ]]; then
-    die "VICTORIALOGS_URL 格式非法（仅允许不含空白/引号/反斜杠/query/fragment 的 http(s):// URL），当前值: ${VLOGS_URL}"
+if [[ ! "$VLOGS_URL" =~ ^https?://[^/?#[:space:]] || "$VLOGS_URL" == *'?'* || "$VLOGS_URL" == *'#'* || "$VLOGS_URL" == *[[:space:]]* || "$VLOGS_URL" == *'"'* || "$VLOGS_URL" == *'\'* || "$VLOGS_URL" =~ ^https?://[^/]*@ ]]; then
+    die "VICTORIALOGS_URL 格式非法（仅允许不含空白/引号/反斜杠/userinfo/query/fragment 的 http(s):// URL），当前值: ${VLOGS_URL}"
 fi
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
 GAME_ARCHIVE_LOG_GLOB="${VECTOR_APP_ARCHIVE_GLOB:-${APP_BASE_DIR}/*/logs/system/*/app.*.jsonl}"
@@ -251,8 +254,8 @@ PY
             if [[ "$line" == "__VECTOR_SINK_AUTH_BLOCK__" ]]; then
                 if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
                     local esc_user esc_pass
-                    esc_user="$(yaml_escape "$VICTORIALOGS_AUTH_USER")"
-                    esc_pass="$(yaml_escape "$VICTORIALOGS_AUTH_PASS")"
+                    esc_user="$(vector_yaml_escape "$VICTORIALOGS_AUTH_USER")"
+                    esc_pass="$(vector_yaml_escape "$VICTORIALOGS_AUTH_PASS")"
                     {
                         printf '    auth:\n'
                         printf '      strategy: basic\n'
@@ -261,7 +264,7 @@ PY
                     } >> "$tmp_out"
                 elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
                     local esc_token
-                    esc_token="$(yaml_escape "$VICTORIALOGS_AUTH_TOKEN")"
+                    esc_token="$(vector_yaml_escape "$VICTORIALOGS_AUTH_TOKEN")"
                     {
                         printf '    auth:\n'
                         printf '      strategy: bearer\n'
