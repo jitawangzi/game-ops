@@ -30,7 +30,7 @@ _SECRET_KEY_WRAP_CLOSE = r"(?:\\?\]|%(?:25)?5[dD])?"
 _SECRET_SEP = r"(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:[:=]|%(?:25)?3[aAdD])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*"
 _SECRET_LIST_OPEN = r"(?:(?:\\?\[|%(?:25)?5[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*)?"
 _SECRET_AUTH_SCHEME = (
-    r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
+    r"(?:(?:Bearer|Basic|Digest|Token|ApiKey|Negotiate|NTLM|OAuth|MAC|Hawk|AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+)"
     r"(?:[ \t\f\x0b]+|%(?:25)?(?:20|09)))?"
 )
 # 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
@@ -86,6 +86,14 @@ _SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN = re.compile(
 _SECRET_PLAIN_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[)[ \t\r\n]*(?:\\"{_SECRET_ESC_DQ_ITEM}\\"(?:[ \t\r\n]*,[ \t\r\n]*\\"{_SECRET_ESC_DQ_ITEM}\\"){{0,2048}}[ \t\r\n]*,[ \t\r\n]*(?:[^\[\] \t\r\n,"'\\]|\\'{_SECRET_ESC_SQ_ITEM}\\'|'{_SECRET_SQ_ITEM}'|"{_SECRET_DQ_ITEM}")[^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}}|[^\[\] \t\r\n"'\\][^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}}|'{_SECRET_SQ_ITEM}'[^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}}|"{_SECRET_DQ_ITEM}"(?:[ \t\r\n]*,[ \t\r\n]*"{_SECRET_DQ_ITEM}"){{0,2048}}[ \t\r\n]*,[ \t\r\n]*(?:[^\[\] \t\r\n",']|'{_SECRET_SQ_ITEM}')[^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}})(\\?\])'''
 )
+_SECRET_NESTED_INNER_PLAIN = r'''[^\[\]\r\n"'\\]*'''
+_SECRET_NESTED_INNER_SPECIAL = r'''(?:"[^"\\\r\n]{0,256}"|'[^'\\\r\n]{0,256}'|\\"[^"\\\r\n]{0,256}\\"|\\'[^'\\\r\n]{0,256}\\'|\\[^"'\]\r\n])'''
+_SECRET_NESTED_FLAT_ELEM = rf'''\\?\[{_SECRET_NESTED_INNER_PLAIN}(?:{_SECRET_NESTED_INNER_SPECIAL}{_SECRET_NESTED_INNER_PLAIN}){{0,256}}\\?\]'''
+_SECRET_NESTED_SCALAR_ELEM = r'''(?:"[^"\\\r\n]{0,256}"|'[^'\\\r\n]{0,256}'|\\"[^"\\\r\n]{0,256}\\"|\\'[^'\\\r\n]{0,256}\\'|[^\[\], \t\r\n"'\\]{1,256})'''
+_SECRET_NESTED_ELEM_OR_SCALAR = rf'''(?:{_SECRET_NESTED_FLAT_ELEM}|{_SECRET_NESTED_SCALAR_ELEM})'''
+_SECRET_NESTED_LIST_VALUE_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[)[ \t\r\n]*(?:{_SECRET_NESTED_FLAT_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}}|{_SECRET_NESTED_SCALAR_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_SCALAR_ELEM}){{0,64}}[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_FLAT_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}})[ \t\r\n]*(?:,[ \t\r\n]*)?(\\?\])'''
+)
 _SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%255[bB])(?:[^&\r\n\f\x0b%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{0,64}}|(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{1,64}})(%255[dD])'''
 )
@@ -127,7 +135,7 @@ _SECRET_MULTI_COOKIE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookie(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})(?:(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'){_SECRET_COOKIE_CONT}{{1,64}}|(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL}){_SECRET_COOKIE_CONT}{{0,64}})'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest|OAuth)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_PAIR}|(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*oauth_{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
+    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256|WECHATPAY2-[A-Z0-9-]+|Digest|OAuth|MAC|Hawk)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_PAIR}|(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*oauth_{_SECRET_STRUCTURED_AUTH_PAIR}){{0,32}}'''
 )
 _SECRET_DOUBLE_ENC_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}{_SECRET_LIST_OPEN}%2522{_SECRET_AUTH_SCHEME}){_SECRET_DENC_DQ_VAL}(%2522)'''
@@ -169,6 +177,7 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_PLAIN_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_NESTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_SINGLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_STRUCTURED_AUTH_PATTERN, r"\1***", "${1}***"),
@@ -403,7 +412,7 @@ def _normalize_entry(raw: dict[str, Any]) -> dict[str, Any]:
     ):
         val = raw.get(key)
         if val is not None and val != "":
-            if key in ("logger", "thread", "event", "msg_name"):
+            if key in ("logger", "thread", "event", "msg_name", "trace_id", "err_class"):
                 entry[key] = mask_sensitive(str(val))
             else:
                 entry[key] = val
@@ -455,6 +464,9 @@ class VictoriaLogsBackend(LogBackend):
             # 拦截 RFC 7230 禁止的 Header 名与冒号间空白（如 "Authorization : Bearer xxx"），防止静默回退为 Bearer
             if re.match(r"^[A-Za-z0-9_-]+[ \t]+:", self.auth_header):
                 raise ValueError("非法 LOG_AUTH_HEADER：Header 名称与冒号 ':' 之间禁止包含空白字符")
+            # 拦截无空格变体的 Proxy-Authorization:Bearer ...，防止静默回落为 Authorization: Bearer
+            if re.match(r"^(?i:proxy-authorization):", self.auth_header):
+                raise ValueError("非法 LOG_AUTH_HEADER：禁止覆盖受保护 HTTP 协议头 (proxy-authorization)")
             if re.match(r"^[A-Za-z0-9_-]+:\s+\S", self.auth_header):
                 hdr_name = self.auth_header.split(":", 1)[0].strip().lower()
                 if hdr_name in _FORBIDDEN_AUTH_HEADER_NAMES:
@@ -640,12 +652,16 @@ class VictoriaLogsBackend(LogBackend):
             items.append(parsed)
         return items
 
+    _MAX_QUERY_PARAM_CHARS = 1024
+
     def _norm_opt_str(self, value: Any, field_name: str) -> str | None:
         if value is None:
             return None
         if isinstance(value, (bool, float, list, dict)):
             raise ValueError(f"非法 {field_name} 参数: 必须为标量字符串，收到 {type(value).__name__}")
         text = str(value).strip()
+        if len(text) > self._MAX_QUERY_PARAM_CHARS:
+            raise ValueError(f"非法 {field_name} 参数: 长度超过上限 ({self._MAX_QUERY_PARAM_CHARS} 字符)")
         return text or None
 
     def _env_filter(self, env: str | None) -> str | None:
@@ -896,6 +912,9 @@ class VictoriaLogsBackend(LogBackend):
             logger_val = item.get("logger")
             if logger_val is not None and logger_val != "":
                 item["logger"] = mask_sensitive(str(logger_val))
+            err_class_val = item.get("err_class")
+            if err_class_val is not None and err_class_val != "":
+                item["err_class"] = mask_sensitive(str(err_class_val))
             sample_msg = item.get("sample_msg")
             if sample_msg is None or sample_msg == "":
                 item.pop("sample_msg", None)
@@ -906,6 +925,8 @@ class VictoriaLogsBackend(LogBackend):
                 item["sample_msg"] = masked
             if not item.get("sample_trace_id"):
                 item.pop("sample_trace_id", None)
+            else:
+                item["sample_trace_id"] = mask_sensitive(str(item["sample_trace_id"]))
             groups.append(item)
         return {
             "query": query,

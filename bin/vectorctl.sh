@@ -67,6 +67,9 @@ VLOGS_URL="${VICTORIALOGS_URL:-http://127.0.0.1:9428}"
 while [[ "$VLOGS_URL" == */ ]]; do
     VLOGS_URL="${VLOGS_URL%/}"
 done
+if [[ ! "$VLOGS_URL" =~ ^https?://[^/?#[:space:]] || "$VLOGS_URL" == *'?'* || "$VLOGS_URL" == *'#'* || "$VLOGS_URL" == *[[:space:]]* ]]; then
+    die "VICTORIALOGS_URL 格式非法（仅允许不含空白/query/fragment 的 http(s):// URL），当前值: ${VLOGS_URL}"
+fi
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
 GAME_ARCHIVE_LOG_GLOB="${VECTOR_APP_ARCHIVE_GLOB:-${APP_BASE_DIR}/*/logs/system/*/app.*.jsonl}"
 APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-259200}"

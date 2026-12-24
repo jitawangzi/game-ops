@@ -60,6 +60,9 @@ fi
 VLOGS_START_TIMEOUT_SEC="$((10#$VLOGS_START_TIMEOUT_SEC))"
 
 VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
+if [[ "$VLOGS_HOME" != /* ]]; then
+    die "VICTORIALOGS_HOME 必须为绝对路径，当前值: ${VLOGS_HOME}"
+fi
 VLOGS_BIN="${VLOGS_HOME}/bin/victoria-logs-prod"
 VLOGS_DATA="${VLOGS_HOME}/data"
 VLOGS_LOG_DIR="${VLOGS_HOME}/logs"

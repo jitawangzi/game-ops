@@ -354,6 +354,8 @@ def _parse_optional_str(
         text = raw.strip()
         return text or None
     if allow_int and isinstance(raw, int):
+        if raw < 0:
+            raise ValueError(f"非法参数 {key}: 必须为非负整数，收到 {raw}")
         return str(raw)
     raise ValueError(f"非法参数 {key}: 必须为字符串，收到 {type(raw).__name__}")
 

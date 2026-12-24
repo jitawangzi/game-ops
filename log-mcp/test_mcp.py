@@ -2240,7 +2240,7 @@ class LogMcpTest(unittest.TestCase):
 
         # 3. 通用非内置 Auth scheme 兜底（保留 Bearer/Basic 语义，不误吞错误文本与 kv 字段）
         self.assertEqual(mask_sensitive("Authorization: CustomScheme MY_SECRET_TOKEN"), "Authorization: ***")
-        self.assertEqual(mask_sensitive("Authorization: MAC abc123def456"), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: MAC abc123def456"), "Authorization: MAC ***")
         self.assertEqual(mask_sensitive("Authorization: HOBA a1b2c3d4e5f6=="), "Authorization: ***")
         self.assertEqual(mask_sensitive("Authorization: CustomScheme dXNlcjpwYXNz=="), "Authorization: ***")
         self.assertEqual(mask_sensitive("Authorization: CustomScheme dXNlcjpwYXNz= ok=1"), "Authorization: *** ok=1")
@@ -2290,6 +2290,97 @@ class LogMcpTest(unittest.TestCase):
             mask_sensitive("token[very_long_index_name_over_thirty_two_characters_1234567890]=SECRET"),
             "token[***]=***",
         )
+
+    def test_round32_nested_lists_mac_hawk_and_mcp_guards(self) -> None:
+        """回归测试：第32轮嵌套数组脱敏、MAC/Hawk 结构化 Authorization、二级字段脱敏、GET 长度上限、Proxy-Authorization 无空格与负整数 ID 校验。"""
+        # 1. 嵌套数组（含空格、转义、多行、尾逗号、混合标量、内含引号方括号、非敏感键保护）
+        self.assertEqual(mask_sensitive('{"tokens":[["secret1"],["secret2"]]}'), '{"tokens":[***]}')
+        self.assertEqual(mask_sensitive('{"tokens": [ [ "secret1" ], [ "secret2" ] ]}'), '{"tokens": [***]}')
+        self.assertEqual(mask_sensitive(r'{\"tokens\":[[\"secret1\"],[\"secret2\"]]}'), r'{\"tokens\":[***]}')
+        self.assertEqual(mask_sensitive('{"tokens":[["a", "b"], ["c", "d"]], "ok": 1}'), '{"tokens":[***], "ok": 1}')
+        self.assertEqual(mask_sensitive('{"tokens":[["a]b"], ["c"]]}'), '{"tokens":[***]}')
+        self.assertEqual(mask_sensitive(r'{\"tokens\":[[\"a]b\"], [\"c\"]]}'), r'{\"tokens\":[***]}')
+        self.assertEqual(mask_sensitive('{"tokens":[["secret1"], "scalarSecret2"]}'), '{"tokens":[***]}')
+        self.assertEqual(mask_sensitive('{"tokens":[\n  ["secret1"],\n  ["secret2"]\n], "ok": 1}'), '{"tokens":[***], "ok": 1}')
+        self.assertEqual(mask_sensitive('{"tokens":[["s1"],["s2"],], "ok": 1}'), '{"tokens":[***], "ok": 1}')
+        self.assertEqual(mask_sensitive('{"tokens":[[1,2],[3,4]]}'), '{"tokens":[***]}')
+        self.assertEqual(mask_sensitive('{"other":[["public1"],["public2"]]}'), '{"other":[["public1"],["public2"]]}')
+        self.assertEqual(mask_sensitive('{"tokens":["plain", ["nested_secret"]]}'), '{"tokens":[***]}')
+
+        # 2. 结构化 Authorization: MAC / Hawk（保留单段 MAC <token> 兜底语义）
+        self.assertEqual(
+            mask_sensitive('Authorization: MAC id="h480djs93hd8", ts="1336363200", nonce="dj83hs9s", mac="bYT5mE"'),
+            "Authorization: MAC ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: Hawk id="dh37fgj492je", ts="1353832234", nonce="j4h3g2", mac="aSe1g"'),
+            "Authorization: Hawk ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: MAC id="h480", nonce="dj83", mac="bYT5"; ok=1'),
+            "Authorization: MAC ***; ok=1",
+        )
+
+        # 3. _normalize_entry 脱敏 trace_id / err_class
+        from backends.victorialogs import _normalize_entry
+        norm = _normalize_entry({
+            "trace_id": "tr-token=TRACE_SECRET_1",
+            "err_class": "com.example.AuthError token=CLASS_SECRET_2",
+            "msg": "boom",
+        })
+        self.assertEqual(norm["trace_id"], "tr-token=***")
+        self.assertEqual(norm["err_class"], "com.example.AuthError token=***")
+
+        # 4. GET 查询参数最大长度保护
+        with self.assertRaises(ValueError):
+            self.backend.search_by_code_anchor(
+                logger_or_class=None,
+                keyword="a" * 1025,
+                start_time="2026-01-01T00:00:00Z",
+                end_time="2026-01-01T01:00:00Z",
+            )
+        with self.assertRaises(ValueError):
+            self.backend.get_trace_detail(trace_id="t" * 1025)
+
+        # 5. Proxy-Authorization:Bearer 无空格变体被拦截
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Proxy-Authorization:Bearer secret123")
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="proxy-authorization:Basic dXNlcjpwYXNz")
+
+        # 6. _parse_optional_str(..., allow_int=True) 拒绝负数 ID
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "get_player_timeline", {"player_id": -1})
+        with self.assertRaises(ValueError):
+            call_tool(self.backend, "search_by_code_anchor", {"keyword": "login", "server_id": -5})
+
+        # 7. R32 嵌套数组 ReDoS 线性缩放保护
+        t0 = time.monotonic()
+        mask_sensitive('{"tokens":[' + ('["a"],' * 1200))
+        mask_sensitive('{"tokens":[[' + ('a' * 8000))
+        mask_sensitive('{"tokens":[[' + ('\\"' * 4000))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
+
+        # 8. aggregate_errors 脱敏 sample_trace_id / err_class
+        with mock.patch.object(
+            self.backend,
+            "_query_ndjson",
+            return_value=[{
+                "service": "gameserver",
+                "level": "ERROR",
+                "logger": "cn.game.Pay",
+                "err_class": "Err token=ERR_SECRET",
+                "sample_trace_id": "tr-secret=TR_SECRET",
+                "sample_msg": "failed",
+                "cnt": "1",
+            }],
+        ):
+            agg = self.backend.aggregate_errors(
+                start_time="2026-01-01T00:00:00Z",
+                end_time="2026-01-01T01:00:00Z",
+            )
+        self.assertEqual(agg["groups"][0]["err_class"], "Err token=***")
+        self.assertEqual(agg["groups"][0]["sample_trace_id"], "tr-secret=***")
 
 
 if __name__ == "__main__":
