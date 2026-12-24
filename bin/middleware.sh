@@ -436,7 +436,18 @@ zkui_action() {
             fi
             log_info "停止 ZKUI (PID: ${pid})..."
             kill -TERM "$pid" 2>/dev/null || true
-            sleep 2
+            local wait_i=0
+            while [[ "$wait_i" -lt 10 ]]; do
+                if ! kill -0 "$pid" 2>/dev/null; then
+                    break
+                fi
+                sleep 1
+                wait_i=$((wait_i + 1))
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+                log_error "ZKUI (PID: ${pid}) 在 10s 内未退出，保留 PID 文件 ${pid_file}"
+                return 1
+            fi
             rm -f "$pid_file"
             log_info "ZKUI 已停止"
             ;;

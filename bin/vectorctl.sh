@@ -351,7 +351,7 @@ start_vector_with_existing_config() {
                 rm -f "$VEC_PID_FILE"
                 return 1
             fi
-            if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
+            if curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
                 log_info "Vector 启动完成且 API 就绪 (PID: ${pid})"
                 return 0
             fi
@@ -384,7 +384,7 @@ do_start() {
     fi
     if [[ "$pid_rc" -eq 0 && -n "$pid" ]]; then
         if [[ "$VEC_API_ENABLED" == "true" ]]; then
-            if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
+            if curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
                 log_warn "Vector 已在运行中且 API 健康 (PID: ${pid})"
                 return 0
             fi
@@ -582,13 +582,13 @@ curl_sink_health() {
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
         local esc_cred
         esc_cred="$(curl_config_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
-        printf 'user = "%s"\n' "$esc_cred" | curl -sf --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
+        printf 'user = "%s"\n' "$esc_cred" | curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
     elif [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
         local esc_token
         esc_token="$(curl_config_escape "${VICTORIALOGS_AUTH_TOKEN}")"
-        printf 'header = "Authorization: Bearer %s"\n' "$esc_token" | curl -sf --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
+        printf 'header = "Authorization: Bearer %s"\n' "$esc_token" | curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 -K - "${VLOGS_URL}/health" >/dev/null 2>&1
     else
-        curl -sf --connect-timeout 2 --max-time 5 "${VLOGS_URL}/health" >/dev/null 2>&1
+        curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 "${VLOGS_URL}/health" >/dev/null 2>&1
     fi
 }
 
@@ -598,7 +598,7 @@ do_health() {
         rc=1
     fi
     if [[ "$VEC_API_ENABLED" == "true" ]]; then
-        if curl -sf --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
+        if curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 "${VEC_API_HEALTH_URL}" >/dev/null 2>&1; then
             log_info "Vector API HEALTHY (${VEC_API_HEALTH_URL})"
         else
             log_error "Vector API UNHEALTHY (${VEC_API_HEALTH_URL})"

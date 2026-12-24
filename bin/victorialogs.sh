@@ -159,9 +159,9 @@ curl_health() {
     if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
         local esc_cred
         esc_cred="$(curl_config_escape "${VICTORIALOGS_AUTH_USER}:${VICTORIALOGS_AUTH_PASS}")"
-        printf 'user = "%s"\n' "$esc_cred" | curl -sf --connect-timeout 2 --max-time 5 -K - "$VLOGS_HEALTH_URL" >/dev/null 2>&1
+        printf 'user = "%s"\n' "$esc_cred" | curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 -K - "$VLOGS_HEALTH_URL" >/dev/null 2>&1
     else
-        curl -sf --connect-timeout 2 --max-time 5 "$VLOGS_HEALTH_URL" >/dev/null 2>&1
+        curl -sf --noproxy '*' --connect-timeout 2 --max-time 5 "$VLOGS_HEALTH_URL" >/dev/null 2>&1
     fi
 }
 

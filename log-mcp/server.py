@@ -624,7 +624,7 @@ def run_stdio_server(backend: LogBackend) -> None:
                 sys.stdout.flush()
                 continue
 
-            line = chunk.strip()
+            line = chunk.lstrip("\ufeff").strip()
             if not line:
                 continue
             try:

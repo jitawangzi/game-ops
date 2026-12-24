@@ -242,7 +242,7 @@ function Resolve-ActionTargetPreview {
         }
         { $_ -in @('vector-start', 'vector-stop', 'vector-restart') } {
             $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
-            $allowMulti = [string]::IsNullOrWhiteSpace($Role) -or ($Role -ieq 'all')
+            $allowMulti = $false
             return ,@(Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access 'rw' -Node $Node -AllowImplicitMulti:$allowMulti)
         }
         'rollback' {
@@ -495,7 +495,7 @@ switch ($Action) {
         $vecAction = $Action.Substring('vector-'.Length)
         $vecAccess = if ($vecAction -eq 'status') { 'ro' } else { 'rw' }
         $roles = Get-TargetRoleList -RequestedRole $Role -DefaultRoles @('loginserver', 'gameserver', 'crossserver')
-        $allowMulti = ($vecAction -eq 'status') -or [string]::IsNullOrWhiteSpace($Role) -or ($Role -ieq 'all')
+        $allowMulti = ($vecAction -eq 'status')
         $targets = Get-UniqueNodeProfiles -Profile $profile -Roles $roles -Access $vecAccess -Node $Node -AllowImplicitMulti:$allowMulti
         if ($targets.Count -eq 0) {
             throw "环境 [$Env] 未找到任何可操作 Vector 的目标节点"

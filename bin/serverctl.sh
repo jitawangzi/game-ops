@@ -408,7 +408,7 @@ do_health() {
         return 1
     fi
 
-    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" && "${SERVER_RUN_MODE}" != "PRODUCTION" ]]; then
+    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" && "${SERVER_RUN_MODE^^}" != "PRODUCTION" && "${IS_PRODUCTION:-0}" != "1" ]]; then
         if is_port_listening "$GM_HTTP_PORT"; then
             log_info "${PROCESS_NAME} GM 控制台端口 ${GM_HTTP_PORT} 正常监听"
         else

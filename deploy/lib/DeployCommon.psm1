@@ -879,7 +879,11 @@ function Build-GameArtifacts {
                 & $sevenZip a -tzip -mx=1 -x!log4j2.xml $t.Zip "$($t.Classes)\*" | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "7z 压缩失败: $($t.Zip)" }
             } else {
-                $items = Get-ChildItem -Path $t.Classes -Force | Where-Object { $_.Name -ne 'log4j2.xml' } | Select-Object -ExpandProperty FullName
+                $items = @(Get-ChildItem -Path $t.Classes -Force | Where-Object { $_.Name -ne 'log4j2.xml' } | Select-Object -ExpandProperty FullName)
+                if ($items.Count -eq 0) {
+                    Write-OpsLog -Level 'WARN' -Message "目录无可打包内容（排除 log4j2.xml 后为空），跳过: $($t.Classes)"
+                    continue
+                }
                 Compress-Archive -Path $items -DestinationPath $t.Zip -CompressionLevel Fastest -Force
             }
             $sizeMB = [math]::Round((Get-Item $t.Zip).Length / 1MB, 2)

@@ -2660,18 +2660,26 @@ class LogMcpTest(unittest.TestCase):
         b_sas = VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="SharedAccessSignature sr=foo&sig=abc&se=123")
         self.assertEqual(b_sas._headers()["Authorization"], "SharedAccessSignature sr=foo&sig=abc&se=123")
 
-        # 4. 跨仓 Java LogContext.java 规则 + VRL prefilter 同步门禁（宿主仓存在时强校验）
+        # 4. 跨仓 Vector + Java LogContext.java 规则、替换模板与 VRL prefilter 同步门禁
         import pathlib
         import re
         from backends import victorialogs as vl
-        repo_root = pathlib.Path(__file__).resolve().parents[2]
-        vec_path = repo_root / "ops" / "config" / "common" / "vector.yaml.tmpl"
-        java_path = repo_root / "util" / "src" / "main" / "java" / "cn" / "game" / "util" / "log" / "LogContext.java"
-        if vec_path.is_file():
-            vec_text = vec_path.read_text(encoding="utf-8")
-            for var in ("msg_str", "stack_str", "bi_msg"):
-                self.assertIn(f"if may_sens_{var}", vec_text)
-        if java_path.is_file():
+        ops_root = pathlib.Path(__file__).resolve().parents[1]
+        vec_path = ops_root / "config" / "common" / "vector.yaml.tmpl"
+        self.assertTrue(vec_path.is_file(), f"Missing vector.yaml.tmpl at {vec_path}")
+        vec_text = vec_path.read_text(encoding="utf-8")
+        for var in ("msg_str", "stack_str", "bi_msg"):
+            self.assertIn(f"if may_sens_{var}", vec_text)
+        for kw in ("eyJ", "-----begin", "bearer", "sess"):
+            self.assertIn(kw, vec_text)
+
+        parent_root = pathlib.Path(__file__).resolve().parents[2]
+        java_candidates = [
+            parent_root / "util" / "src" / "main" / "java" / "cn" / "game" / "util" / "log" / "LogContext.java",
+            parent_root / "server" / "util" / "src" / "main" / "java" / "cn" / "game" / "util" / "log" / "LogContext.java",
+        ]
+        java_path = next((c for c in java_candidates if c.is_file()), None)
+        if java_path is not None:
             java_text = java_path.read_text(encoding="utf-8")
             java_patterns = {}
             for m in re.finditer(
@@ -2685,18 +2693,76 @@ class LogMcpTest(unittest.TestCase):
                     lit,
                 )
             start_idx = java_text.find("SECRET_PEM_KEY_PATTERN.matcher")
-            if start_idx < 0:
-                for line in java_text.splitlines():
-                    if "SECRET_PEM_KEY_PATTERN" in line and "Pattern.compile" not in line:
-                        start_idx = java_text.find(line)
-                        break
+            block = java_text[start_idx:start_idx + 8000]
             ordered = [
-                n for n in re.findall(r"\b(SECRET_[A-Z0-9_]+_PATTERN)\b", java_text[start_idx:start_idx + 8000])
+                n for n in re.findall(r"\b(SECRET_[A-Z0-9_]+_PATTERN)\b", block)
                 if n in java_patterns
             ][:len(vl._SECRET_RULES)]
             self.assertEqual(len(ordered), len(vl._SECRET_RULES))
-            for idx, (entry, name) in enumerate(zip(vl._SECRET_RULES, ordered), 1):
-                self.assertEqual(entry[0].pattern, java_patterns[name], msg=f"Java mismatch at rule {idx} ({name})")
+            java_repls = re.findall(r'\.matcher\([^)]+\)\.replaceAll\("([^"]+)"\)', block)[:len(vl._SECRET_RULES)]
+            self.assertEqual(len(java_repls), len(vl._SECRET_RULES))
+
+            def _strip_java_possessive(rule_num: int, p: str) -> str:
+                if rule_num in (14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 31) and p.endswith(")++"):
+                    return p[:-3] + ")+"
+                if rule_num == 18:
+                    return (
+                        p.replace(r'(?:[^"\\\r\n]|\\[^\r\n])*+', r'(?:[^"\\\r\n]|\\[^\r\n])*')
+                        .replace(r"(?:[^'\\\r\n]|\\[^\r\n])*+", r"(?:[^'\\\r\n]|\\[^\r\n])*")
+                        .replace(r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*+', r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*')
+                    )
+                if rule_num in (5, 6, 7):
+                    return (
+                        p.replace(r"(?:[ \t\r\n]|\\[nrt])*+", r"(?:[ \t\r\n]|\\[nrt])*")
+                        .replace(r"(?:\\[nrt][ \t\r\n]*)*+", r"(?:\\[nrt][ \t\r\n]*)*")
+                        .replace(r"){0,64}+", r"){0,64}")
+                        .replace(r"){0,2048}+", r"){0,2048}")
+                    )
+                return p
+
+            for idx, (entry, name, j_repl) in enumerate(zip(vl._SECRET_RULES, ordered, java_repls), 1):
+                self.assertEqual(
+                    entry[0].pattern,
+                    _strip_java_possessive(idx, java_patterns[name]),
+                    msg=f"Java pattern mismatch at rule {idx} ({name})",
+                )
+                expected_j_repl = entry[1].replace("\\1", "$1").replace("\\2", "$2")
+                self.assertEqual(expected_j_repl, j_repl, msg=f"Java repl mismatch at rule {idx} ({name})")
+
+    def test_round37_redos_rule12_auth_cookie_jwt_and_bom(self) -> None:
+        """回归测试：第37轮 Rule#12 96字节ReDoS修复、裸Bearer:、字面量\\n停步、SAS分号/空格、JWT短签名、双Scheme与Cookie裸/转义引号项。"""
+        import time
+        t0 = time.monotonic()
+        mask_sensitive("token=[" + ", ".join(["A, B"] * 15) + "]")
+        mask_sensitive("tokens=[" + "A , " * 20 + "]")
+        self.assertLess((time.monotonic() - t0) * 1000.0, 200.0)
+
+        self.assertEqual(mask_sensitive("Bearer: abcdef1234567890"), "Bearer: ***")
+        self.assertEqual(mask_sensitive("Bearer user:SECRET123456"), "Bearer ***")
+        self.assertEqual(
+            mask_sensitive(r'{"msg":"Authorization: Bearer abc123456789\nHost: example.com"}'),
+            r'{"msg":"Authorization: Bearer ***\nHost: example.com"}',
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: SharedAccessSignature sr=foo;sig=SECRET;se=12345;skn=RootKey"),
+            "Authorization: SharedAccessSignature ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: SharedAccessSignature sr=foo sig=SECRET"),
+            "Authorization: SharedAccessSignature ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: AWS4-HMAC-SHA256 Credential=AKIA123 Signature=SECRET"),
+            "Authorization: AWS4-HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: WECHATPAY2-SHA256-RSA2048 mchid="1900"; ok=1'),
+            'Authorization: WECHATPAY2-SHA256-RSA2048 ***; ok=1',
+        )
+        self.assertEqual(mask_sensitive("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123456"), "***")
+        self.assertNotIn("SECRETTOK1", mask_sensitive("Authorization: Bearer Bearer SECRETTOK1"))
+        self.assertEqual(mask_sensitive('Cookie: sid=abc; "SECRETVAL123"'), "Cookie: ***")
+        self.assertEqual(mask_sensitive(r'Cookie: sid=abc; tok=\"SECRETVAL123\"'), "Cookie: ***")
 
 
 if __name__ == "__main__":

@@ -119,6 +119,8 @@ main() {
         exit "$rc"
     }
     trap '_cleanup_restore_staging' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     local prev_dir="${GAME_DIR}.pre_restore_${ts}_$$"
     local prev_seq=1
     while [[ -e "$prev_dir" ]]; do

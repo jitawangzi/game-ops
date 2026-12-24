@@ -99,7 +99,7 @@ require_running_pid() {
 guard_production() {
     local allow_prod="$1"
     local settings="${2:-profile}"
-    if [[ "${SERVER_RUN_MODE:-}" == "PRODUCTION" || "${OPS_ENV:-}" == "prod" ]]; then
+    if [[ "${SERVER_RUN_MODE^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV:-}" == "prod" ]]; then
         if [[ "$allow_prod" != "1" ]]; then
             die "安全拦截：禁止默认对生产环境 (${OPS_ENV}/${SERVER_RUN_MODE}) 执行性能采样；如确需线上低开销排查，请使用 --settings default --allow-prod"
         fi
@@ -859,6 +859,9 @@ do_jfr_stop() {
     ensure_java || return 1
     local pid
     pid="$(require_running_pid)"
+    if [[ -n "${LOCK_FILE:-}" ]] && declare -F acquire_service_lock >/dev/null 2>&1; then
+        acquire_service_lock "${LOCK_FILE}.profile" 15 || return 1
+    fi
 
     local out_dir="$explicit_out"
     local marker="$(resolve_profile_base_dir)/.${rec_name}.dir"
