@@ -522,7 +522,7 @@ switch ($Action) {
             $qVlogsSh = ConvertTo-BashSingleQuoted -Value "$nodeRemoteBin/victorialogs.sh"
             $qEnv = ConvertTo-BashSingleQuoted -Value $Env
             $qWarn = ConvertTo-BashSingleQuoted -Value "[WARN] 未找到 $nodeRemoteBin/victorialogs.sh，请先执行 sync-ops"
-            $cmd = "if [ -f $qVlogsSh ]; then bash $qVlogsSh status --env $qEnv; bash $qVlogsSh health --env $qEnv; else echo $qWarn; exit 1; fi"
+            $cmd = "if [ -f $qVlogsSh ]; then rc=0; bash $qVlogsSh status --env $qEnv || rc=`$?; bash $qVlogsSh health --env $qEnv || rc=`$?; exit `$rc; else echo $qWarn; exit 1; fi"
             Write-OpsLog -Level 'STEP' -Message "查询 [vlogs-status] -> $(Format-NodeBanner -NodeProfile $np) $vlogsUrl"
             Invoke-RemoteSsh -Profile $np -Command $cmd -DryRun:$DryRun -AllowFailure
         }

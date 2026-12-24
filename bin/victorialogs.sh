@@ -47,6 +47,9 @@ fi
 if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_USER//[[:space:]]/}" ]] || [[ -n "${VICTORIALOGS_AUTH_PASS:-}" && -z "${VICTORIALOGS_AUTH_PASS//[[:space:]]/}" ]]; then
     die "Basic Auth 配置非法：VICTORIALOGS_AUTH_USER / VICTORIALOGS_AUTH_PASS 不能为纯空白字符"
 fi
+if [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" && -z "${VICTORIALOGS_AUTH_TOKEN//[[:space:]]/}" ]]; then
+    die "Bearer Token 配置非法：VICTORIALOGS_AUTH_TOKEN 不能为纯空白字符"
+fi
 if [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" && -z "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_PASS:-}" ]]; then
     log_warn "检测到配置了 VICTORIALOGS_AUTH_TOKEN 但未配置 Basic Auth：VictoriaLogs 原生仅支持 Basic Auth，Bearer Token 须依赖前置 vmauth/Nginx 反代验签；如直连暴露请改配 VICTORIALOGS_AUTH_USER/PASS"
 fi
@@ -61,6 +64,11 @@ if [[ ! "$VLOGS_START_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_START_TIMEOUT_
     die "VICTORIALOGS_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VLOGS_START_TIMEOUT_SEC}"
 fi
 VLOGS_START_TIMEOUT_SEC="$((10#$VLOGS_START_TIMEOUT_SEC))"
+VLOGS_MAX_LINE_SIZE_BYTES="${VICTORIALOGS_MAX_LINE_SIZE_BYTES:-1048576}"
+if [[ ! "$VLOGS_MAX_LINE_SIZE_BYTES" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_MAX_LINE_SIZE_BYTES < 1024 )); then
+    die "VICTORIALOGS_MAX_LINE_SIZE_BYTES 必须为 >= 1024 的整数，当前值: ${VLOGS_MAX_LINE_SIZE_BYTES}"
+fi
+VLOGS_MAX_LINE_SIZE_BYTES="$((10#$VLOGS_MAX_LINE_SIZE_BYTES))"
 
 VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
 if [[ "$VLOGS_HOME" != /* ]]; then
@@ -243,6 +251,7 @@ do_start() {
         "-storageDataPath=${VLOGS_DATA}" \
         "-retentionPeriod=${VLOGS_RETENTION}" \
         "-httpListenAddr=${VLOGS_LISTEN}" \
+        "-insert.maxLineSizeBytes=${VLOGS_MAX_LINE_SIZE_BYTES}" \
         "${extra_args[@]}" \
         >> "$VLOGS_LOG_FILE" 2>&1 < /dev/null 9>&- &
     pid=$!

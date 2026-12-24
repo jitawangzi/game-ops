@@ -47,6 +47,9 @@ fi
 if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -z "${VICTORIALOGS_AUTH_USER//[[:space:]]/}" ]] || [[ -n "${VICTORIALOGS_AUTH_PASS:-}" && -z "${VICTORIALOGS_AUTH_PASS//[[:space:]]/}" ]]; then
     die "Basic Auth 配置非法：VICTORIALOGS_AUTH_USER / VICTORIALOGS_AUTH_PASS 不能为纯空白字符"
 fi
+if [[ -n "${VICTORIALOGS_AUTH_TOKEN:-}" && -z "${VICTORIALOGS_AUTH_TOKEN//[[:space:]]/}" ]]; then
+    die "Bearer Token 配置非法：VICTORIALOGS_AUTH_TOKEN 不能为纯空白字符"
+fi
 if [[ -n "${VICTORIALOGS_AUTH_USER:-}" && -n "${VICTORIALOGS_AUTH_PASS:-}" && -n "${VICTORIALOGS_AUTH_TOKEN:-}" ]]; then
     log_warn "同时配置了 Basic Auth 与 VICTORIALOGS_AUTH_TOKEN：Vector 将优先使用 Basic Auth，VICTORIALOGS_AUTH_TOKEN 不会生效"
 fi
@@ -71,7 +74,7 @@ assert_no_control_chars "VICTORIALOGS_URL" "$VLOGS_URL"
 while [[ "$VLOGS_URL" == */ ]]; do
     VLOGS_URL="${VLOGS_URL%/}"
 done
-if [[ ! "$VLOGS_URL" =~ ^https?://[^/?#[:space:]] || "$VLOGS_URL" == *'?'* || "$VLOGS_URL" == *'#'* || "$VLOGS_URL" == *[[:space:]]* || "$VLOGS_URL" == *'"'* || "$VLOGS_URL" == *'\'* || "$VLOGS_URL" =~ ^https?://[^/]*@ ]]; then
+if [[ ! "$VLOGS_URL" =~ ^https?://[^/?#:[:space:]] || "$VLOGS_URL" == *'?'* || "$VLOGS_URL" == *'#'* || "$VLOGS_URL" == *[[:space:]]* || "$VLOGS_URL" == *'"'* || "$VLOGS_URL" == *'\'* || "$VLOGS_URL" =~ ^https?://[^/]*@ ]]; then
     die "VICTORIALOGS_URL 格式非法（仅允许不含空白/引号/反斜杠/userinfo/query/fragment 的 http(s):// URL），当前值: ${VLOGS_URL}"
 fi
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
@@ -206,16 +209,16 @@ render_config() {
         [[ -n "$py_bin" ]] || die "未找到 python3（用于单遍无二次展开渲染 Vector 配置模板）"
         "$py_bin" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1 \
             || die "需要 Python 3（当前 ${py_bin} 版本过低）"
-        _VEC_R_DATA="$(yaml_escape "$VEC_DATA")" \
+        _VEC_R_DATA="$(vector_yaml_escape "$VEC_DATA")" \
         _VEC_R_API_ENABLED="$VEC_API_ENABLED" \
-        _VEC_R_API_ADDR="$(yaml_escape "$VEC_API_ADDRESS")" \
-        _VEC_R_GAME_GLOB="$(yaml_escape "$GAME_LOG_GLOB")" \
-        _VEC_R_GAME_ARCH_GLOB="$(yaml_escape "$GAME_ARCHIVE_LOG_GLOB")" \
+        _VEC_R_API_ADDR="$(vector_yaml_escape "$VEC_API_ADDRESS")" \
+        _VEC_R_GAME_GLOB="$(vector_yaml_escape "$GAME_LOG_GLOB")" \
+        _VEC_R_GAME_ARCH_GLOB="$(vector_yaml_escape "$GAME_ARCHIVE_LOG_GLOB")" \
         _VEC_R_IGNORE_OLDER="$APP_IGNORE_OLDER_SECS" \
-        _VEC_R_TZ_OFFSET="$(yaml_escape "$VEC_TZ_OFFSET")" \
-        _VEC_R_BI_GLOB="$(yaml_escape "$BI_LOG_GLOB")" \
-        _VEC_R_OPS_ENV="$(yaml_escape "$OPS_ENV")" \
-        _VEC_R_VLOGS_URL="$(yaml_escape "$VLOGS_URL")" \
+        _VEC_R_TZ_OFFSET="$(vector_yaml_escape "$VEC_TZ_OFFSET")" \
+        _VEC_R_BI_GLOB="$(vector_yaml_escape "$BI_LOG_GLOB")" \
+        _VEC_R_OPS_ENV="$(vector_yaml_escape "$OPS_ENV")" \
+        _VEC_R_VLOGS_URL="$(vector_yaml_escape "$VLOGS_URL")" \
         _VEC_R_BUF_TYPE="$VEC_BUFFER_TYPE" \
         _VEC_R_BUF_LIMIT="$VEC_BUFFER_LIMIT_LINE" \
         _VEC_R_BUF_FULL="$VEC_BUFFER_WHEN_FULL" \

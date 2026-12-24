@@ -2614,6 +2614,90 @@ class LogMcpTest(unittest.TestCase):
         b_aws = VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="AWS4-HMAC-SHA256-V2 Credential=AKIA123")
         self.assertEqual(b_aws._headers()["Authorization"], "AWS4-HMAC-SHA256-V2 Credential=AKIA123")
 
+    def test_round36_colon_bearer_multiline_escaped_sas_bot_and_java_parity(self) -> None:
+        """回归测试：第36轮含冒号裸Bearer、换行/编码/无引号/字面量\\n未闭合与转义数组、SharedAccessSignature、Bot与三端Java+prefilter一致性门禁。"""
+        # 1. 裸 Bearer 含冒号（key_id:secret）脱敏且不误伤常规冒号文案
+        self.assertEqual(mask_sensitive("Bearer user:SECRET123456"), "Bearer ***")
+        self.assertEqual(mask_sensitive("Bearer key_id:sec.ret_1234"), "Bearer ***")
+        self.assertEqual(mask_sensitive("Bearer error: invalid"), "Bearer error: invalid")
+        self.assertEqual(mask_sensitive("error: invalid"), "error: invalid")
+        self.assertEqual(mask_sensitive("failed: timeout"), "failed: timeout")
+
+        # 2. 未闭合多行 / 编码 / 无引号续行 / 转义字面量 \n 数组
+        self.assertEqual(mask_sensitive('{\n  "tokens": [\n  "SECRET1",\n  "SECRET2"'), '{\n  "tokens": [***')
+        self.assertEqual(mask_sensitive('{\n  "tokens": [\n  "SECRET1",\n  "SECRET2"\nnext=ok'), '{\n  "tokens": [***\nnext=ok')
+        self.assertEqual(mask_sensitive('tokens=%5B\n  "SECRET1"'), 'tokens=%5B***')
+        self.assertEqual(mask_sensitive('tokens=[a,\nSECRET2'), 'tokens=[***')
+        self.assertEqual(mask_sensitive('tokens=["s1",\nnext=ok'), 'tokens=[***\nnext=ok')
+        r_esc = mask_sensitive(r'{\"tokens\": [\n\"SECRET1\",\n\"SECRET2\"\n]}')
+        self.assertNotIn("SECRET1", r_esc)
+        self.assertNotIn("SECRET2", r_esc)
+        r_sq = mask_sensitive(r"{\'tokens\': [\n\'SECRET1\',\n\'SECRET2\'\n]}")
+        self.assertNotIn("SECRET1", r_sq)
+        self.assertNotIn("SECRET2", r_sq)
+        # 保留 R34 闭合多行转义数组语义
+        self.assertEqual(mask_sensitive('token=[\\"\n tok1\\", \\"tok2\\"]'), 'token=[\\"\n ***\\"]')
+
+        # 3. SharedAccessSignature & Bot 鉴权方案
+        self.assertEqual(
+            mask_sensitive("Authorization: SharedAccessSignature sr=foo&sig=SECRET_SAS&se=123"),
+            "Authorization: SharedAccessSignature ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: SharedAccessSignature sr=foo%26sig=SECRET_SAS%26se=123"),
+            "Authorization: SharedAccessSignature ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: WECHATPAY2-SHA256-RSA2048 mchid="1900"; ok=1'),
+            'Authorization: WECHATPAY2-SHA256-RSA2048 ***; ok=1',
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: Bot MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0"),
+            "Authorization: Bot ***",
+        )
+        b_bot = VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Bot MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0")
+        self.assertEqual(b_bot._headers()["Authorization"], "Bot MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0")
+        b_sas = VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="SharedAccessSignature sr=foo&sig=abc&se=123")
+        self.assertEqual(b_sas._headers()["Authorization"], "SharedAccessSignature sr=foo&sig=abc&se=123")
+
+        # 4. 跨仓 Java LogContext.java 规则 + VRL prefilter 同步门禁（宿主仓存在时强校验）
+        import pathlib
+        import re
+        from backends import victorialogs as vl
+        repo_root = pathlib.Path(__file__).resolve().parents[2]
+        vec_path = repo_root / "ops" / "config" / "common" / "vector.yaml.tmpl"
+        java_path = repo_root / "util" / "src" / "main" / "java" / "cn" / "game" / "util" / "log" / "LogContext.java"
+        if vec_path.is_file():
+            vec_text = vec_path.read_text(encoding="utf-8")
+            for var in ("msg_str", "stack_str", "bi_msg"):
+                self.assertIn(f"if may_sens_{var}", vec_text)
+        if java_path.is_file():
+            java_text = java_path.read_text(encoding="utf-8")
+            java_patterns = {}
+            for m in re.finditer(
+                r'private static final Pattern (SECRET_[A-Z0-9_]+)\s*=\s*Pattern\.compile\("((?:[^"\\]|\\.)*)"\);',
+                java_text,
+            ):
+                name, lit = m.group(1), m.group(2)
+                java_patterns[name] = re.sub(
+                    r"\\(.)",
+                    lambda x: {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"'}.get(x.group(1), "\\" + x.group(1)),
+                    lit,
+                )
+            start_idx = java_text.find("SECRET_PEM_KEY_PATTERN.matcher")
+            if start_idx < 0:
+                for line in java_text.splitlines():
+                    if "SECRET_PEM_KEY_PATTERN" in line and "Pattern.compile" not in line:
+                        start_idx = java_text.find(line)
+                        break
+            ordered = [
+                n for n in re.findall(r"\b(SECRET_[A-Z0-9_]+_PATTERN)\b", java_text[start_idx:start_idx + 8000])
+                if n in java_patterns
+            ][:len(vl._SECRET_RULES)]
+            self.assertEqual(len(ordered), len(vl._SECRET_RULES))
+            for idx, (entry, name) in enumerate(zip(vl._SECRET_RULES, ordered), 1):
+                self.assertEqual(entry[0].pattern, java_patterns[name], msg=f"Java mismatch at rule {idx} ({name})")
+
 
 if __name__ == "__main__":
     unittest.main()
