@@ -131,48 +131,174 @@ main() {
     trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"; exit 143' TERM
     _EXECUTE_SQL_TMP="$(mktemp /tmp/game_ops_sql.XXXXXX)"
 
-    local current_sql=""
+    local py_bin
+    py_bin="$(command -v python3 || command -v python || true)"
+    [[ -n "$py_bin" ]] || die "未找到 python3/python（用于安全解析 SQL 引号、注释与多行语句）"
+
+    local -a sql_stmts=()
+    if ! "$py_bin" - "$sql_file" "$_EXECUTE_SQL_TMP" <<'PY'
+import sys
+
+path, out_path = sys.argv[1], sys.argv[2]
+with open(path, "r", encoding="utf-8-sig") as f:
+    src = f.read()
+
+stmts = []
+buf = []
+n = len(src)
+i = 0
+state = "normal"  # normal, sq, dq, bt, line_comment, block_comment
+has_code = False
+
+while i < n:
+    ch = src[i]
+    nxt = src[i + 1] if i + 1 < n else ""
+    if state == "normal":
+        if ch == "'":
+            state = "sq"
+            has_code = True
+            buf.append(ch)
+            i += 1
+        elif ch == '"':
+            state = "dq"
+            has_code = True
+            buf.append(ch)
+            i += 1
+        elif ch == "`":
+            state = "bt"
+            has_code = True
+            buf.append(ch)
+            i += 1
+        elif ch == "#":
+            state = "line_comment"
+            if has_code:
+                buf.append(ch)
+            i += 1
+        elif ch == "-" and nxt == "-" and (i + 2 >= n or src[i + 2] in " \t\r\n\f\v"):
+            state = "line_comment"
+            if has_code:
+                buf.append("--")
+            i += 2
+        elif ch == "/" and nxt == "*":
+            state = "block_comment"
+            if i + 2 < n and src[i + 2] == "!":
+                has_code = True
+            if has_code:
+                buf.append("/*")
+            i += 2
+        elif ch == ";":
+            if has_code:
+                stmt = "".join(buf).strip()
+                if stmt:
+                    stmts.append(stmt)
+            buf = []
+            has_code = False
+            i += 1
+        else:
+            if not ch.isspace():
+                has_code = True
+                buf.append(ch)
+            elif has_code:
+                buf.append(ch)
+            i += 1
+    elif state == "sq":
+        buf.append(ch)
+        if ch == "\\" and i + 1 < n:
+            buf.append(nxt)
+            i += 2
+        elif ch == "'" and nxt == "'":
+            buf.append(nxt)
+            i += 2
+        elif ch == "'":
+            state = "normal"
+            i += 1
+        else:
+            i += 1
+    elif state == "dq":
+        buf.append(ch)
+        if ch == "\\" and i + 1 < n:
+            buf.append(nxt)
+            i += 2
+        elif ch == '"' and nxt == '"':
+            buf.append(nxt)
+            i += 2
+        elif ch == '"':
+            state = "normal"
+            i += 1
+        else:
+            i += 1
+    elif state == "bt":
+        buf.append(ch)
+        if ch == "`" and nxt == "`":
+            buf.append(nxt)
+            i += 2
+        elif ch == "`":
+            state = "normal"
+            i += 1
+        else:
+            i += 1
+    elif state == "line_comment":
+        if has_code:
+            buf.append(ch)
+        i += 1
+        if ch == "\n":
+            state = "normal"
+    elif state == "block_comment":
+        if ch == "*" and nxt == "/":
+            if has_code:
+                buf.append("*/")
+            i += 2
+            state = "normal"
+        else:
+            if has_code:
+                buf.append(ch)
+            i += 1
+
+if state in ("sq", "dq", "bt", "block_comment"):
+    sys.stderr.write(f"SQL 解析失败: 文件末尾存在未闭合的语法结构 ({state})\n")
+    sys.exit(2)
+
+if has_code:
+    tail = "".join(buf).strip()
+    if tail:
+        sys.stderr.write(f"SQL 解析失败: 文件末尾存在缺少分号 ';' 的未终止语句: {tail[:120]}\n")
+        sys.exit(2)
+
+with open(out_path, "wb") as out:
+    for s in stmts:
+        out.write(s.encode("utf-8") + b"\x00")
+PY
+    then
+        die "SQL 文件解析失败，已中止且未归档: ${sql_file}"
+    fi
+    mapfile -d '' -t sql_stmts < "$_EXECUTE_SQL_TMP"
+
     local executed_cnt=0
     local skipped_cnt=0
+    local current_sql
+    for current_sql in "${sql_stmts[@]}"; do
+        local formatted hash
+        # 保留单行 format_sql 口径以兼容既有 sql_updates.sql_hash 记录；展示与执行保留原始换行
+        formatted="$(format_sql "$current_sql")"
+        hash="$(printf '%s' "$formatted" | md5sum | awk '{print $1}')"
 
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        # 跳过空行与注释
-        [[ -z "${line//[[:space:]]/}" ]] && continue
-        [[ "$line" =~ ^[[:space:]]*-- ]] && continue
-        [[ "$line" =~ ^[[:space:]]*# ]] && continue
-
-        if [[ -z "$current_sql" ]]; then
-            current_sql="$line"
+        if sql_already_executed "$hash"; then
+            log_debug "已跳过 (hash=${hash}): ${formatted}"
+            skipped_cnt=$((skipped_cnt + 1))
+        elif [[ "$dry_run" == "1" ]]; then
+            log_info "[DRY-RUN 待执行]"$'\n'"${current_sql}"
+            executed_cnt=$((executed_cnt + 1))
         else
-            current_sql="${current_sql}"$'\n'"${line}"
-        fi
-
-        if [[ "$line" =~ \;[[:space:]]*$ ]]; then
-            local formatted hash
-            formatted="$(format_sql "$current_sql")"
-            hash="$(printf '%s' "$formatted" | md5sum | awk '{print $1}')"
-
-            if sql_already_executed "$hash"; then
-                log_debug "已跳过 (hash=${hash}): ${formatted}"
-                skipped_cnt=$((skipped_cnt + 1))
-            elif [[ "$dry_run" == "1" ]]; then
-                log_info "[DRY-RUN 待执行] ${formatted}"
+            printf '%s;\n' "$current_sql" > "$_EXECUTE_SQL_TMP"
+            if run_mysql < "$_EXECUTE_SQL_TMP"; then
+                record_sql "$hash" "$formatted"
+                log_info "执行成功 (hash=${hash}): ${formatted}"
                 executed_cnt=$((executed_cnt + 1))
             else
-                # 执行保留原始换行的 current_sql，避免行内 -- 注释被压平后吞掉后续 SET/WHERE 子句
-                printf '%s\n' "$current_sql" > "$_EXECUTE_SQL_TMP"
-                if run_mysql < "$_EXECUTE_SQL_TMP"; then
-                    record_sql "$hash" "$formatted"
-                    log_info "执行成功: ${formatted}"
-                    executed_cnt=$((executed_cnt + 1))
-                else
-                    die "SQL 执行失败，已中止: ${formatted}"
-                fi
+                die "SQL 执行失败，已中止:"$'\n'"${current_sql}"
             fi
-            current_sql=""
         fi
-    done < "$sql_file"
+    done
 
     if [[ "$dry_run" == "1" ]]; then
         log_info "DRY-RUN 完成: 待执行 ${executed_cnt} 条，已跳过 ${skipped_cnt} 条"

@@ -348,9 +348,18 @@ do_health() {
 }
 
 case "$ACTION" in
-    start)   do_start ;;
-    stop)    do_stop ;;
-    restart) do_stop && do_start ;;
+    start)
+        acquire_service_lock "${LOCK_DIR}/victorialogs.lock" 30 || exit 1
+        do_start
+        ;;
+    stop)
+        acquire_service_lock "${LOCK_DIR}/victorialogs.lock" 30 || exit 1
+        do_stop
+        ;;
+    restart)
+        acquire_service_lock "${LOCK_DIR}/victorialogs.lock" 30 || exit 1
+        do_stop && do_start
+        ;;
     status)  do_status ;;
     health)  do_health ;;
     logs)

@@ -1986,6 +1986,127 @@ class LogMcpTest(unittest.TestCase):
         mask_sensitive("token=%255B" + ("%20" * 2000))
         self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
 
+    def test_round28_redaction_and_backend_hardening(self) -> None:
+        """回归测试：第28轮编码前缀边界、单层转义与混合引号数组、Cookie首项双引号顺序、混合URL/JWE/alg:none、thread脱敏、timeout校验与Header空白拒绝。"""
+        from backends.victorialogs import _normalize_entry
+        from server import build_backend
+
+        # 1. JWT / 裸 Bearer / 裸 session: 兼容前置 URL 编码分隔符
+        self.assertEqual(
+            mask_sensitive("raw%20eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "raw%20***",
+        )
+        self.assertEqual(
+            mask_sensitive("param%3DeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "param%3D***",
+        )
+        self.assertEqual(
+            mask_sensitive("hdr%20Bearer%20abcdef1234567890"),
+            "hdr%20Bearer%20***",
+        )
+        self.assertEqual(
+            mask_sensitive("key%20session:abcdef1234567890"),
+            "key%20session:***",
+        )
+
+        # 2. 5 段 JWE 与 alg:none 无签名 JWT 脱敏
+        self.assertEqual(
+            mask_sensitive("eyJhbGciOiJub25lIn0.eyJzdWIiOiIxMjM0NTY3ODkwIn0."),
+            "***",
+        )
+        self.assertEqual(
+            mask_sensitive("eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..iv123456.cipher123456.tag123456"),
+            "***",
+        )
+        # 不误伤普通包名/版本
+        self.assertEqual(mask_sensitive("cn.game.util.log.LogContext"), "cn.game.util.log.LogContext")
+
+        # 3. 单层转义数组、混合引号数组、混合编码括号与 >33 元素数组
+        self.assertEqual(
+            mask_sensitive(r'{\"token\":[\"secret1\",\"secret2\"]},\"ok\":1'),
+            r'{\"token\":[\"***\"]},\"ok\":1',
+        )
+        self.assertEqual(
+            mask_sensitive(r"{\'password\': [\'s1\', \'s2\']}"),
+            r"{\'password\': [\'***\']}",
+        )
+        self.assertEqual(
+            mask_sensitive("token=[\"secret1\", 'secret2']"),
+            "token=[***]",
+        )
+        self.assertEqual(
+            mask_sensitive('token=%5B"secret1","secret2"]'),
+            'token=%5B"***"]',
+        )
+        self.assertEqual(
+            mask_sensitive('token=["secret1","secret2"%5D'),
+            'token=["***"%5D',
+        )
+        self.assertEqual(
+            mask_sensitive("token=[" + ",".join(f'"s{i}"' for i in range(40)) + "]"),
+            'token=["***"]',
+        )
+
+        # 4. Cookie 首项双引号后接 ; 完整脱敏，且 JSON 单字段 {"Cookie": "..."} 保持结构合法
+        self.assertEqual(
+            mask_sensitive('Cookie: "a=1"; sid=REAL_SECRET_999'),
+            "Cookie: ***",
+        )
+        self.assertEqual(
+            mask_sensitive('{"Cookie": "a=1; sid=REAL_SECRET_999", "ok": 1}'),
+            '{"Cookie": "***", "ok": 1}',
+        )
+
+        # 5. 单层编码 URL 密码含字面 @、双层编码 URL 混合 : 与 %3A
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fadmin%3Ap@ssw0rd@10.0.0.5:6379/0"),
+            "https%3A%2F%2Fadmin%3A***@10.0.0.5:6379/0",
+        )
+        self.assertEqual(
+            mask_sensitive("https%253A%252F%252Fadmin:superpass%2540db.internal"),
+            "https%253A%252F%252Fadmin:***%2540db.internal",
+        )
+
+        # 6. _normalize_entry 对 thread 字段同样执行脱敏
+        norm = _normalize_entry({"thread": "worker-token=THREAD_SECRET_1", "msg": "ok"})
+        self.assertEqual(norm["thread"], "worker-token=***")
+
+        # 7. VictoriaLogsBackend 直接构造校验 timeout_sec 范围与 Header 冒号前空白
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", timeout_sec=0)
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", timeout_sec=301)
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", timeout_sec=True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header="Authorization : Bearer secret123")
+
+        # 8. 同时配置 LOG_AUTH_HEADER 与 LOG_AUTH_USER/PASS 时向 stderr 告警
+        stderr_buf = io.StringIO()
+        with mock.patch.dict(
+            os.environ,
+            {
+                "LOG_BACKEND": "victorialogs",
+                "LOG_BACKEND_URL": "http://127.0.0.1:9428",
+                "LOG_AUTH_HEADER": "Authorization: Bearer tok123",
+                "LOG_AUTH_USER": "admin",
+                "LOG_AUTH_PASS": "pass123",
+            },
+            clear=False,
+        ), mock.patch.object(sys, "stderr", stderr_buf):
+            build_backend()
+        self.assertIn("WARNING", stderr_buf.getvalue())
+        self.assertIn("LOG_AUTH_HEADER", stderr_buf.getvalue())
+
+        # 9. R28 新增正则 ReDoS 线性耗时保护
+        t0 = time.monotonic()
+        mask_sensitive(r'{\"token\":[\"' + ("a" * 4000))
+        mask_sensitive(r"{\'password\':[\'" + ("a" * 4000))
+        mask_sensitive('Cookie: "' + ("a" * 4000))
+        mask_sensitive("https%3A%2F%2Fadmin%3A" + ("a" * 4000))
+        mask_sensitive("eyJ" + ("a" * 4000) + ".eyJ" + ("b" * 4000))
+        self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
+
 
 if __name__ == "__main__":
     unittest.main()

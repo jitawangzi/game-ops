@@ -496,7 +496,12 @@ do_restart() {
             log_warn "Vector 进程仍在后台运行 (PIDs: ${running_after_fail[*]})，已将旧配置备份保留至: ${saved_backup}"
         fi
     fi
-    trap - EXIT INT TERM
+    if [[ "${_GAME_OPS_LOCK_TRAP_INSTALLED:-0}" == "1" ]]; then
+        trap _cleanup_fallback_locks EXIT
+        trap - INT TERM
+    else
+        trap - EXIT INT TERM
+    fi
     return 1
 }
 
@@ -552,9 +557,18 @@ do_health() {
 }
 
 case "$ACTION" in
-    start)    do_start ;;
-    stop)     do_stop ;;
-    restart)  do_restart ;;
+    start)
+        acquire_service_lock "${LOCK_DIR}/vector.lock" 30 || exit 1
+        do_start
+        ;;
+    stop)
+        acquire_service_lock "${LOCK_DIR}/vector.lock" 30 || exit 1
+        do_stop
+        ;;
+    restart)
+        acquire_service_lock "${LOCK_DIR}/vector.lock" 30 || exit 1
+        do_restart
+        ;;
     status)   do_status ;;
     health)   do_health ;;
     validate) do_validate ;;

@@ -111,9 +111,15 @@ def build_backend() -> LogBackend:
     # 启动期预检 LOG_DEFAULT_TZ 合法性，避免配置错误延迟到查询阶段才暴露
     _parse_default_tz()
     auth_header = os.environ.get("LOG_AUTH_HEADER", "").strip() or None
-    if not auth_header:
-        auth_user = os.environ.get("LOG_AUTH_USER", "").strip()
-        auth_pass = os.environ.get("LOG_AUTH_PASS", "")
+    auth_user = os.environ.get("LOG_AUTH_USER", "").strip()
+    auth_pass = os.environ.get("LOG_AUTH_PASS", "")
+    if auth_header:
+        if auth_user or auth_pass.strip():
+            print(
+                "[log-mcp] WARNING: 同时配置了 LOG_AUTH_HEADER 与 LOG_AUTH_USER/LOG_AUTH_PASS，将优先使用 LOG_AUTH_HEADER，忽略 Basic Auth",
+                file=sys.stderr,
+            )
+    else:
         if bool(auth_user) != bool(auth_pass.strip()):
             raise ValueError("LOG_AUTH_USER 与 LOG_AUTH_PASS 必须同时配置（且密码不可为空白），禁止单边配置导致静默无鉴权")
         if auth_user and auth_pass:
