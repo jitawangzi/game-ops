@@ -435,13 +435,36 @@ do_stop() {
     return 1
 }
 
+_restore_vector_restart_traps() {
+    if [[ "${_GAME_OPS_LOCK_TRAP_INSTALLED:-0}" == "1" ]]; then
+        trap _cleanup_fallback_locks EXIT
+        trap - INT TERM
+    else
+        trap - EXIT INT TERM
+    fi
+}
+
+_cleanup_vector_restart() {
+    local rc=$?
+    [[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"
+    _VEC_RESTART_BACKUP_CFG=""
+    if [[ "${_GAME_OPS_LOCK_TRAP_INSTALLED:-0}" == "1" ]]; then
+        if [[ "$rc" -eq 0 ]]; then
+            _cleanup_fallback_locks || true
+        else
+            (exit "$rc") || _cleanup_fallback_locks || true
+        fi
+    fi
+    return "$rc"
+}
+
 do_restart() {
     do_validate || return 1
     local backup_cfg=""
     _VEC_RESTART_BACKUP_CFG=""
-    trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"' EXIT
-    trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"; exit 130' INT
-    trap '[[ -n "${_VEC_RESTART_BACKUP_CFG:-}" ]] && rm -f "$_VEC_RESTART_BACKUP_CFG"; exit 143' TERM
+    trap '_cleanup_vector_restart' EXIT
+    trap '_cleanup_vector_restart; exit 130' INT
+    trap '_cleanup_vector_restart; exit 143' TERM
 
     if [[ -f "$VEC_CFG" ]]; then
         mkdir -p "$VEC_CFG_DIR"
@@ -454,7 +477,7 @@ do_restart() {
         ); then
             rm -f "$backup_cfg"
             _VEC_RESTART_BACKUP_CFG=""
-            trap - EXIT INT TERM
+            _restore_vector_restart_traps
             log_error "备份原 Vector 配置失败: ${VEC_CFG}"
             return 1
         fi
@@ -463,14 +486,14 @@ do_restart() {
     if ! do_stop; then
         [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
         _VEC_RESTART_BACKUP_CFG=""
-        trap - EXIT INT TERM
+        _restore_vector_restart_traps
         return 1
     fi
 
     if do_start; then
         [[ -n "$backup_cfg" ]] && rm -f "$backup_cfg"
         _VEC_RESTART_BACKUP_CFG=""
-        trap - EXIT INT TERM
+        _restore_vector_restart_traps
         return 0
     fi
 
@@ -496,12 +519,7 @@ do_restart() {
             log_warn "Vector 进程仍在后台运行 (PIDs: ${running_after_fail[*]})，已将旧配置备份保留至: ${saved_backup}"
         fi
     fi
-    if [[ "${_GAME_OPS_LOCK_TRAP_INSTALLED:-0}" == "1" ]]; then
-        trap _cleanup_fallback_locks EXIT
-        trap - INT TERM
-    else
-        trap - EXIT INT TERM
-    fi
+    _restore_vector_restart_traps
     return 1
 }
 

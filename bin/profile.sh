@@ -687,8 +687,10 @@ do_capture() {
     local rec_name="ops_prof_$$"
     local jfr_file="${out_dir}/recording.jfr"
 
-    # 异常退出时清理 JFR 录制，避免残留后台录制拖慢 JVM
-    trap '"${JAVA_HOME}/bin/jcmd" "'"$pid"'" JFR.stop "name='"$rec_name"'" >/dev/null 2>&1 || true' EXIT INT TERM
+    # 异常退出时清理 JFR 录制，避免残留后台录制拖慢 JVM；INT/TERM 清理后立即退出，避免继续跑完后续采集
+    trap '"${JAVA_HOME}/bin/jcmd" "'"$pid"'" JFR.stop "name='"$rec_name"'" >/dev/null 2>&1 || true' EXIT
+    trap '"${JAVA_HOME}/bin/jcmd" "'"$pid"'" JFR.stop "name='"$rec_name"'" >/dev/null 2>&1 || true; exit 130' INT
+    trap '"${JAVA_HOME}/bin/jcmd" "'"$pid"'" JFR.stop "name='"$rec_name"'" >/dev/null 2>&1 || true; exit 143' TERM
 
     log_info "开始采样 ${PROCESS_NAME} (${APP_SERVER_ID}, PID=${pid}, duration=${duration}s) -> ${out_dir}"
 
@@ -961,6 +963,18 @@ main() {
     done
 
     [[ "$rec_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$rec_name" != *".."* ]] || die "非法 JFR 录制名称（须以字母/数字开头，仅允许字母/数字/._- 且禁止 ..）: ${rec_name}"
+    if [[ ! "$keep" =~ ^[0-9]+$ ]] || (( 10#$keep < 1 )); then
+        die "无效的保留份数 --keep / PROFILE_RETENTION_COUNT: ${keep}（必须是正整数）"
+    fi
+    keep="$((10#$keep))"
+    if [[ ! "$duration" =~ ^[0-9]+$ ]] || (( 10#$duration < 1 )); then
+        die "无效的采样时长 --duration: ${duration}（必须是正整数秒）"
+    fi
+    duration="$((10#$duration))"
+    if [[ ! "$top_n" =~ ^[0-9]+$ ]] || (( 10#$top_n < 1 )); then
+        die "无效的 --top 参数: ${top_n}（必须是正整数）"
+    fi
+    top_n="$((10#$top_n))"
 
     local service
     service="$(normalize_service_name "$raw_service")"

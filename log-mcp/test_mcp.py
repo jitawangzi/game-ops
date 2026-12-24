@@ -2107,6 +2107,71 @@ class LogMcpTest(unittest.TestCase):
         mask_sensitive("eyJ" + ("a" * 4000) + ".eyJ" + ("b" * 4000))
         self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
 
+    def test_round29_redaction_and_url_hardening(self) -> None:
+        """回归测试：第29轮 StructuredAuth 前移+OAuth、双编码URL混合结尾、混合转义与大数组、%2F边界、e30 JWT、\f/\x0b 空白、access_key、长 Bearer 与 URL 路径段。"""
+        # 1. 带引号 Authorization: Digest 与 OAuth 完整脱敏
+        self.assertEqual(
+            mask_sensitive(r'\"Authorization\": \"Digest username=\"Mufasa\", response=\"Sup3rS3cret1\"\"'),
+            r'\"Authorization\": \"Digest ***\"',
+        )
+        self.assertEqual(
+            mask_sensitive('"Authorization": "Digest username="Mufasa", response="Sup3rS3cret1""'),
+            '"Authorization": "Digest ***"',
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: OAuth oauth_consumer_key="abc", oauth_signature="Sup3rS3cret1"'),
+            "Authorization: OAuth ***",
+        )
+
+        # 2. 双重编码 URL userinfo 兼容明文 @ 与单编码 %40
+        self.assertEqual(
+            mask_sensitive("https%253a%252f%252fadmin%253aSup3rS3cret!%40example.com"),
+            "https%253a%252f%252fadmin%253a***%40example.com",
+        )
+        self.assertEqual(
+            mask_sensitive("https%253a%252f%252fadmin%253aSup3rS3cret!@example.com"),
+            "https%253a%252f%252fadmin%253a***@example.com",
+        )
+
+        # 3. 混合转义数组与 150 项数组完整脱敏
+        self.assertEqual(
+            mask_sensitive(r'token=[\"Sup3rS3cret1\", Sup3rS3cret2]'),
+            "token=[***]",
+        )
+        self.assertEqual(
+            mask_sensitive("token=[" + ",".join(f'"sec{i}"' for i in range(150)) + "]"),
+            'token=["***"]',
+        )
+
+        # 4. %2F/%252F 边界、e30 空 payload JWT、\f/\x0b 空白、access_key/access_key_id 与长编码 Bearer
+        self.assertEqual(
+            mask_sensitive("x%2FeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "x%2F***",
+        )
+        self.assertEqual(
+            mask_sensitive("path%2FBearer%20Sup3rS3cretToken123456"),
+            "path%2FBearer%20***",
+        )
+        self.assertEqual(
+            mask_sensitive("key%2Fsession:abcdef123456"),
+            "key%2Fsession:***",
+        )
+        self.assertEqual(
+            mask_sensitive("eyJhbGciOiJIUzI1NiJ9.e30.Et9HFtf9R3GEMA0IICOfFMVXY7kkTX1wr4qCyhIf58U"),
+            "***",
+        )
+        self.assertEqual(mask_sensitive("token:\x0cSup3rS3cret1"), "token:\x0c***")
+        self.assertEqual(mask_sensitive("token:\x0bSup3rS3cret1"), "token:\x0b***")
+        self.assertEqual(mask_sensitive("access_key=AKIAIOSFODNN7EXAMPLE"), "access_key=***")
+        self.assertEqual(mask_sensitive("access_key_id=AKIAIOSFODNN7EXAMPLE"), "access_key_id=***")
+        self.assertEqual(mask_sensitive("Bearer " + ("a%2Fb" * 50) + "Sup3rS3cret"), "Bearer ***")
+
+        # 5. URL 路径段校验保持 R17 防御口径（拒绝含 ".." 的编码段与穿越段）
+        with self.assertRaises(ValueError):
+            vl_mod._validate_and_split_url("http://127.0.0.1:9428/api/v1..2%20x")
+        with self.assertRaises(ValueError):
+            vl_mod._validate_and_split_url("http://127.0.0.1:9428/api/%2e%2e/secret")
+
 
 if __name__ == "__main__":
     unittest.main()

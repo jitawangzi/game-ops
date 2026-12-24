@@ -289,7 +289,7 @@ PY
             log_info "[DRY-RUN 待执行]"$'\n'"${current_sql}"
             executed_cnt=$((executed_cnt + 1))
         else
-            printf '%s;\n' "$current_sql" > "$_EXECUTE_SQL_TMP"
+            printf '%s\n;\n' "$current_sql" > "$_EXECUTE_SQL_TMP"
             if run_mysql < "$_EXECUTE_SQL_TMP"; then
                 record_sql "$hash" "$formatted"
                 log_info "执行成功 (hash=${hash}): ${formatted}"

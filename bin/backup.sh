@@ -54,6 +54,7 @@ main() {
 
     [[ -d "$GAME_DIR" ]] || die "服务目录不存在，无法备份: ${GAME_DIR}"
     ensure_dir "$BACKUP_DIR"
+    acquire_service_lock "${LOCK_DIR}/${SERVER_NAME}.backup.lock" 30 || exit 1
 
     local keep="${keep_count:-${BACKUP_RETENTION_COUNT:-10}}"
     if [[ ! "$keep" =~ ^[0-9]+$ ]] || (( 10#$keep < 1 )); then
