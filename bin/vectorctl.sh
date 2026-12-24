@@ -194,21 +194,48 @@ render_config() {
         umask 077
         tmp_stage="$(mktemp "${target_dir}/.vector.stage.XXXXXX")"
         tmp_out="$(mktemp "${target_dir}/.vector.render.XXXXXX")"
-        sed \
-            -e "s|__VECTOR_DATA_DIR__|$(sed_escape "$(yaml_escape "$VEC_DATA")")|g" \
-            -e "s|__VECTOR_API_ENABLED__|$(sed_escape "$VEC_API_ENABLED")|g" \
-            -e "s|__VECTOR_API_ADDRESS__|$(sed_escape "$(yaml_escape "$VEC_API_ADDRESS")")|g" \
-            -e "s|__GAME_LOG_GLOB__|$(sed_escape "$(yaml_escape "$GAME_LOG_GLOB")")|g" \
-            -e "s|__GAME_ARCHIVE_LOG_GLOB__|$(sed_escape "$(yaml_escape "$GAME_ARCHIVE_LOG_GLOB")")|g" \
-            -e "s|__VECTOR_APP_IGNORE_OLDER_SECS__|$(sed_escape "$APP_IGNORE_OLDER_SECS")|g" \
-            -e "s|__VECTOR_TIMEZONE_OFFSET__|$(sed_escape "$(yaml_escape "$VEC_TZ_OFFSET")")|g" \
-            -e "s|__BI_LOG_GLOB__|$(sed_escape "$(yaml_escape "$BI_LOG_GLOB")")|g" \
-            -e "s|__OPS_ENV__|$(sed_escape "$(yaml_escape "$OPS_ENV")")|g" \
-            -e "s|__VICTORIALOGS_URL__|$(sed_escape "$(yaml_escape "$VLOGS_URL")")|g" \
-            -e "s|__VECTOR_BUFFER_TYPE__|$(sed_escape "$VEC_BUFFER_TYPE")|g" \
-            -e "s|__VECTOR_BUFFER_LIMIT_LINE__|$(sed_escape "$VEC_BUFFER_LIMIT_LINE")|g" \
-            -e "s|__VECTOR_BUFFER_WHEN_FULL__|$(sed_escape "$VEC_BUFFER_WHEN_FULL")|g" \
-            "$VEC_TMPL" > "$tmp_stage"
+        local py_bin
+        py_bin="$(command -v python3 || command -v python || true)"
+        [[ -n "$py_bin" ]] || die "未找到 python3/python（用于单遍无二次展开渲染 Vector 配置模板）"
+        _VEC_R_DATA="$(yaml_escape "$VEC_DATA")" \
+        _VEC_R_API_ENABLED="$VEC_API_ENABLED" \
+        _VEC_R_API_ADDR="$(yaml_escape "$VEC_API_ADDRESS")" \
+        _VEC_R_GAME_GLOB="$(yaml_escape "$GAME_LOG_GLOB")" \
+        _VEC_R_GAME_ARCH_GLOB="$(yaml_escape "$GAME_ARCHIVE_LOG_GLOB")" \
+        _VEC_R_IGNORE_OLDER="$APP_IGNORE_OLDER_SECS" \
+        _VEC_R_TZ_OFFSET="$(yaml_escape "$VEC_TZ_OFFSET")" \
+        _VEC_R_BI_GLOB="$(yaml_escape "$BI_LOG_GLOB")" \
+        _VEC_R_OPS_ENV="$(yaml_escape "$OPS_ENV")" \
+        _VEC_R_VLOGS_URL="$(yaml_escape "$VLOGS_URL")" \
+        _VEC_R_BUF_TYPE="$VEC_BUFFER_TYPE" \
+        _VEC_R_BUF_LIMIT="$VEC_BUFFER_LIMIT_LINE" \
+        _VEC_R_BUF_FULL="$VEC_BUFFER_WHEN_FULL" \
+        "$py_bin" - "$VEC_TMPL" "$tmp_stage" <<'PY'
+import os, re, sys
+
+tmpl_path, out_path = sys.argv[1], sys.argv[2]
+mapping = {
+    "__VECTOR_DATA_DIR__": os.environ["_VEC_R_DATA"],
+    "__VECTOR_API_ENABLED__": os.environ["_VEC_R_API_ENABLED"],
+    "__VECTOR_API_ADDRESS__": os.environ["_VEC_R_API_ADDR"],
+    "__GAME_LOG_GLOB__": os.environ["_VEC_R_GAME_GLOB"],
+    "__GAME_ARCHIVE_LOG_GLOB__": os.environ["_VEC_R_GAME_ARCH_GLOB"],
+    "__VECTOR_APP_IGNORE_OLDER_SECS__": os.environ["_VEC_R_IGNORE_OLDER"],
+    "__VECTOR_TIMEZONE_OFFSET__": os.environ["_VEC_R_TZ_OFFSET"],
+    "__BI_LOG_GLOB__": os.environ["_VEC_R_BI_GLOB"],
+    "__OPS_ENV__": os.environ["_VEC_R_OPS_ENV"],
+    "__VICTORIALOGS_URL__": os.environ["_VEC_R_VLOGS_URL"],
+    "__VECTOR_BUFFER_TYPE__": os.environ["_VEC_R_BUF_TYPE"],
+    "__VECTOR_BUFFER_LIMIT_LINE__": os.environ["_VEC_R_BUF_LIMIT"],
+    "__VECTOR_BUFFER_WHEN_FULL__": os.environ["_VEC_R_BUF_FULL"],
+}
+pat = re.compile("|".join(re.escape(k) for k in mapping))
+with open(tmpl_path, "r", encoding="utf-8") as f:
+    content = f.read()
+rendered = pat.sub(lambda m: mapping[m.group(0)], content)
+with open(out_path, "w", encoding="utf-8", newline="\n") as f:
+    f.write(rendered)
+PY
 
         # 在占位符 __VECTOR_SINK_AUTH_BLOCK__ 处原位展开鉴权块，解除与模板末尾位置的隐式耦合
         : > "$tmp_out"
@@ -463,8 +490,8 @@ do_restart() {
     local backup_cfg=""
     _VEC_RESTART_BACKUP_CFG=""
     trap '_cleanup_vector_restart' EXIT
-    trap '_cleanup_vector_restart; exit 130' INT
-    trap '_cleanup_vector_restart; exit 143' TERM
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     if [[ -f "$VEC_CFG" ]]; then
         mkdir -p "$VEC_CFG_DIR"

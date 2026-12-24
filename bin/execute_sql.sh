@@ -137,11 +137,16 @@ main() {
 
     local -a sql_stmts=()
     if ! "$py_bin" - "$sql_file" "$_EXECUTE_SQL_TMP" <<'PY'
-import sys
+import re, sys
 
 path, out_path = sys.argv[1], sys.argv[2]
 with open(path, "r", encoding="utf-8-sig") as f:
     src = f.read()
+
+for line_no, raw_line in enumerate(src.splitlines(), 1):
+    if re.match(r"^\s*DELIMITER\b", raw_line, flags=re.IGNORECASE):
+        sys.stderr.write(f"SQL 解析失败: 第 {line_no} 行使用了 DELIMITER 指令（当前切分器不支持存储过程/触发器自定义分隔符），请改用 mysql 客户端直接执行\n")
+        sys.exit(2)
 
 stmts = []
 buf = []

@@ -2172,6 +2172,59 @@ class LogMcpTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             vl_mod._validate_and_split_url("http://127.0.0.1:9428/api/%2e%2e/secret")
 
+    def test_round30_redaction_prefilter_and_time_overflow(self) -> None:
+        """回归测试：第30轮空格下标、2/3层转义Auth与数组、515项数组、超长/短编码Bearer、边界符、混合键引号、OAuth分号、%3a%252f、复数键名、预过滤与时间溢出。"""
+        from server import _resolve_time_window
+
+        # 1. 空格下标
+        self.assertEqual(mask_sensitive("token[foo bar]=mysecret123"), "token[***]=***")
+
+        # 2. 2/3 层转义结构化 Authorization 与 JSON 数组
+        self.assertEqual(
+            mask_sensitive(r'authorization=\\"OAuth oauth_token=\\"dblTok\\"\\"'),
+            r'authorization=\\"OAuth ***\\"',
+        )
+        self.assertEqual(
+            mask_sensitive(r'authorization=\\\"OAuth oauth_token=\\\"triTok\\\"\\\"'),
+            r'authorization=\\\"OAuth ***\\\"',
+        )
+        self.assertEqual(mask_sensitive(r'token=[\\"tok1\\",\\"tok2\\"]'), r'token=[\\"***\\"]')
+        self.assertEqual(mask_sensitive(r'token=[\\\"tok1\\\",\\\"tok2\\\"]'), r'token=[\\\"***\\\"]')
+        self.assertEqual(mask_sensitive('token=[\\\\"\n tok1\\\\", \\\\"tok2\\\\"]'), 'token=[\\\\"\n ***\\\\"]')
+
+        # 3. 515 项数组与超长/短编码 Bearer
+        self.assertEqual(mask_sensitive("token=[" + ",".join(f'"t{i}"' for i in range(515)) + "]"), 'token=["***"]')
+        self.assertEqual(mask_sensitive("Bearer " + ("a%2B" * 600)), "Bearer ***")
+        self.assertEqual(mask_sensitive("Bearer%20ab%2Bcd%2Bef%2Bgh"), "Bearer%20***")
+        self.assertEqual(mask_sensitive("Bearer short"), "Bearer short")
+
+        # 4. %2B/%3F 边界、混合键引号、plain list 转义/嵌套括号、OAuth 分号、%3a%252f、复数键名
+        self.assertEqual(mask_sensitive("a%2BBearer%20abcdefghijklmno123"), "a%2BBearer%20***")
+        self.assertEqual(
+            mask_sensitive("t%3FeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "t%3F***",
+        )
+        self.assertEqual(mask_sensitive('%22token%22="mysecret123"'), '%22token%22="***"')
+        self.assertEqual(mask_sensitive(r"token=[tok1\]more, tok2]"), "token=[***]")
+        self.assertEqual(mask_sensitive("token=[sec[1], sec2]"), "token=[***]")
+        self.assertEqual(
+            mask_sensitive('Authorization: OAuth oauth_token="tokSemi"; oauth_signature="sigSemi"'),
+            "Authorization: OAuth ***",
+        )
+        self.assertEqual(mask_sensitive("http%3a%252f%252fuser%3apass@host"), "http%3a%252f%252fuser%3a***@host")
+        self.assertEqual(mask_sensitive('tokens=["tok1","tok2"]'), 'tokens=["***"]')
+        self.assertEqual(mask_sensitive('cookies="sid=abc123"'), 'cookies="***"')
+
+        # 5. Python 快速预过滤对 10KB 纯净日志保持亚毫秒级跳过
+        clean_10k = "INFO request completed userId=12345 latencyMs=42 path=/api/v1/items " * 150
+        t0 = time.monotonic()
+        self.assertEqual(mask_sensitive(clean_10k), clean_10k)
+        self.assertLess((time.monotonic() - t0) * 1000.0, 20.0)
+
+        # 6. 极端时间偏移 astimezone OverflowError 转为 ValueError
+        with self.assertRaises(ValueError):
+            _resolve_time_window({"start_time": "0001-01-01T00:00:00+08:00", "end_time": "0001-01-02T00:00:00Z"})
+
 
 if __name__ == "__main__":
     unittest.main()

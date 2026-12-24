@@ -312,15 +312,19 @@ _GAME_OPS_LOCK_TRAP_INSTALLED="0"
 
 _cleanup_fallback_locks() {
     local rc=$?
+    local -a dirs=("${_GAME_OPS_FALLBACK_LOCK_DIRS[@]}")
+    _GAME_OPS_FALLBACK_LOCK_DIRS=()
     local d
-    for d in "${_GAME_OPS_FALLBACK_LOCK_DIRS[@]}"; do
+    for d in "${dirs[@]}"; do
         [[ -n "$d" ]] && rmdir "$d" 2>/dev/null || true
     done
-    if [[ -n "$_GAME_OPS_PREV_EXIT_TRAP" ]]; then
+    local prev="${_GAME_OPS_PREV_EXIT_TRAP:-}"
+    _GAME_OPS_PREV_EXIT_TRAP=""
+    if [[ -n "$prev" ]]; then
         if [[ "$rc" -eq 0 ]]; then
-            eval "$_GAME_OPS_PREV_EXIT_TRAP" || true
+            eval "$prev" || true
         else
-            (exit "$rc") || eval "$_GAME_OPS_PREV_EXIT_TRAP" || true
+            (exit "$rc") || eval "$prev" || true
         fi
     fi
     return "$rc"

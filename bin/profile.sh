@@ -860,6 +860,7 @@ do_analyze() {
     local jfr_file="$1"
     local explicit_out="$2"
 
+    [[ -n "$jfr_file" ]] || die "analyze 缺少 JFR 文件路径参数"
     [[ -f "$jfr_file" ]] || die "JFR 文件不存在: ${jfr_file}"
     ensure_java || return 1
 
@@ -967,10 +968,13 @@ main() {
         die "无效的保留份数 --keep / PROFILE_RETENTION_COUNT: ${keep}（必须是正整数）"
     fi
     keep="$((10#$keep))"
-    if [[ ! "$duration" =~ ^[0-9]+$ ]] || (( 10#$duration < 1 )); then
-        die "无效的采样时长 --duration: ${duration}（必须是正整数秒）"
+    if [[ ! "$duration" =~ ^[0-9]+$ ]]; then
+        die "无效的采样时长 --duration: ${duration}（必须是非负整数秒）"
     fi
     duration="$((10#$duration))"
+    if [[ "$action" == "capture" && "$duration" -lt 1 ]]; then
+        die "无效的采样时长 --duration: ${duration}（capture 模式必须是正整数秒；持续录制请使用 jfr-start --duration 0）"
+    fi
     if [[ ! "$top_n" =~ ^[0-9]+$ ]] || (( 10#$top_n < 1 )); then
         die "无效的 --top 参数: ${top_n}（必须是正整数）"
     fi

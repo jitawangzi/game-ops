@@ -205,10 +205,12 @@ def _resolve_time_window(args: dict[str, Any], default_hours: int = 24) -> tuple
         raise ValueError(
             f"时间窗超过上限: 当前 {hours_str}，最大允许 {_MAX_WINDOW_HOURS}h（7天）"
         )
-    return (
-        start_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-        end_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-    )
+    try:
+        start_utc = start_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        end_utc = end_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    except OverflowError as exc:
+        raise ValueError(f"时间参数超出 UTC 可表示范围 (start={start!r}, end={end!r})") from exc
+    return start_utc, end_utc
 
 
 _TIME_PARAM_DESC_START = "开始时间（强烈建议带时区偏移如 2026-12-20T14:00:00+08:00 或 Z；缺省时区按 LOG_DEFAULT_TZ/默认 UTC 解析；默认近 24h）"
