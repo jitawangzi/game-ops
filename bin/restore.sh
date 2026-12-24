@@ -105,6 +105,14 @@ main() {
     ts="$(date '+%Y%m%d_%H%M%S')"
     local staging_dir
     staging_dir="$(mktemp -d "${GAME_DIR}.restore_staging_${ts}.XXXXXX")"
+    _RESTORE_STAGING_DIR="$staging_dir"
+    _RESTORE_KEEP_STAGING=0
+    _cleanup_restore_staging() {
+        if [[ "${_RESTORE_KEEP_STAGING:-0}" != "1" && -n "${_RESTORE_STAGING_DIR:-}" && -d "${_RESTORE_STAGING_DIR}" ]]; then
+            rm -rf "${_RESTORE_STAGING_DIR}"
+        fi
+    }
+    trap '_cleanup_restore_staging' EXIT
     local prev_dir="${GAME_DIR}.pre_restore_${ts}_$$"
     local prev_seq=1
     while [[ -e "$prev_dir" ]]; do
@@ -136,6 +144,7 @@ main() {
             log_error "移出原目录失败，正在还原 logs 目录..."
             if [[ "$moved_logs" == "1" && -d "${staging_dir}/logs" ]]; then
                 if ! mv "${staging_dir}/logs" "${GAME_DIR}/logs"; then
+                    _RESTORE_KEEP_STAGING=1
                     log_error "还原 logs 目录失败: ${staging_dir}/logs -> ${GAME_DIR}/logs（保留暂存目录供人工恢复）"
                     exit 1
                 fi

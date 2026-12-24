@@ -18,11 +18,11 @@ from typing import Any
 from .base import LogBackend
 
 _SECRET_KEY_NAMES = (
-    r"password|passwd|pwd|passphrase|jwt|tokens?|access[-_]?token|refresh[-_]?token|access[-_]?key(?:[-_]?id)?|secret|secret[-_]?access[-_]?key|"
+    r"passwords?|passwd|pwd|passphrase|jwt|tokens?|access[-_]?token|refresh[-_]?token|access[-_]?key(?:[-_]?id)?|secrets?|secret[-_]?access[-_]?key|"
     r"secret[-_]?key|app[-_]?secret|mch[-_]?key|partner[-_]?key|"
-    r"x[-_]?api[-_]?key|api[-_]?key|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|"
+    r"x[-_]?api[-_]?key|api[-_]?keys?|api[-_]?v3[-_]?key|private[-_]?key|encoding[-_]?aes[-_]?key|"
     r"aes[-_]?key|rsa[-_]?key|master[-_]?key|encryption[-_]?key|"
-    r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?id|"
+    r"pay[-_]?sig(?:n)?|session[-_]?key|passport[-_]?session[-_]?id|session[-_]?ids?|"
     r"js[-_]?code|jsapi[-_]?ticket|ticket|receipt(?:[-_]?data)?|credential|authorization|(?:set[-_]?)?cookies?"
 )
 _SECRET_KEY_INDEX = r'''(?:(?:\\?\[|%(?:25)?5[bB])(?:\\?["']|%(?:25)?2[27])?[A-Za-z0-9_. -]{0,64}(?:\\?["']|%(?:25)?2[27])?(?:\\?\]|%(?:25)?5[dD]))?'''
@@ -52,7 +52,7 @@ _SECRET_COOKIE_CONT = (
 )
 _SECRET_STRUCTURED_AUTH_VAL = r'''(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\{3}"[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\{3}"|\\\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\\\"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){1,64})'''
 _SECRET_STRUCTURED_AUTH_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
-_SECRET_STRUCTURED_AUTH_SEMI_KEY = r"(?:oauth_[A-Za-z0-9_.-]*|realm|nonce|mac|signature|ts|ext|app|dlg|id|hash|qop|nc|cnonce|response|uri|username|opaque|algorithm)"
+_SECRET_STRUCTURED_AUTH_SEMI_KEY = r"(?:oauth_[A-Za-z0-9_.-]*|realm|nonce|mac|signature|ts|ext|app|dlg|id|hash|qop|nc|cnonce|response|uri|username|opaque|algorithm|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred)[A-Za-z0-9_.-]*)"
 _SECRET_SINGLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_SINGLE_ENC_PASS_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_DOUBLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^356f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&]|%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^af \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
@@ -65,7 +65,7 @@ _SECRET_LIST_QUOTED_ITEM = rf'''(?:"{_SECRET_DQ_ITEM}"|'{_SECRET_SQ_ITEM}'|\\"{_
 _SECRET_PREFIX_BOUNDARY = r"(?:^|\\[nrt]|%(?:25)?(?:2[026789bBcCfF]|0[9adAD]|3[aAbBdDfF]|5[bBcC])|[^A-Za-z0-9_])"
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
-    r"(?is)(-----BEGIN [A-Z0-9 _-]{0,64}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,64}PRIVATE KEY(?: BLOCK)?-----|$)"
+    r"(?is)(-----BEGIN [A-Z0-9 _-]{0,64}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,64}PRIVATE KEY(?: BLOCK)?-----|\r?\n$|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
     r'''([a-zA-Z][a-zA-Z0-9+.-]{0,15}:(?:\\{0,7}/\\{0,7}/)[^/ \t\r\n\f\x0b:@"'\\]{0,256}:)[^/?# \t\r\n\f\x0b,"'\\]+(@)'''
@@ -97,8 +97,9 @@ _SECRET_NESTED_ELEM_OR_SCALAR = rf'''(?:{_SECRET_NESTED_L2_ELEM}|{_SECRET_NESTED
 _SECRET_NESTED_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[)[ \t\r\n]*(?:{_SECRET_NESTED_L2_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}}|{_SECRET_NESTED_SCALAR_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_SCALAR_ELEM}){{0,64}}[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_L2_ELEM}(?:[ \t\r\n]*,[ \t\r\n]*{_SECRET_NESTED_ELEM_OR_SCALAR}){{0,256}})[ \t\r\n]*(?:,[ \t\r\n]*)?(\\?\])'''
 )
+_SECRET_UNCLOSED_FLAT_OR_SCALAR = r'''(?:\\?\[[^\[\]\r\n]*\\?\]|[^\[\],\r\n]+)'''
 _SECRET_UNCLOSED_LIST_VALUE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%5[bB]))(?:(?:[^%\r\n\]]+(?:(?:%[^5\r\n\]]|%5[^dD\r\n\]])[^%\r\n\]]*){{0,64}}|(?:(?:%[^5\r\n\]]|%5[^dD\r\n\]])[^%\r\n\]]*){{1,64}})$|[ \t]*\\?\[[^\[\]\r\n]*\\?\](?:[ \t]*,[ \t]*\\?\[[^\[\]\r\n]*\\?\]){{0,64}}[ \t]*,[ \t]*\\?\[[^\[\]\r\n]*$)'''
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%5[bB]))(?:(?:[ \t]*(?:[^%\r\n\]\\"' \t]|"[^%\r\n\]"]|\\"[^%\r\n\]"]|'[^%\r\n\]']|\\'[^%\r\n\]']))(?:[^%\r\n\]]*(?:(?:%[^5\r\n\]]|%5[^dD\r\n\]])[^%\r\n\]]*){{0,64}})|[ \t]*{_SECRET_UNCLOSED_FLAT_OR_SCALAR}(?:[ \t]*,[ \t]*{_SECRET_UNCLOSED_FLAT_OR_SCALAR}){{0,64}}[ \t]*,[ \t]*(?:\\?\[){{1,3}}[^\[\]\r\n]*)(\r?\n|$)'''
 )
 _SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%255[bB])(?:[^&\r\n\f\x0b%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{0,64}}|(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{1,64}})(%255[dD])'''
@@ -158,8 +159,9 @@ _SECRET_SINGLE_ENC_SINGLE_QUOTED_KV_PATTERN = re.compile(
 _SECRET_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:%(?:25)?2[27])?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
 )
+_SECRET_GENERIC_AUTH_TAIL_PCT = r"(?:%(?:25)?(?:[013-9A-Fa-f][0-9A-Fa-f]|2[1-9A-Fa-f]))"
 _SECRET_GENERIC_AUTH_TAIL_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})\*\*\*(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))(?:(?:[A-Za-z]{{0,64}}[0-9._~+/-][A-Za-z0-9._~+/-]{{4,}}|[A-Za-z]{{5,}}[0-9._~+/-][A-Za-z0-9._~+/-]*)(?:={{1,2}})?|[A-Za-z]{{8,}}={{1,2}})([ \t\r\n,;"'\}}\)\]]|$)'''
+    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})\*\*\*(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))(?:(?:[A-Za-z]{{0,64}}[0-9._~+/-][A-Za-z0-9._~+/-]{{4,}}|[A-Za-z]{{5,}}[0-9._~+/-][A-Za-z0-9._~+/-]*)(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{0,32}}(?:={{1,2}})?|[A-Za-z0-9._~+/-]*(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{1,32}}(?:={{1,2}})?|[A-Za-z]{{8,}}={{1,2}})([ \t\r\n,;%"'\}}\)\]]|$)'''
 )
 _SECRET_BRACKET_PATTERN = re.compile(
     rf"(?i)((?:{_SECRET_KEY_NAMES})\[)(?:[^\]\\\r\n]|\\[^\r\n])+"
@@ -186,7 +188,7 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_NESTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_SINGLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
-    (_SECRET_UNCLOSED_LIST_VALUE_PATTERN, r"\1***", "${1}***"),
+    (_SECRET_UNCLOSED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_STRUCTURED_AUTH_PATTERN, r"\1***", "${1}***"),
     (_SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_TRIPLE_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
@@ -229,7 +231,7 @@ _FORBIDDEN_AUTH_HEADER_NAMES = frozenset(
 )
 
 _RE2_META_PATTERN = re.compile(r"([\\.+\*?()|\[\]{}^$])")
-_LOGSQL_CTRL_CHARS_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_LOGSQL_CTRL_CHARS_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029]")
 _MAX_STACK_CHARS = 1500
 _MAX_MSG_CHARS = 1000
 _MAX_SAMPLE_MSG_CHARS = 400
@@ -271,6 +273,8 @@ def _validate_and_split_url(base_url: str) -> str:
         raise ValueError(f"非法 LOG_BACKEND_URL 协议: {parsed.scheme!r}，仅允许 http / https")
     if not parsed.hostname:
         raise ValueError("非法 LOG_BACKEND_URL：缺少合法主机名")
+    if parsed.netloc.endswith(":"):
+        raise ValueError("非法 LOG_BACKEND_URL：URL 末尾不能包含空端口冒号 ':'")
     try:
         port = parsed.port
     except ValueError as exc:
@@ -461,6 +465,8 @@ class VictoriaLogsBackend(LogBackend):
             raise ValueError("非法 LOG_AUTH_HEADER：仅允许可见 ASCII 字符，禁止控制字符或非 ASCII 字符")
         self.auth_header = auth_header.strip() if auth_header else None
         if self.auth_header:
+            if self.auth_header.startswith(":"):
+                raise ValueError("非法 LOG_AUTH_HEADER：不能以冒号 ':' 开头（缺少 Header 名称或 Token）")
             # 拦截无凭据的空方案头（如 "Authorization: Bearer"、"Bearer"、"X-Api-Key:"）
             if (
                 re.match(rf"^(?i:Authorization)\s*:\s*(?:{_AUTH_HEADER_SCHEMES}\s*)?$", self.auth_header)
@@ -879,9 +885,17 @@ class VictoriaLogsBackend(LogBackend):
                 op = ":"
                 kw_expr = quote_logsql(kw_raw)
             if search_stack:
-                clauses.append(f"(_msg{op}{kw_expr} OR stack{op}{kw_expr} OR err_class{op}{kw_expr})")
+                or_clause = f"(_msg{op}{kw_expr} OR stack{op}{kw_expr} OR err_class{op}{kw_expr})"
+                if len(urllib.parse.quote(or_clause, safe="").encode("ascii")) > self._MAX_GET_URL_BYTES - 512:
+                    raise ValueError(
+                        "keyword 经转义与 3 字段 OR 展开后超出 GET URL 字节上限，请缩短关键词或设置 search_stack=False"
+                    )
+                clauses.append(or_clause)
             else:
-                clauses.append(f"_msg{op}{kw_expr}")
+                single_clause = f"_msg{op}{kw_expr}"
+                if len(urllib.parse.quote(single_clause, safe="").encode("ascii")) > self._MAX_GET_URL_BYTES - 512:
+                    raise ValueError("keyword 经转义后超出 GET URL 字节上限，请缩短关键词")
+                clauses.append(single_clause)
         query = f"{' AND '.join(clauses)} | sort by (_time) desc limit {safe_limit + 1}"
         raw_rows = self._query_ndjson(query, start_time=start_time, end_time=end_time, limit=safe_limit + 1)
         truncated = len(raw_rows) > safe_limit

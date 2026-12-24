@@ -79,7 +79,8 @@ record_sql() {
     local formatted_sql="$2"
     local escaped="${formatted_sql//\\/\\\\}"
     escaped="${escaped//\'/\'\'}"
-    run_mysql -e "INSERT INTO sql_updates (sql_hash, sql_content) VALUES ('${sql_hash}', '${escaped}');"
+    # 通过 stdin 传参，避免大迁移脚本触发 ARG_MAX (E2BIG)
+    printf "INSERT INTO sql_updates (sql_hash, sql_content) VALUES ('%s', '%s');\n" "$sql_hash" "$escaped" | run_mysql
 }
 
 main() {
@@ -145,11 +146,17 @@ path, out_path = sys.argv[1], sys.argv[2]
 with open(path, "r", encoding="utf-8-sig") as f:
     src = f.read()
 
+if "\x00" in src:
+    sys.stderr.write("SQL 解析失败: 文件包含非法 NUL 字节 (\\x00)\n")
+    sys.exit(2)
+
 stmts = []
 buf = []
 n = len(src)
 i = 0
 state = "normal"  # normal, sq, dq, bt, line_comment, block_comment
+comment_is_conditional = False
+comment_quote = ""
 has_code = False
 
 while i < n:
@@ -194,7 +201,9 @@ while i < n:
             i += 2
         elif ch == "/" and nxt == "*":
             state = "block_comment"
-            if i + 2 < n and src[i + 2] == "!":
+            comment_is_conditional = (i + 2 < n and src[i + 2] == "!")
+            comment_quote = ""
+            if comment_is_conditional:
                 has_code = True
             if has_code:
                 buf.append("/*")
@@ -257,11 +266,35 @@ while i < n:
         if ch == "\n":
             state = "normal"
     elif state == "block_comment":
+        if comment_is_conditional:
+            if comment_quote:
+                if has_code:
+                    buf.append(ch)
+                if ch == "\\" and comment_quote in ("'", '"') and i + 1 < n:
+                    buf.append(src[i + 1])
+                    i += 2
+                    continue
+                if ch == comment_quote:
+                    if nxt == comment_quote:
+                        buf.append(nxt)
+                        i += 2
+                        continue
+                    comment_quote = ""
+                i += 1
+                continue
+            if ch in ("'", '"', "`"):
+                comment_quote = ch
+                if has_code:
+                    buf.append(ch)
+                i += 1
+                continue
         if ch == "*" and nxt == "/":
             if has_code:
                 buf.append("*/")
             i += 2
             state = "normal"
+            comment_is_conditional = False
+            comment_quote = ""
         else:
             if has_code:
                 buf.append(ch)

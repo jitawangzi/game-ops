@@ -827,6 +827,10 @@ do_jfr_start() {
 
     local pid
     pid="$(require_running_pid)"
+    # 使用独立锁文件（不复用部署 $LOCK_FILE），防止并发 jfr-start 竞态误停对方录制
+    if [[ -n "${LOCK_FILE:-}" ]] && declare -F acquire_service_lock >/dev/null 2>&1; then
+        acquire_service_lock "${LOCK_FILE}.profile" 15 || return 1
+    fi
     if [[ "$force" != "1" ]]; then
         local check_out=""
         check_out="$("${JAVA_HOME}/bin/jcmd" "$pid" JFR.check 2>/dev/null || true)"

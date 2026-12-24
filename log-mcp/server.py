@@ -95,8 +95,8 @@ def _parse_default_tz(raw: str | None = None) -> timezone:
         raise ValueError(f"非法 LOG_DEFAULT_TZ={text!r}，允许格式为 UTC / Z / +08:00 / -05:00")
     sign, hours_s, mins_s = match.groups()
     hours, mins = int(hours_s), int(mins_s)
-    if hours > 23 or mins > 59:
-        raise ValueError(f"非法 LOG_DEFAULT_TZ={text!r}，偏移超出范围")
+    if hours > 14 or (hours == 14 and mins > 0) or mins > 59:
+        raise ValueError(f"非法 LOG_DEFAULT_TZ={text!r}，偏移超出范围 (±14:00)")
     delta = timedelta(hours=hours, minutes=mins)
     if sign == "-":
         delta = -delta

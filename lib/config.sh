@@ -121,7 +121,7 @@ load_ops_config() {
         PACKAGE_DIR="${PACKAGE_DIR:-${PACKAGE_BASE_DIR}/${SERVER_NAME}}"
         SQL_DIR="${SQL_DIR:-${GAME_DIR}/sql}"
         SERVICE_LOG_DIR="${SERVICE_LOG_DIR:-${GAME_DIR}/logs}"
-        PID_FILE="${PID_FILE:-${GAME_DIR}/${PROCESS_NAME}.pid}"
+        PID_FILE="${PID_FILE:-${GAME_DIR}/${PROCESS_NAME:-${SERVER_NAME}}.pid}"
         STDOUT_LOG="${STDOUT_LOG:-${SERVICE_LOG_DIR}/${SERVER_STDOUT_LOG:-out.log}}"
         LOCK_FILE="${LOCK_FILE:-${LOCK_DIR}/${SERVER_NAME}.lock}"
     fi

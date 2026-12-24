@@ -2465,6 +2465,94 @@ class LogMcpTest(unittest.TestCase):
         mask_sensitive('tokens=[["a"],' * 500)
         self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
 
+    def test_round34_multiline_unclosed_auth_plural_and_guards(self) -> None:
+        """回归测试：第34轮多行/嵌套未闭合列表、自定义方案URL编码尾值、Auth分号敏感词根、复数键名、PEM换行一致与MCP/URL/TZ/LogsQL边界。"""
+        # 1. 多行未闭合列表（保留换行符且不破坏闭合多行转义数组）
+        self.assertEqual(
+            mask_sensitive('tokens=["sec1", "sec2"\nnext_line=ok'),
+            "tokens=[***\nnext_line=ok",
+        )
+        self.assertEqual(
+            mask_sensitive('tokens=["sec1", "sec2"\r\nnext_line=ok'),
+            "tokens=[***\r\nnext_line=ok",
+        )
+        self.assertEqual(
+            mask_sensitive('tokens=[["sec1"], [["sec2"'),
+            "tokens=[***",
+        )
+        self.assertEqual(
+            mask_sensitive("tokens=[sec1, [sec2], [sec3"),
+            "tokens=[***",
+        )
+        self.assertEqual(
+            mask_sensitive('token=[\\"\n tok1\\", \\"tok2\\"]'),
+            'token=[\\"\n ***\\"]',
+        )
+
+        # 2. 自定义 Authorization 方案 URL 编码尾值（不吞 %20）
+        self.assertEqual(
+            mask_sensitive("Authorization: CustomScheme sec%2Bret%3D1234"),
+            "Authorization: ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization%3A%20CustomScheme%20sec%2Bret%3D1234%20ok=1"),
+            "Authorization%3A%20***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: CustomScheme sec%2Bret%3D1234 ok=1"),
+            "Authorization: *** ok=1",
+        )
+
+        # 3. Auth 分号敏感词根（保留 ; ok=1 / ; user=alice / ; req_id=42）
+        self.assertEqual(
+            mask_sensitive('Authorization: OAuth oauth_token="sec123"; custom_tok="leaked_secret"'),
+            "Authorization: OAuth ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: OAuth oauth_token="sec123"; auth_sig="leaked2"; ok=1; user=alice; req_id=42'),
+            "Authorization: OAuth ***; ok=1; user=alice; req_id=42",
+        )
+
+        # 4. 复数键名
+        self.assertEqual(mask_sensitive('secrets=["s1","s2"]'), 'secrets=["***"]')
+        self.assertEqual(mask_sensitive('passwords=["p1","p2"]'), 'passwords=["***"]')
+        self.assertEqual(mask_sensitive('api_keys=["k1","k2"]'), 'api_keys=["***"]')
+        self.assertEqual(mask_sensitive('session_ids=["id1","id2"]'), 'session_ids=["***"]')
+
+        # 5. 未闭合 PEM 末尾含换行保持三端一致
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADAN\n"),
+            "-----BEGIN PRIVATE KEY-----***\n",
+        )
+
+        # 6. _validate_and_split_url 拒绝空冒号，__init__ 拒绝冒号开头 auth_header
+        for bad_url in ("http://127.0.0.1:", "http://[::1]:"):
+            with self.assertRaises(ValueError):
+                VictoriaLogsBackend(bad_url)
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", auth_header=": secret")
+
+        # 7. quote_logsql 清理 \x85 / \u2028 / \u2029
+        self.assertEqual(quote_logsql("a\u2028b\u2029c\x85d"), '"a b c d"')
+
+        # 8. _parse_default_tz 收紧到 ±14:00
+        from server import _parse_default_tz
+        self.assertEqual(_parse_default_tz("+14:00").utcoffset(None).total_seconds(), 14 * 3600)
+        for bad_tz in ("+14:01", "+15:00", "-23:59"):
+            with self.assertRaises(ValueError):
+                _parse_default_tz(bad_tz)
+
+        # 9. search_by_code_anchor 3 字段 OR 预检（300 中文 / 300 反斜杠）
+        with self.assertRaises(ValueError) as ctx:
+            self.backend.search_by_code_anchor(
+                logger_or_class=None,
+                keyword="中" * 300,
+                start_time="2026-01-01T00:00:00Z",
+                end_time="2026-01-01T01:00:00Z",
+                search_stack=True,
+            )
+        self.assertIn("search_stack=False", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
