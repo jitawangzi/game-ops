@@ -889,7 +889,7 @@ do_jfr_stop() {
     local marker="$(resolve_profile_base_dir)/.${rec_name}.dir"
     if [[ -z "$out_dir" && -f "$marker" ]]; then
         out_dir="$(head -n 1 "$marker" | tr -d '\r')"
-        if [[ "$out_dir" != /* || "$out_dir" == *"/.."* || "$out_dir" == *"../"* ]]; then
+        if [[ "$out_dir" != /* || "$out_dir" == *"/../"* || "$out_dir" == *"/.." ]]; then
             die "JFR 标记文件 ${marker} 包含非法输出路径: ${out_dir}"
         fi
     fi

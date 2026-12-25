@@ -82,7 +82,7 @@ if [[ ! "$VLOGS_PORT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_PORT < 1 || 10#$VLOGS_PORT 
 fi
 VLOGS_PORT="$((10#$VLOGS_PORT))"
 if [[ -z "${VICTORIALOGS_LISTEN:-}" ]]; then
-    if [[ "${IS_PRODUCTION:-0}" == "1" ]]; then
+    if is_production_env; then
         VLOGS_LISTEN="127.0.0.1:${VLOGS_PORT}"
     else
         VLOGS_LISTEN=":${VLOGS_PORT}"

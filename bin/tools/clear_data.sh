@@ -120,7 +120,7 @@ main() {
             local -a _nodes=()
             local -a _hosts=()
             local -a _ports=()
-            IFS=' ' read -r -a _nodes <<< "${REDIS_CLUSTER_NODES}"
+            IFS=$' \t\r\n,' read -r -d '' -a _nodes <<< "${REDIS_CLUSTER_NODES}" || true
             local _ep _rhost _rport
             for _ep in "${_nodes[@]}"; do
                 [[ -n "$_ep" ]] || continue
@@ -129,6 +129,7 @@ main() {
                 _hosts+=("$_rhost")
                 _ports+=("$_rport")
             done
+            (( ${#_hosts[@]} > 0 )) || die "REDIS_CLUSTER_NODES 未解析到任何有效节点地址"
             local _idx _role
             for _idx in "${!_hosts[@]}"; do
                 _rhost="${_hosts[$_idx]}"

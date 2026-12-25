@@ -99,10 +99,8 @@ build_java_cmd() {
         JAVA_CMD_ARR+=("$opt")
     done
 
-    local _sc_run_mode="${SERVER_RUN_MODE:-}"
-    local _sc_ops_env="${OPS_ENV:-}"
     local _sc_is_prod=0
-    if [[ "${_sc_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${_sc_ops_env,,}" == prod* ]]; then
+    if is_production_env; then
         _sc_is_prod=1
     fi
 
@@ -426,9 +424,7 @@ do_health() {
         return 1
     fi
 
-    local _gm_run_mode="${SERVER_RUN_MODE:-}"
-    local _gm_ops_env="${OPS_ENV:-}"
-    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" && "${_gm_run_mode^^}" != "PRODUCTION" && "${IS_PRODUCTION:-0}" != "1" && "${_gm_ops_env,,}" != prod* ]]; then
+    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" ]] && ! is_production_env; then
         if is_port_listening "$GM_HTTP_PORT"; then
             log_info "${PROCESS_NAME} GM 控制台端口 ${GM_HTTP_PORT} 正常监听"
         else

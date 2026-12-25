@@ -79,7 +79,7 @@ function Get-DeployProfile {
         $cfg['EnvName'] = $EnvName
     }
     if (-not $cfg.ContainsKey('IsProduction')) {
-        $cfg['IsProduction'] = ($cfg['EnvName'] -match '(?i)^prod($|[-_])')
+        $cfg['IsProduction'] = ($cfg['EnvName'].Trim() -match '(?i)^prod')
     }
 
     # 自动推导游戏源码仓库路径（优先配置 -> 上级目录 pom.xml（嵌套在 server/ops 时）-> 环境变量 workspace）

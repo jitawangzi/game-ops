@@ -227,9 +227,16 @@ is_pid_matching() {
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
 
-    if [[ ( -n "$pattern" || -n "$app_arg" ) && -r "/proc/${pid}/cmdline" ]]; then
-        local cmdline
-        cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+    if [[ -n "$pattern" || -n "$app_arg" ]]; then
+        local cmdline=""
+        if [[ -r "/proc/${pid}/cmdline" ]]; then
+            cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+        elif command -v ps >/dev/null 2>&1; then
+            cmdline="$(ps -ww -p "$pid" -o args= 2>/dev/null || true)"
+        fi
+        if [[ -z "$cmdline" ]]; then
+            return 1
+        fi
         if [[ -n "$pattern" && "$cmdline" != *"${pattern}"* ]]; then
             return 1
         fi

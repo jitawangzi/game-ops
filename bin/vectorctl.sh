@@ -89,7 +89,7 @@ if [[ ! "$VEC_TZ_OFFSET" =~ ^[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00)$ ]]; then
     die "VECTOR_TIMEZONE_OFFSET 格式非法（期望如 +08:00 / -05:00 / +14:00），当前值: ${VEC_TZ_OFFSET}"
 fi
 BI_LOG_GLOB="${VECTOR_BI_LOG_GLOB:-${APP_BASE_DIR}/*/logs/cylog/*/*.log.*}"
-VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( [[ "${IS_PRODUCTION:-0}" == "1" ]] && echo disk || echo memory )}"
+VEC_BUFFER_TYPE="${VECTOR_BUFFER_TYPE:-$( is_production_env && echo disk || echo memory )}"
 VEC_BUFFER_TYPE="${VEC_BUFFER_TYPE,,}"
 if [[ "$VEC_BUFFER_TYPE" != "disk" && "$VEC_BUFFER_TYPE" != "memory" ]]; then
     die "VECTOR_BUFFER_TYPE 仅允许 disk 或 memory，当前值: ${VEC_BUFFER_TYPE}"

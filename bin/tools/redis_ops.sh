@@ -44,8 +44,11 @@ redis_exec() {
 get_target_endpoints() {
     if [[ "${REDIS_MODE:-single}" == "cluster" && -n "${REDIS_CLUSTER_NODES:-}" ]]; then
         local -a nodes=()
-        IFS=' ' read -r -a nodes <<< "${REDIS_CLUSTER_NODES}"
-        printf '%s\n' "${nodes[@]}"
+        IFS=$' \t\r\n,' read -r -d '' -a nodes <<< "${REDIS_CLUSTER_NODES}" || true
+        local _ep
+        for _ep in "${nodes[@]}"; do
+            [[ -n "$_ep" ]] && printf '%s\n' "$_ep"
+        done
     else
         printf '%s:%s\n' "${REDIS_HOST}" "${REDIS_PORT}"
     fi
@@ -98,9 +101,16 @@ main() {
                 ;;
             cleanup-idle)
                 local addr idle
-                redis_exec "$host" "$port" CLIENT LIST | while IFS= read -r line; do
-                    idle="$(printf '%s' "$line" | grep -oE 'idle=[0-9]+' | cut -d= -f2 || echo 0)"
-                    addr="$(printf '%s' "$line" | grep -oE 'addr=[^ ]+' | cut -d= -f2 || true)"
+                redis_exec "$host" "$port" CLIENT LIST | awk '
+                    {
+                        addr=""; idle="";
+                        for (i = 1; i <= NF; i++) {
+                            if ($i ~ /^addr=/) addr = substr($i, 6);
+                            else if ($i ~ /^idle=[0-9]+$/) idle = substr($i, 6);
+                        }
+                        if (addr != "" && idle != "") print addr "\t" idle;
+                    }
+                ' | while IFS=$'\t' read -r addr idle; do
                     if [[ -n "$addr" ]] && (( 10#${idle:-0} >= idle_sec )); then
                         log_warn "Killing idle client ${addr} (idle=${idle}s)"
                         redis_exec "$host" "$port" CLIENT KILL "$addr" >/dev/null || true

@@ -36,21 +36,21 @@ _SECRET_AUTH_SCHEME = (
 # 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
 # 普通引号值有意在 \r\n 处终止，防止未闭合引号误吞后续多行堆栈（多行私钥由 _SECRET_PEM_KEY_PATTERN 专责兜底）；
 # 无引号值在 %26 处截断以兼容嵌套二次编码 query 参数分隔，同时在 %22/%27/%2522/%2527 处截断保留编码闭合引号，仅首字符排除 [ 以保留未闭合数组结构而不截断正文内 [。
-_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\[\}\)\]%][^& \t\r\n\f\x0b,;"'\\\}\)\]%]*(?:(?:\\[^nrt"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^dD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^dD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,128}|(?:\\[^nrt"'\\\[ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^bBdD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^bBdD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*(?:(?:\\[^nrt"'\\ \t\r\n\f\x0b&,;\}\)\]]|%[^25 \t\r\n\f\x0b&]|%2[^2567 \t\r\n\f\x0b&]|%5[^dD \t\r\n\f\x0b&]|%25[^25 \t\r\n\f\x0b&]|%252[^267 \t\r\n\f\x0b&]|%255[^dD \t\r\n\f\x0b&])[^& \t\r\n\f\x0b,;"'\\\}\)\]%]*){0,127})'''
+_SECRET_UNQUOTED_VAL = r'''(?:[^& \t\r\n\f\x0b,;"'\\\[\{\}\)\]%|][^& \t\r\n\f\x0b,;"'\\\}\)\]%|]*(?:(?:\\[^nrt"'\\ \t\r\n\f\x0b&,;\}\)\]\|]|%[^25 \t\r\n\f\x0b&|]|%2[^2567 \t\r\n\f\x0b&|]|%5[^dD \t\r\n\f\x0b&|]|%25[^25 \t\r\n\f\x0b&|]|%252[^267 \t\r\n\f\x0b&|]|%255[^dD \t\r\n\f\x0b&|])[^& \t\r\n\f\x0b,;"'\\\}\)\]%|]*){0,128}|(?:\\[^nrt"'\\\[\{ \t\r\n\f\x0b&,;\}\)\]\|]|%[^25 \t\r\n\f\x0b&|]|%2[^2567 \t\r\n\f\x0b&|]|%5[^bBdD \t\r\n\f\x0b&|]|%25[^25 \t\r\n\f\x0b&|]|%252[^267 \t\r\n\f\x0b&|]|%255[^bBdD \t\r\n\f\x0b&|])[^& \t\r\n\f\x0b,;"'\\\}\)\]%|]*(?:(?:\\[^nrt"'\\ \t\r\n\f\x0b&,;\}\)\]\|]|%[^25 \t\r\n\f\x0b&|]|%2[^2567 \t\r\n\f\x0b&|]|%5[^dD \t\r\n\f\x0b&|]|%25[^25 \t\r\n\f\x0b&|]|%252[^267 \t\r\n\f\x0b&|]|%255[^dD \t\r\n\f\x0b&|])[^& \t\r\n\f\x0b,;"'\\\}\)\]%|]*){0,127})'''
 _SECRET_ENC_DQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%5[cC]%2[25cC]|%[^25\r\n\f\x0b&]|%2[^26\r\n\f\x0b&]|%5[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%5[cC]%2[25cC]|%[^25\r\n\f\x0b&]|%2[^26\r\n\f\x0b&]|%5[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
 _SECRET_ENC_SQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%5[cC]%2[75cC]|%[^25\r\n\f\x0b&]|%2[^67\r\n\f\x0b&]|%5[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%5[cC]%2[75cC]|%[^25\r\n\f\x0b&]|%2[^67\r\n\f\x0b&]|%5[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
 _SECRET_DENC_DQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%255[cC]%252[2cC]|%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^25\r\n\f\x0b&]|%252[^26\r\n\f\x0b&]|%255[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%255[cC]%252[2cC]|%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^25\r\n\f\x0b&]|%252[^26\r\n\f\x0b&]|%255[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
 _SECRET_DENC_SQ_VAL = r'''(?:[^&\r\n\f\x0b;"'\\\}\)\]%]+(?:(?:%255[cC]%252[7cC]|%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^25\r\n\f\x0b&]|%252[^67\r\n\f\x0b&]|%255[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){0,64}|(?:(?:%255[cC]%252[7cC]|%[^2\r\n\f\x0b&]|%2[^56\r\n\f\x0b&]|%25[^25\r\n\f\x0b&]|%252[^67\r\n\f\x0b&]|%255[^cC\r\n\f\x0b&])[^&\r\n\f\x0b;"'\\\}\)\]%]*){1,64})'''
-_SECRET_COOKIE_VAL = rf'''(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'|\\"(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*\\"|{_SECRET_AUTH_SCHEME}{_SECRET_UNQUOTED_VAL})'''
+_SECRET_COOKIE_VAL = rf'''(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){{0,64}}"?|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){{0,64}}'?|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){{0,64}}(?:\\")?|{_SECRET_AUTH_SCHEME}{_SECRET_UNQUOTED_VAL})'''
 _SECRET_COOKIE_EXPIRES = (
     r"Expires=(?:[A-Za-z]{3,9},[ \t]{0,2})?[0-9]{1,2}[ \t-][A-Za-z]{3}[ \t-][0-9]{2,4}"
     r"[ \t]{1,2}[0-9]{1,2}:[0-9]{2}:[0-9]{2}[ \t]{0,2}(?:(?:GMT|UTC)(?:[+-][0-9]{2}:?[0-9]{2})?|Z|[+-][0-9]{2}:?[0-9]{2})"
 )
 _SECRET_COOKIE_CONT = (
-    rf'''(?:[ \t]{{0,8}};[ \t;]{{0,8}}(?:(?:[A-Za-z0-9_.-]{{1,32}}|[A-Za-z0-9_.-]{{1,32}}[ \t]*=[ \t]*[^; \t,\r\n"'\}}\)\]]{{1,32}}[ \t]+[^;,\r\n"'\}}\)\]]{{1,64}})[ \t]{{0,8}};[ \t;]{{0,8}}){{0,16}}'''
-    rf'''(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*(?:{_SECRET_COOKIE_VAL})?|"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'|\\"(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*\\"))'''
+    rf'''(?:[ \t]{{0,8}};[ \t;]{{0,8}}(?:(?:[A-Za-z0-9_.-]{{1,32}}(?:[ \t]*=)?|[A-Za-z0-9_.-]{{1,32}}[ \t]*=[ \t]*[^; \t,\r\n"'\}}\)\]\|]{{1,32}}[ \t]+[^;,\r\n"'\}}\)\]\|]{{1,64}})[ \t]{{0,8}};[ \t;]{{0,8}}){{0,16}}'''
+    rf'''(?:{_SECRET_COOKIE_EXPIRES}|[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){{0,64}}"(?:[ \t]*[:=][ \t]*{_SECRET_COOKIE_VAL})?|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){{0,64}}'(?:[ \t]*[:=][ \t]*{_SECRET_COOKIE_VAL})?|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){{0,64}}\\"(?:[ \t]*[:=][ \t]*{_SECRET_COOKIE_VAL})?))'''
 )
-_SECRET_STRUCTURED_AUTH_VAL = r'''(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\{3}"[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\{3}"|\\\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\\\"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){1,64})'''
+_SECRET_STRUCTURED_AUTH_VAL = r'''(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\{3}"[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\{3}"|\\\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\\\"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^2 \t\r\n\f\x0b&|])[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^5 \t\r\n\f\x0b&|]|%25[^2 \t\r\n\f\x0b&|]|%252[^2 \t\r\n\f\x0b&|])[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%|]+(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^0256cC \t\r\n\f\x0b&|]|%25[^2 \t\r\n\f\x0b&|]|%252[^026cC \t\r\n\f\x0b&|])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%|]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^0256cC \t\r\n\f\x0b&|]|%25[^2 \t\r\n\f\x0b&|]|%252[^026cC \t\r\n\f\x0b&|])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%|]*){1,64})'''
 _SECRET_STRUCTURED_AUTH_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
 _SECRET_STRUCTURED_AUTH_COMMA_KEY = r"(?:Credential|Signature|HashedRequestPayload|Headers|AccessKeyId|Date|Expires|oauth_[A-Za-z0-9_.-]*|mchid|nonce_str|timestamp|serial_no|sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|realm|nonce|mac|ts|ext|app|dlg|id|hash|bodyhash|qop|nc|cnonce|response|uri|username|opaque|algorithm|userhash|domain|stale|charset|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred|digest|hmac)[A-Za-z0-9_.-]*)"
 _SECRET_STRUCTURED_AUTH_CONT_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|{_SECRET_STRUCTURED_AUTH_COMMA_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
@@ -72,22 +72,22 @@ _SECRET_TRIPLE_ESC_SQ_ITEM = r'''[^'\\\r\n]*(?:(?:\\{7}'|\\{5}'|\\\\\\\\|\\\\[^'
 _SECRET_LIST_QUOTED_ITEM = rf'''(?:"{_SECRET_DQ_ITEM}"|'{_SECRET_SQ_ITEM}'|\\"{_SECRET_ESC_DQ_ITEM}\\"|\\'{_SECRET_ESC_SQ_ITEM}\\')'''
 _SECRET_PREFIX_BOUNDARY = r"(?:^|\\[nrt]|%(?:25)?(?:2[026789bBcCfF]|0[9adAD]|3[aAbBdDfF]|5[bBcC])|[^A-Za-z0-9_])"
 _SECRET_PEM_UNCLOSED_LINE = r'''(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Armor)[ \t]*:[^\r\n"']*|[A-Za-z0-9+/]{2,}={0,2}(?:[ \t]+[A-Za-z0-9+/]{2,}={0,2}){0,16})'''
-_SECRET_PEM_NL_SEP = r"(?:[ \t]*(?:\\r?\\n|\r?\n)[ \t]*){1,4}"
+_SECRET_PEM_NL_SEP = r"(?:[ \t]*(?:(?:\\r)?\\n|\r\n|\n|\r)[ \t]*){1,4}"
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?is)(-----BEGIN [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----)"
 )
 _SECRET_PEM_UNCLOSED_KEY_PATTERN = re.compile(
-    rf'''(?i)(-----BEGIN [A-Z0-9 _-]{{0,64}}?PRIVATE KEY(?: BLOCK)?-----)(?:[ \t]*{_SECRET_PEM_UNCLOSED_LINE}(?:{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}){{0,256}}|{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}(?:{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}){{0,256}})([ \t]+|\r?\n|["',}}\)\]]|$)'''
+    rf'''(?i)(-----BEGIN [A-Z0-9 _-]{{0,64}}?PRIVATE KEY(?: BLOCK)?-----)(?:[ \t]*{_SECRET_PEM_UNCLOSED_LINE}(?:{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}){{0,1024}}|{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}(?:{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}){{0,1024}})([ \t]+|(?:\\r)?\\n|\r\n|\n|\r|["',}}\)\]]|$)'''
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''(?i)([a-z][a-z0-9+.-]{0,15}:(?:\\{0,7}/\\{0,7}/)(?:[^/ \t\r\n\f\x0b:@"'\\]{0,256}:|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))[^/?# \t\r\n\f\x0b,"'\\&]+(@|%(?:25)?40)'''
+    r'''(?i)([a-z][a-z0-9+.-]{0,15}:(?:\\{0,7}/\\{0,7}/)(?:[^/ \t\r\n\f\x0b:@"'\\|]{0,256}:|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))[^/?# \t\r\n\f\x0b,"'\\&|]+(@|%(?:25)?40)'''
 )
 _SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN = re.compile(
-    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}(?::|%(?:25)?3a|\\{{1,2}}u003[aA])(?:\\{{0,7}}(?:/|%2f|\\{{1,2}}u002[fF])){{2}}(?:[^/ \t\r\n\f\x0b:@"'\\&%]{{0,256}}(?:{_SECRET_SINGLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}(?::|%(?:25)?3a|\\{{1,2}}u003[aA])|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(@|%(?:25)?40)'''
+    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}(?::|%(?:25)?3a|\\{{1,2}}u003[aA])(?:\\{{0,7}}(?:/|%2f|\\{{1,2}}u002[fF])){{2}}(?:[^/ \t\r\n\f\x0b:@"'\\&%|]{{0,256}}(?:{_SECRET_SINGLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%|]{{0,64}}){{0,16}}(?::|%(?:25)?3a|\\{{1,2}}u003[aA])|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))(?:[^/?# \t\r\n\f\x0b,"'\\&%|]+(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%|]*){{0,128}}|(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%|]*){{1,128}})(@|%(?:25)?40|\\{{1,2}}u0040)'''
 )
 _SECRET_ENCODED_URL_USERINFO_DOUBLE_PATTERN = re.compile(
-    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}(?::|%(?:25)?3a)(?:%252f){{2}}(?:[^/ \t\r\n\f\x0b:@"'\\&%]{{0,256}}(?:{_SECRET_DOUBLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}(?::|%(?:25)?3a)|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(@|%(?:25)?40)'''
+    rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}(?::|%(?:25)?3a)(?:%252f){{2}}(?:[^/ \t\r\n\f\x0b:@"'\\&%|]{{0,256}}(?:{_SECRET_DOUBLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%|]{{0,64}}){{0,16}}(?::|%(?:25)?3a)|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))(?:[^/?# \t\r\n\f\x0b,"'\\&%|]+(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%|]*){{0,128}}|(?:{_SECRET_DOUBLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%|]*){{1,128}})(@|%(?:25)?40)'''
 )
 _SECRET_QUOTED_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%5[bB])[ \t\r\n]*"){_SECRET_DQ_ITEM}(?:"[ \t\r\n]*,[ \t\r\n]*"{_SECRET_DQ_ITEM}){{0,2048}}("[ \t\r\n]*(?:,[ \t\r\n]*)?(?:\\?\]|%5[dD]))'''
@@ -125,7 +125,10 @@ _SECRET_UNCLOSED_SAME_LINE_REST = rf'''{_SECRET_UNCLOSED_NO_PCT_D_COMMA}(?:,[ \t
 _SECRET_UNCLOSED_ML_QITEM = r'''(?:\\?"[^"\\\r\n\]]*(?:\\[^\r\n][^"\\\r\n\]]*){0,16}(?:\\?")?|\\?'[^'\\\r\n\]]*(?:\\[^\r\n][^'\\\r\n\]]*){0,16}(?:\\?')?|[^"'\[\]\r\n,=:\t\f\x0b {}\)]+)'''
 _SECRET_UNCLOSED_ML_CONT = rf'''(?:,[ \t]*\r?\n[ \t]*{_SECRET_UNCLOSED_ML_QITEM}(?:[ \t]*,[ \t]*{_SECRET_UNCLOSED_ML_QITEM}){{0,16}}){{0,32}}(?:,[ \t]*)?'''
 _SECRET_UNCLOSED_LIST_VALUE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%(?:25)?5[bB]))(?:(?:[ \t]*(?:[^%\r\n\]\\"' \t]|%(?:25)?2[27]|%[^25\r\n,\]]|%2[^5\r\n,\]]|%5[^dD\r\n,\]]|%25[^5\r\n,\]]|%255[^dD\r\n,\]]|"[^%\r\n\]"]|\\"[^%\r\n\]"]|'[^%\r\n\]']|\\'[^%\r\n\]'])|[ \t]*\r?\n[ \t]*(?:[^%\r\n\]\\"' \t]|"(?:[^%*\r\n\]"]|\*[^%*\r\n\]"]|\*\*[^%*\r\n\]"]|\*\*\*[^%"\r\n\]]|\*\*\*"[ \t]*,[ \t]*(?:[^%\r\n\], \t]|\r?\n[ \t]*[^%\r\n\], \t]))|\\"[^%\r\n\]"]|'[^%\r\n\]']|\\'[^%\r\n\]'])){_SECRET_UNCLOSED_SAME_LINE_REST}{_SECRET_UNCLOSED_ML_CONT}|[ \t]*{_SECRET_UNCLOSED_FLAT_OR_SCALAR}(?:[ \t]*,[ \t]*{_SECRET_UNCLOSED_FLAT_OR_SCALAR}){{0,64}}[ \t]*,[ \t]*(?:\\?\[){{1,3}}[^\[\]\r\n]*)(\r?\n|$)'''
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%(?:25)?5[bB]))(?:[ \t]*(?:[^%\r\n\]\\"' \t]|%(?:25)?2[27]|%[^25\r\n,\]]|%2[^5\r\n,\]]|%5[^dD\r\n,\]]|%25[^5\r\n,\]]|%255[^dD\r\n,\]]|"[^%\r\n\]"]|\\"[^%\r\n\]"]|'[^%\r\n\]']|\\'[^%\r\n\]'])|[ \t]*\r?\n[ \t]*(?:[^%\r\n\]\\"' \t]|"(?:[^%*\r\n\]"]|\*[^%*\r\n\]"]|\*\*[^%*\r\n\]"]|\*\*\*[^%"\r\n\]]|\*\*\*"[ \t]*,[ \t]*(?:[^%\r\n\], \t]|\r?\n[ \t]*[^%\r\n\], \t]))|\\"[^%\r\n\]"]|'[^%\r\n\]']|\\'[^%\r\n\]'])){_SECRET_UNCLOSED_SAME_LINE_REST}{_SECRET_UNCLOSED_ML_CONT}(\r?\n|$)'''
+)
+_SECRET_UNCLOSED_NESTED_LIST_VALUE_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%(?:25)?5[bB]))[ \t]*{_SECRET_UNCLOSED_FLAT_OR_SCALAR}(?:[ \t]*,[ \t]*{_SECRET_UNCLOSED_FLAT_OR_SCALAR}){{0,64}}[ \t]*,[ \t]*(?:\\?\[){{1,3}}[^\[\]\r\n]*(\r?\n|$)'''
 )
 _SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}%255[bB])(?:%2522(?:[^&\r\n\f\x0b%]|%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^2\r\n\f\x0b&]){{0,256}}%2522(?:%252[cC]%2522(?:[^&\r\n\f\x0b%]|%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^2\r\n\f\x0b&]){{0,256}}%2522){{0,64}}|%2527(?:[^&\r\n\f\x0b%]|%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^7\r\n\f\x0b&]){{0,256}}%2527(?:%252[cC]%2527(?:[^&\r\n\f\x0b%]|%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^2\r\n\f\x0b&]|%252[^7\r\n\f\x0b&]){{0,256}}%2527){{0,64}}|[^&\r\n\f\x0b%]+(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{0,64}}|(?:(?:%[^2\r\n\f\x0b&]|%2[^5\r\n\f\x0b&]|%25[^5\r\n\f\x0b&]|%255[^dD\r\n\f\x0b&])[^&\r\n\f\x0b%]*){{1,64}})(%255[dD])'''
@@ -203,7 +206,7 @@ _SECRET_BRACKET_PATTERN = re.compile(
     rf"(?i)((?:{_SECRET_KEY_NAMES})\[)(?:[^\]\\\r\n]|\\[^\r\n])+"
 )
 _SECRET_JWT_PATTERN = re.compile(
-    rf'''({_SECRET_PREFIX_BOUNDARY})eyJ[A-Za-z0-9_-]{{10,}}(?:\.|%(?:25)?2[eE])(?:[A-Za-z0-9_-]*(?:\.|%(?:25)?2[eE])[A-Za-z0-9_-]*(?:\.|%(?:25)?2[eE])[A-Za-z0-9_-]{{8,}}(?:\.|%(?:25)?2[eE])[A-Za-z0-9_-]{{8,}}|(?:e30[A-Za-z0-9_-]*|e[yw][A-Za-z0-9_-]{{5,}})(?:\.|%(?:25)?2[eE])[A-Za-z0-9_-]*)'''
+    rf'''({_SECRET_PREFIX_BOUNDARY})eyJ[A-Za-z0-9_-]{{10,}}(?:\.|%(?:25)?2[eE]|\\{{1,2}}u002[eE])(?:[A-Za-z0-9_-]*(?:\.|%(?:25)?2[eE]|\\{{1,2}}u002[eE])[A-Za-z0-9_-]*(?:\.|%(?:25)?2[eE]|\\{{1,2}}u002[eE])[A-Za-z0-9_-]{{8,}}(?:\.|%(?:25)?2[eE]|\\{{1,2}}u002[eE])[A-Za-z0-9_-]{{8,}}|(?:e30[A-Za-z0-9_-]*|e[yw][A-Za-z0-9_-]{{5,}})(?:\.|%(?:25)?2[eE]|\\{{1,2}}u002[eE])[A-Za-z0-9_-]*)'''
 )
 _SECRET_BARE_BEARER_PATTERN = re.compile(
     rf'''(?i)({_SECRET_PREFIX_BOUNDARY}Bearer(?:(?:[ \t\f\x0b]*[:=]|(?:%(?:25)?(?:20|09))*%(?:25)?3[aAdD])(?:[ \t\f\x0b]|%(?:25)?(?:20|09|2[bB])|\+)*|[ \t\f\x0b]+|%(?:25)?(?:20|09|2[bB])|\+))(?:[A-Za-z0-9._~+/=-]+:[A-Za-z0-9._~+/=:-]{{4,}}[A-Za-z0-9._~+/=-](?:%[0-9A-Fa-f]{{2}}[A-Za-z0-9._~+/=%:-]*)?|[A-Za-z0-9._~+/=-]{{12,}}(?:%[0-9A-Fa-f]{{2}}[A-Za-z0-9._~+/=%-]*)?|(?:[A-Za-z._~+/=-]{{4,}}[0-9][A-Za-z0-9._~+/=-]*|[A-Za-z._~+/=-]{{3}}[0-9][A-Za-z0-9._~+/=-]{{2,}}|[A-Za-z._~+/=-]{{2}}[0-9][A-Za-z0-9._~+/=-]{{3,}}|[A-Za-z._~+/=-][0-9][A-Za-z0-9._~+/=-]{{4,}}|[0-9][A-Za-z0-9._~+/=-]{{5,}})(?:%[0-9A-Fa-f]{{2}}[A-Za-z0-9._~+/=%-]*)?|[A-Za-z0-9._~+/=-]*%[0-9A-Fa-f]{{2}}[A-Za-z0-9._~+/=%-]{{6,}})'''
@@ -229,6 +232,7 @@ _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_SINGLE_ENC_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_UNCLOSED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_UNCLOSED_NESTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_STRUCTURED_AUTH_PATTERN, r"\1***", "${1}***"),
     (_SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
     (_SECRET_TRIPLE_ESCAPED_QUOTED_KV_PATTERN, r"\1***", "${1}***"),
@@ -431,18 +435,108 @@ def _may_contain_sensitive_data(text: str) -> bool:
     )
 
 
-def _may_have_unclosed_list(text: str) -> bool:
-    """O(n) 快速判定：未闭合列表规则的两个分支均要求某行最后一个 '[' / '%5b' / '%255b' 之后不再出现 ']'。"""
-    for line in text.split("\n"):
-        last_close = line.rfind("]")
-        tail = line[last_close + 1 :] if last_close >= 0 else line
-        if "[" in tail:
+def _unclosed_list_close_end(line: str) -> int:
+    """返回单行中最后一个 ']' / '%5d' / '%255d' 之后的索引（无闭合符返回 0）。"""
+    close_end = 0
+    idx = line.rfind("]")
+    if idx >= 0:
+        close_end = idx + 1
+    if "%" in line:
+        low = line.lower()
+        p5 = low.rfind("%5d")
+        if p5 >= 0 and p5 + 3 > close_end:
+            close_end = p5 + 3
+        p255 = low.rfind("%255d")
+        if p255 >= 0 and p255 + 5 > close_end:
+            close_end = p255 + 5
+    return close_end
+
+
+def _tail_has_list_open(tail: str) -> bool:
+    if "[" in tail:
+        return True
+    if "%" in tail:
+        low_tail = tail.lower()
+        if "%5b" in low_tail or "%255b" in low_tail:
             return True
-        if "%" in tail:
-            low_tail = tail.lower()
-            if "%5b" in low_tail or "%255b" in low_tail:
-                return True
     return False
+
+
+def _line_can_continue_unclosed_list(line: str) -> bool:
+    stripped = line.rstrip(" \t\r")
+    if not stripped:
+        return False
+    if stripped.endswith((",", "[")):
+        return True
+    low = stripped.lower()
+    return low.endswith(("%5b", "%255b"))
+
+
+def _apply_unclosed_list_rule(text: str) -> str:
+    """按行/多行续行块局部执行未闭合列表规则，并对闭合符前的长前缀做 160 字符窗口截断，彻底消除跨行与同行 '][' 的 O(n²) 回溯。"""
+    if "[" not in text and "%" not in text:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    n = len(lines)
+    i = 0
+    changed = False
+    while i < n:
+        line = lines[i]
+        close_end = _unclosed_list_close_end(line)
+        tail = line[close_end:]
+        if not _tail_has_list_open(tail):
+            out.append(line)
+            i += 1
+            continue
+        win_start = max(0, close_end - 160) if close_end > 0 else 0
+        j = i
+        if _line_can_continue_unclosed_list(line):
+            steps = 0
+            while j + 1 < n and steps < 33:
+                nxt = lines[j + 1]
+                if "]" in nxt:
+                    break
+                j += 1
+                steps += 1
+                if not nxt.rstrip(" \t\r").endswith(","):
+                    break
+        prefix = line[:win_start]
+        last_line = lines[j]
+        trailing_cr = "\r" if last_line.endswith("\r") else ""
+        if j == i:
+            block = line[win_start : len(line) - len(trailing_cr)]
+        else:
+            last_body = last_line[:-1] if trailing_cr else last_line
+            block = "\n".join([line[win_start:], *lines[i + 1 : j], last_body])
+        replaced = _SECRET_UNCLOSED_LIST_VALUE_PATTERN.sub(r"\1***\2", block)
+        if replaced != block:
+            changed = True
+        out.append(prefix + replaced + trailing_cr)
+        i = j + 1
+    return "\n".join(out) if changed else text
+
+
+def _apply_unclosed_nested_list_rule(text: str) -> str:
+    """按行局部执行含已闭合子数组的未闭合嵌套列表规则（仅对包含 ']' 且尾段仍含未闭合 '[' 的单行生效）。"""
+    if "[" not in text or "]" not in text:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    changed = False
+    for line in lines:
+        if "]" in line:
+            close_end = _unclosed_list_close_end(line)
+            if close_end > 0 and _tail_has_list_open(line[close_end:]):
+                trailing_cr = "\r" if line.endswith("\r") else ""
+                body = line[:-1] if trailing_cr else line
+                replaced = _SECRET_UNCLOSED_NESTED_LIST_VALUE_PATTERN.sub(r"\1***\2", body)
+                if replaced != body:
+                    changed = True
+                out.append(replaced + trailing_cr)
+                continue
+        out.append(line)
+    return "\n".join(out) if changed else text
 
 
 def mask_sensitive(text: str) -> str:
@@ -451,7 +545,11 @@ def mask_sensitive(text: str) -> str:
         return text
     masked = text
     for pattern, repl, _ in _SECRET_RULES:
-        if pattern is _SECRET_UNCLOSED_LIST_VALUE_PATTERN and not _may_have_unclosed_list(masked):
+        if pattern is _SECRET_UNCLOSED_LIST_VALUE_PATTERN:
+            masked = _apply_unclosed_list_rule(masked)
+            continue
+        if pattern is _SECRET_UNCLOSED_NESTED_LIST_VALUE_PATTERN:
+            masked = _apply_unclosed_nested_list_rule(masked)
             continue
         masked = pattern.sub(repl, masked)
     return masked
@@ -789,8 +887,22 @@ class VictoriaLogsBackend(LogBackend):
         health_text = self._http_get("/health").strip()
         if not start_time or not end_time:
             now = datetime.now(timezone.utc)
-            end_time = end_time or now.isoformat().replace("+00:00", "Z")
-            start_time = start_time or (now - timedelta(hours=24)).isoformat().replace("+00:00", "Z")
+            if end_time and not start_time:
+                try:
+                    raw_end = end_time.strip()
+                    if raw_end.endswith(("Z", "z")):
+                        raw_end = raw_end[:-1] + "+00:00"
+                    anchor = datetime.fromisoformat(raw_end)
+                    if anchor.tzinfo is None:
+                        anchor = anchor.replace(tzinfo=timezone.utc)
+                    else:
+                        anchor = anchor.astimezone(timezone.utc)
+                except ValueError:
+                    anchor = now
+                start_time = (anchor - timedelta(hours=24)).isoformat().replace("+00:00", "Z")
+            else:
+                end_time = end_time or now.isoformat().replace("+00:00", "Z")
+                start_time = start_time or (now - timedelta(hours=24)).isoformat().replace("+00:00", "Z")
         filters = [self._env_filter(env)]
         base_q = " AND ".join(f for f in filters if f) or "*"
         max_streams = 100
