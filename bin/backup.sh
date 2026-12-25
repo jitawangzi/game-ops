@@ -50,6 +50,7 @@ main() {
 
     local service
     service="$(normalize_service_name "$raw_service")"
+    [[ "$service" == "all" ]] && die "backup.sh 请逐个指定具体服务（gameserver / crossserver / loginserver）"
     load_ops_config "$service" "$env_name"
 
     [[ -d "$GAME_DIR" ]] || die "服务目录不存在，无法备份: ${GAME_DIR}"

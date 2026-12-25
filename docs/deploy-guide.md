@@ -137,34 +137,34 @@
 
 ```powershell
 # 采集 30 秒 JFR + 虚拟线程快照 + GC 日志切片并自动拉取摘要到本地
-.\ops\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -Tag baseline
+.\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -Tag baseline
 
 # 启用 JDK 25 JEP 520 精细方法计时过滤
-.\ops\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -MethodTiming "cn.game.games.net.game.module.*" -Tag timing
+.\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -MethodTiming "cn.game.games.net.game.module.*" -Tag timing
 
 # 同时拉回原始 recording.jfr 与 vthreads-end.json（便于 JMC 深度分析）
-.\ops\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -PullJfr
+.\deploy\deploy.ps1 -Env test -Action profile -Service gameserver -Duration 30 -PullJfr
 
 # 即时诊断命令
-.\ops\deploy\deploy.ps1 -Env test -Action vthreads -Service gameserver
-.\ops\deploy\deploy.ps1 -Env test -Action heap-histo -Service gameserver
-.\ops\deploy\deploy.ps1 -Env test -Action profile-list -Service gameserver
+.\deploy\deploy.ps1 -Env test -Action vthreads -Service gameserver
+.\deploy\deploy.ps1 -Env test -Action heap-histo -Service gameserver
+.\deploy\deploy.ps1 -Env test -Action profile-list -Service gameserver
 ```
 
 ### 6.2 标准化远端压测 (`run-loadtest.ps1`) 与阶梯探顶 (`run-stepload.ps1`)
 
-`ops/deploy/run-loadtest.ps1` 在 `test` 环境下默认选用 `-RunnerMode remote`：通过 SHA256 指纹增量同步第三方依赖 JAR 与编译 `classes` 至独立压测机 `192.168.109.129:/server/stress/runtime` 发起压测（如需 Windows 本机发压可显式传 `-RunnerMode local`）。预热完成后自动重置 `192.168.109.128:18080/gm-console/api/ops/perf/reset` 遥测窗口并并发执行 `profile.sh capture`，结束后自动汇总客户端 CSV、服务端 JFR 与云 DB/Redis 客户端侧 I/O 放大指标为 `perf-report.json` 与 `PERF_REPORT.md`：
+`deploy/run-loadtest.ps1` 在 `test` 环境下默认选用 `-RunnerMode remote`：通过 SHA256 指纹增量同步第三方依赖 JAR 与编译 `classes` 至独立压测机 `192.168.109.129:/server/stress/runtime` 发起压测（如需 Windows 本机发压可显式传 `-RunnerMode local`）。预热完成后自动重置 `192.168.109.128:18080/gm-console/api/ops/perf/reset` 遥测窗口并并发执行 `profile.sh capture`，结束后自动汇总客户端 CSV、服务端 JFR 与云 DB/Redis 客户端侧 I/O 放大指标为 `perf-report.json` 与 `PERF_REPORT.md`：
 
 ```powershell
 # 0. 自动化阶梯探顶（寻找容量拐点 Knee Point，输出 STEPLOAD_REPORT.md）
-.\ops\deploy\run-stepload.ps1 -Env test -Tag mix_knee -BotSteps @(20, 50, 100) -DurationMinutes 1 -WarmupSeconds 12 -ProfileDurationSeconds 20
+.\deploy\run-stepload.ps1 -Env test -Tag mix_knee -BotSteps @(20, 50, 100) -DurationMinutes 1 -WarmupSeconds 12 -ProfileDurationSeconds 20
 
 # 1. 基线压测（默认 129 远端发压，20 机器人混压 1 分钟，预热 15s 后采样 gameserver 25s）
-.\ops\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
+.\deploy\run-loadtest.ps1 -Env test -Tag baseline -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25
 
 # 2. 定向单协议/模块压测（通过 -ProtocolFilter 筛选 messages.csv，不改源码仓库）
-.\ops\deploy\run-loadtest.ps1 -Env test -Tag shop_only -BotCount 30 -ProtocolFilter "Shop|PlayerHeartbeat" -DurationMinutes 1
+.\deploy\run-loadtest.ps1 -Env test -Tag shop_only -BotCount 30 -ProtocolFilter "Shop|PlayerHeartbeat" -DurationMinutes 1
 
 # 3. 调优后复测并与基线自动对比
-.\ops\deploy\run-loadtest.ps1 -Env test -Tag iter1 -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25 -BaselineReport "<baseline>/perf-report.json"
+.\deploy\run-loadtest.ps1 -Env test -Tag iter1 -BotCount 20 -DurationMinutes 1 -WarmupSeconds 15 -ProfileDurationSeconds 25 -BaselineReport "<baseline>/perf-report.json"
 ```

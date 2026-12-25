@@ -110,6 +110,7 @@ main() {
 
     local service
     service="$(normalize_service_name "$raw_service")"
+    [[ "$service" == "all" ]] && die "execute_sql.sh 请逐个指定具体服务（gameserver / crossserver / loginserver）"
     load_ops_config "$service" "$env_name"
 
     [[ -x "${MYSQL_BIN}" ]] || has_cmd "${MYSQL_BIN}" || die "未找到 MySQL 客户端: ${MYSQL_BIN}"
@@ -173,6 +174,7 @@ i = 0
 state = "normal"  # normal, sq, dq, bt, line_comment, block_comment
 comment_is_conditional = False
 comment_quote = ""
+comment_line_comment = False
 has_code = False
 
 while i < n:
@@ -219,6 +221,7 @@ while i < n:
             state = "block_comment"
             comment_is_conditional = (i + 2 < n and src[i + 2] == "!")
             comment_quote = ""
+            comment_line_comment = False
             if comment_is_conditional:
                 has_code = True
             if has_code:
@@ -283,6 +286,22 @@ while i < n:
             state = "normal"
     elif state == "block_comment":
         if comment_is_conditional:
+            if comment_line_comment:
+                if ch == "*" and nxt == "/":
+                    if has_code:
+                        buf.append("*/")
+                    i += 2
+                    state = "normal"
+                    comment_is_conditional = False
+                    comment_quote = ""
+                    comment_line_comment = False
+                    continue
+                if has_code:
+                    buf.append(ch)
+                if ch == "\n":
+                    comment_line_comment = False
+                i += 1
+                continue
             if comment_quote:
                 if has_code:
                     buf.append(ch)
@@ -298,6 +317,18 @@ while i < n:
                     comment_quote = ""
                 i += 1
                 continue
+            if ch == "#":
+                comment_line_comment = True
+                if has_code:
+                    buf.append(ch)
+                i += 1
+                continue
+            if ch == "-" and nxt == "-" and (i + 2 >= n or src[i + 2] in " \t\r\n\f\v"):
+                comment_line_comment = True
+                if has_code:
+                    buf.append("--")
+                i += 2
+                continue
             if ch in ("'", '"', "`"):
                 comment_quote = ch
                 if has_code:
@@ -311,6 +342,7 @@ while i < n:
             state = "normal"
             comment_is_conditional = False
             comment_quote = ""
+            comment_line_comment = False
         else:
             if has_code:
                 buf.append(ch)

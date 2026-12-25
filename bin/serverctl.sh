@@ -426,7 +426,8 @@ do_health() {
     fi
 
     local _gm_run_mode="${SERVER_RUN_MODE:-}"
-    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" && "${_gm_run_mode^^}" != "PRODUCTION" && "${IS_PRODUCTION:-0}" != "1" ]]; then
+    local _gm_ops_env="${OPS_ENV:-}"
+    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" && "${_gm_run_mode^^}" != "PRODUCTION" && "${IS_PRODUCTION:-0}" != "1" && "${_gm_ops_env,,}" != prod* ]]; then
         if is_port_listening "$GM_HTTP_PORT"; then
             log_info "${PROCESS_NAME} GM 控制台端口 ${GM_HTTP_PORT} 正常监听"
         else
@@ -469,10 +470,19 @@ run_single_service() {
     load_ops_config "$svc" "$env_name"
 
     case "$action" in
-        start)   do_start "background" ;;
-        startf)  do_start "foreground" ;;
-        stop)    do_stop "$force" ;;
-        restart) do_stop "$force" && do_start "background" ;;
+        start|startf|stop|restart)
+            (
+                if [[ "${GAME_OPS_LOCK_HELD:-0}" != "1" ]]; then
+                    acquire_service_lock "$LOCK_FILE" 30 || exit 1
+                fi
+                case "$action" in
+                    start)   do_start "background" ;;
+                    startf)  do_start "foreground" ;;
+                    stop)    do_stop "$force" ;;
+                    restart) do_stop "$force" && do_start "background" ;;
+                esac
+            )
+            ;;
         status)  do_status ;;
         health)  do_health ;;
         logs)    do_logs "$lines" "$follow" ;;

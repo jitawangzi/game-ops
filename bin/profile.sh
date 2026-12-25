@@ -867,7 +867,10 @@ do_jfr_stop() {
     local out_dir="$explicit_out"
     local marker="$(resolve_profile_base_dir)/.${rec_name}.dir"
     if [[ -z "$out_dir" && -f "$marker" ]]; then
-        out_dir="$(cat "$marker")"
+        out_dir="$(head -n 1 "$marker" | tr -d '\r')"
+        if [[ "$out_dir" != /* || "$out_dir" == *"/.."* || "$out_dir" == *"../"* ]]; then
+            die "JFR 标记文件 ${marker} 包含非法输出路径: ${out_dir}"
+        fi
     fi
     [[ -n "$out_dir" ]] || out_dir="$(make_output_dir "" "jfr_stop")"
     ensure_dir "$out_dir"
@@ -923,10 +926,14 @@ do_list() {
         return 0
     fi
     log_info "${PROCESS_NAME} 采样目录 (${base_dir}):"
-    find "$base_dir" -mindepth 1 -maxdepth 1 -type d | sort -r | head -n 30 | while read -r d; do
-        local sz
+    local dirs=()
+    mapfile -d '' -t dirs < <(find "$base_dir" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z -r)
+    local shown=0 d sz
+    for d in "${dirs[@]}"; do
+        (( shown < 30 )) || break
         sz="$(du -sh "$d" 2>/dev/null | awk '{print $1}')"
         printf '  %s  (%s)\n' "$d" "${sz:-?}"
+        shown=$((shown + 1))
     done
 }
 

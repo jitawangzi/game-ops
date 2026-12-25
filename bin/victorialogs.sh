@@ -94,8 +94,11 @@ else
     VLOGS_LISTEN="${VICTORIALOGS_LISTEN}"
 fi
 VLOGS_RETENTION="${VICTORIALOGS_RETENTION:-14d}"
-if [[ ! "$VLOGS_RETENTION" =~ ^[0-9]+([sShHdDwWyY]|M)?$ ]]; then
-    die "VICTORIALOGS_RETENTION 格式非法（示例: 14d / 30d / 72h / 1y），当前值: ${VLOGS_RETENTION}"
+if [[ ! "$VLOGS_RETENTION" =~ ^[1-9][0-9]*([hHdDwWyY]|M)?$ ]]; then
+    die "VICTORIALOGS_RETENTION 格式非法（最低 1d，示例: 14d / 30d / 72h / 1y / 2M），当前值: ${VLOGS_RETENTION}"
+fi
+if [[ "$VLOGS_RETENTION" =~ ^([0-9]+)[hH]$ ]] && (( 10#${BASH_REMATCH[1]} < 24 )); then
+    die "VICTORIALOGS_RETENTION 不可低于 1d (24h)，当前值: ${VLOGS_RETENTION}"
 fi
 VLOGS_MAX_DISK="${VICTORIALOGS_MAX_DISK:-}"
 if [[ -n "$VLOGS_MAX_DISK" && ! "$VLOGS_MAX_DISK" =~ ^[0-9]+([KkMmGgTt][iI]?[Bb]?)?$ ]]; then
@@ -131,6 +134,9 @@ elif [[ -n "$VLOGS_LISTEN" && "$VLOGS_LISTEN" != *:* && "$VLOGS_LISTEN" != *[* &
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
 else
     die "VICTORIALOGS_LISTEN 格式非法（期望 :port / host:port / [ipv6]:port），当前值: ${VLOGS_LISTEN}"
+fi
+if [[ -n "$VLOGS_LISTEN_HOST" && "$VLOGS_LISTEN_HOST" == -* ]]; then
+    die "VICTORIALOGS_LISTEN 主机名非法（禁止以 '-' 开头），当前值: ${VLOGS_LISTEN}"
 fi
 if [[ ! "$VLOGS_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_HEALTH_PORT < 1 || 10#$VLOGS_HEALTH_PORT > 65535 )); then
     die "VICTORIALOGS_LISTEN 端口非法（必须为 1..65535），当前值: ${VLOGS_LISTEN}"

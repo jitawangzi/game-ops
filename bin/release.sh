@@ -152,7 +152,7 @@ main() {
     log_info "[Step 2/5] 停止服务..."
     local stop_args=("$service" "stop" "--env" "$OPS_ENV")
     [[ "$force_stop" == "1" ]] && stop_args+=("--force")
-    "${SCRIPT_DIR}/serverctl.sh" "${stop_args[@]}" 9>&-
+    GAME_OPS_LOCK_HELD=1 "${SCRIPT_DIR}/serverctl.sh" "${stop_args[@]}" 9>&-
 
     # 5. 清理旧文件并解压新包
     log_info "[Step 3/5] 清理旧代码并解压 ${pkg_path} -> ${GAME_DIR} ..."
@@ -211,7 +211,7 @@ main() {
     # 7. 启动并验证
     if [[ "$skip_start" == "0" ]]; then
         log_info "[Step 5/5] 启动并验证服务..."
-        "${SCRIPT_DIR}/serverctl.sh" "$service" start --env "$OPS_ENV" 9>&-
+        GAME_OPS_LOCK_HELD=1 "${SCRIPT_DIR}/serverctl.sh" "$service" start --env "$OPS_ENV" 9>&-
     else
         log_info "[Step 5/5] 已按 --skip-start 跳过启动"
     fi

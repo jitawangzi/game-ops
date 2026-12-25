@@ -94,7 +94,7 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -e|--env)       env_name="$2"; shift 2 ;;
+            -e|--env)       [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; env_name="$2"; shift 2 ;;
             --yes-wipe-all) confirmed="1"; shift ;;
             --skip-redis)   skip_redis="1"; shift ;;
             --skip-mysql)   skip_mysql="1"; shift ;;
@@ -105,7 +105,9 @@ main() {
 
     load_ops_config "" "$env_name"
 
-    if [[ "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV}" == prod* || "${SERVER_RUN_MODE:-}" == "PRODUCTION" ]]; then
+    local _cd_run_mode="${SERVER_RUN_MODE:-}"
+    local _cd_ops_env="${OPS_ENV:-}"
+    if [[ "${IS_PRODUCTION:-0}" == "1" || "${_cd_ops_env,,}" == prod* || "${_cd_run_mode^^}" == "PRODUCTION" ]]; then
         die "安全拦截：禁止在生产环境 (${OPS_ENV}) 执行清档操作！"
     fi
 

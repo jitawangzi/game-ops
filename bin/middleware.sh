@@ -253,8 +253,14 @@ apollo_start_one() {
     ensure_dir "$log_dir"
 
     if is_port_listening "$port"; then
-        log_info "Apollo ${sub} 已在运行 (Port: ${port})"
-        return 0
+        local existing_pid
+        existing_pid="$(find_java_pids "$jar" | head -n 1 || true)"
+        if [[ -n "$existing_pid" ]]; then
+            log_info "Apollo ${sub} 已在运行 (PID: ${existing_pid}, Port: ${port})"
+            return 0
+        fi
+        log_error "Apollo ${sub} 启动失败: 端口 ${port} 已被无关进程占用 (PORT_CONFLICT)"
+        return 1
     fi
 
     local java_opts=(
@@ -365,8 +371,13 @@ apollo_action() {
                 IFS='|' read -r jar port name <<< "$meta"
                 if is_port_listening "$port"; then
                     local pid
-                    pid="$(find_java_pids "$jar" | head -n 1 || echo '?')"
-                    log_info "Apollo ${sub} RUNNING | PID=${pid} | Port=${port}"
+                    pid="$(find_java_pids "$jar" | head -n 1 || true)"
+                    if [[ -n "$pid" ]]; then
+                        log_info "Apollo ${sub} RUNNING | PID=${pid} | Port=${port}"
+                    else
+                        log_error "Apollo ${sub} PORT_CONFLICT | Port=${port} 已被非 Apollo 进程占用"
+                        any_stopped=1
+                    fi
                 else
                     log_info "Apollo ${sub} STOPPED | Port=${port}"
                     any_stopped=1
@@ -403,8 +414,14 @@ zkui_action() {
             [[ -f "${ZKUI_HOME}/${jar}" ]] || die "未找到 ZKUI JAR: ${ZKUI_HOME}/${jar}"
             ensure_dir "$log_dir"
             if is_port_listening "$port"; then
-                log_info "ZKUI 已在运行 (Port: ${port})"
-                return 0
+                local existing_pid
+                existing_pid="$(find_java_pids "$jar" | head -n 1 || true)"
+                if [[ -n "$existing_pid" ]]; then
+                    log_info "ZKUI 已在运行 (PID: ${existing_pid}, Port: ${port})"
+                    return 0
+                fi
+                log_error "ZKUI 启动失败: 端口 ${port} 已被无关进程占用 (PORT_CONFLICT)"
+                return 1
             fi
             log_info "启动 ZKUI (Port: ${port})..."
             (
@@ -465,8 +482,13 @@ zkui_action() {
         status)
             if is_port_listening "$port"; then
                 local pid
-                pid="$(find_java_pids "$jar" | head -n 1 || echo '?')"
-                log_info "ZKUI RUNNING | PID=${pid} | Port=${port}"
+                pid="$(find_java_pids "$jar" | head -n 1 || true)"
+                if [[ -n "$pid" ]]; then
+                    log_info "ZKUI RUNNING | PID=${pid} | Port=${port}"
+                else
+                    log_error "ZKUI PORT_CONFLICT | Port=${port} 已被非 ZKUI 进程占用"
+                    return 1
+                fi
             else
                 log_info "ZKUI STOPPED | Port=${port}"
                 return 3

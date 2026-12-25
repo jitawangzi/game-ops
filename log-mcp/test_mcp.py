@@ -2713,6 +2713,14 @@ class LogMcpTest(unittest.TestCase):
                         p.replace(r'(?:[^"\\\r\n]|\\[^\r\n])*+', r'(?:[^"\\\r\n]|\\[^\r\n])*')
                         .replace(r"(?:[^'\\\r\n]|\\[^\r\n])*+", r"(?:[^'\\\r\n]|\\[^\r\n])*")
                         .replace(r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*+', r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*')
+                        .replace(r'\\"[^"\\\r\n]*+(?:(?:\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*+)*+\\"', r'\\"[^"\\\r\n]*(?:(?:\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*)*\\"')
+                    )
+                if rule_num == 9:
+                    return (
+                        p.replace(r"){0,32}+", r"){0,32}")
+                        .replace(r"){0,64}+", r"){0,64}")
+                        .replace(r"){0,128}+", r"){0,128}")
+                        .replace(r"){0,256}+", r"){0,256}")
                     )
                 if rule_num in (5, 6, 7, 8):
                     res = (
@@ -2884,6 +2892,77 @@ class LogMcpTest(unittest.TestCase):
             mask_sensitive("https://example.com:8080/api?email=a%40b.com"),
             "https://example.com:8080/api?email=a%40b.com",
         )
+
+    def test_round42_enc_url_multi_pct40_token_only_bearer_colon_and_mcp_guards(self) -> None:
+        """回归测试：第42轮单/双编码URL多%40与token-only、Bearer%3A%20、BOM空白顺序、timeout超长串、default_env、metadata裁剪与参数校验。"""
+        # P1 #3 + P2 #2: Rule #3/#4 单双层编码 URL 多 %40/%2540 与 token-only 前缀
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fuser%3AA%40B%40host.com"),
+            "https%3A%2F%2Fuser%3A***%40host.com",
+        )
+        self.assertEqual(
+            mask_sensitive("https%253A%252F%252Fuser%253AA%2540B%2540host.com"),
+            "https%253A%252F%252Fuser%253A***%2540host.com",
+        )
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fghp_SUPERSECRET12345%40github.com%2Forg"),
+            "https%3A%2F%2Fghp_***%40github.com%2Forg",
+        )
+        self.assertEqual(
+            mask_sensitive("https%253A%252F%252Fsk-SUPERSECRET12345%2540api.example.com"),
+            "https%253A%252F%252Fsk-***%2540api.example.com",
+        )
+        # 仍不误伤带 %2F 路径的普通编码 URL
+        self.assertEqual(
+            mask_sensitive("https%3A%2F%2Fexample.com%3A8080%2Fapi%3Femail%3Dbob%40x.com"),
+            "https%3A%2F%2Fexample.com%3A8080%2Fapi%3Femail%3Dbob%40x.com",
+        )
+        # P2 #1: Rule #33 Bearer%3A%20
+        self.assertEqual(mask_sensitive("Bearer%3A%20SUPERSECRET123"), "Bearer%3A%20***")
+        self.assertEqual(mask_sensitive("Bearer%20%3A%20SUPERSECRET123"), "Bearer%20%3A%20***")
+
+        # log-mcp P2: _parse_timeout_sec 超长数字串短路、default_env 校验、_normalize_entry 长度裁剪与嵌套对象脱敏
+        import io
+        import server as mcp_server
+
+        with self.assertRaises(ValueError):
+            mcp_server._parse_timeout_sec("9" * 5000)
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", default_env="e" * 2000)
+        with self.assertRaises(ValueError):
+            VictoriaLogsBackend("http://127.0.0.1:9428", default_env="bad\ud800env")
+
+        norm = vl_mod._normalize_entry(
+            {
+                "logger": "L" * 1000,
+                "player_id": {"token": "SECRET_NESTED_META"},
+                "_msg": "ok",
+            }
+        )
+        self.assertTrue(len(norm["logger"]) <= 530 and norm["logger"].endswith("...(truncated)"))
+        self.assertNotIn("SECRET_NESTED_META", str(norm["player_id"]))
+
+        # BOM 前带空白字符的 stdio JSON-RPC 帧应正常解析
+        fake_in = io.StringIO('   \ufeff{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+        fake_out = io.StringIO()
+        with mock.patch.object(sys, "stdin", fake_in), mock.patch.object(sys, "stdout", fake_out):
+            mcp_server.run_stdio_server(VictoriaLogsBackend("http://127.0.0.1:9428"))
+        out_obj = json.loads(fake_out.getvalue().strip())
+        self.assertEqual(out_obj["id"], 1)
+        self.assertIn("result", out_obj)
+
+        # order / match_mode 空白拒绝，level 非法拒绝，allow_int 控制符/+号拒绝
+        backend = VictoriaLogsBackend("http://127.0.0.1:9428")
+        with self.assertRaises(ValueError):
+            mcp_server.call_tool(backend, "get_player_timeline", {"player_id": "1", "order": "   "})
+        with self.assertRaises(ValueError):
+            mcp_server.call_tool(backend, "search_by_code_anchor", {"keyword": "abc", "match_mode": ""})
+        with self.assertRaises(ValueError):
+            mcp_server.call_tool(backend, "search_by_code_anchor", {"keyword": "abc", "level": "ERROR\nWARN"})
+        with self.assertRaises(ValueError):
+            mcp_server.call_tool(backend, "get_player_timeline", {"player_id": "+123"})
+        with self.assertRaises(ValueError):
+            mcp_server.call_tool(backend, "get_player_timeline", {"player_id": "123\n456"})
 
 
 if __name__ == "__main__":

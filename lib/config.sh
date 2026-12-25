@@ -28,6 +28,7 @@ resolve_ops_env() {
     if [[ -f "$env_marker" ]]; then
         local val
         val="$(head -n 1 "$env_marker" | tr -d '[:space:]')"
+        val="${val#$'\xef\xbb\xbf'}"
         if [[ -n "$val" ]]; then
             printf '%s' "$val"
             return 0
@@ -113,6 +114,9 @@ load_ops_config() {
     BIN_DIR="${OPS_ROOT}/bin"
 
     if [[ -n "${SERVER_NAME:-}" ]]; then
+        if [[ ! "$SERVER_NAME" =~ ^[A-Za-z0-9._-]+$ || "$SERVER_NAME" == "." || "$SERVER_NAME" == ".." ]]; then
+            die "非法 SERVER_NAME: ${SERVER_NAME}（仅允许字母/数字/._- 且禁止 . 或 ..）"
+        fi
         GAME_DIR="${GAME_DIR:-${APP_BASE_DIR}/${SERVER_NAME}}"
         while [[ "$GAME_DIR" != "/" && "$GAME_DIR" == */ ]]; do
             GAME_DIR="${GAME_DIR%/}"

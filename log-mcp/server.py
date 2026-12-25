@@ -79,7 +79,14 @@ def _parse_timeout_sec(raw: str | None, default: int = 15) -> int:
         return default
     if not _ASCII_INT_PATTERN.match(text):
         raise ValueError(f"非法 LOG_TIMEOUT_SEC={raw!r}，必须是 1..{_MAX_TIMEOUT_SEC} 之间的纯 ASCII 整数")
-    val = int(text)
+    if text[0] == "-":
+        raise ValueError(f"LOG_TIMEOUT_SEC 超出范围: 不能为负数，允许范围为 1..{_MAX_TIMEOUT_SEC}")
+    digits = text.lstrip("+").lstrip("0")
+    if not digits:
+        raise ValueError(f"LOG_TIMEOUT_SEC 超出范围: 0，允许范围为 1..{_MAX_TIMEOUT_SEC}")
+    if len(digits) > 9:
+        raise ValueError(f"LOG_TIMEOUT_SEC 超出范围: 过大，允许范围为 1..{_MAX_TIMEOUT_SEC}")
+    val = int(digits)
     if not (1 <= val <= _MAX_TIMEOUT_SEC):
         raise ValueError(f"LOG_TIMEOUT_SEC 超出范围: {val}，允许范围为 1..{_MAX_TIMEOUT_SEC}")
     return val
@@ -362,9 +369,11 @@ def _parse_optional_str(
     if isinstance(raw, bool):
         raise ValueError(f"非法参数 {key}: 必须为字符串，收到 bool ({raw!r})")
     if isinstance(raw, str):
+        if allow_int and any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw):
+            raise ValueError(f"非法参数 {key}: 禁止包含控制字符")
         text = raw.strip()
-        if allow_int and text and re.fullmatch(r"-[0-9]+", text):
-            raise ValueError(f"非法参数 {key}: 必须为非负整数，收到 {text!r}")
+        if allow_int and text and re.fullmatch(r"[+-][0-9]+", text):
+            raise ValueError(f"非法参数 {key}: 必须为无符号非负整数，收到 {text!r}")
         return text or None
     if allow_int and isinstance(raw, int):
         if raw < 0:
@@ -417,9 +426,15 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
         account_id = _parse_optional_str(args, "account_id", allow_int=True)
         if not player_id and not account_id:
             raise ValueError("缺少必填参数: player_id 或 account_id 至少提供其一")
-        order = (_parse_optional_str(args, "order") or "latest").lower()
-        if order not in ("latest", "asc", "desc"):
-            raise ValueError(f"非法 order 参数: {order!r}，允许值为 latest / asc / desc")
+        raw_order = args.get("order")
+        if raw_order is None:
+            order = "latest"
+        elif isinstance(raw_order, str):
+            order = raw_order.strip().lower()
+            if order not in ("latest", "asc", "desc"):
+                raise ValueError(f"非法 order 参数: {raw_order!r}，允许值为 latest / asc / desc")
+        else:
+            raise ValueError(f"非法参数 order: 必须为字符串，收到 {type(raw_order).__name__}")
         levels = _parse_levels(args.get("levels"))
         start, end = _resolve_time_window(args)
         return backend.get_player_timeline(
@@ -450,9 +465,18 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
         keyword = _parse_optional_str(args, "keyword")
         if not logger_or_class and not keyword:
             raise ValueError("search_by_code_anchor 至少需要提供 logger_or_class 或 keyword 之一")
-        match_mode = (_parse_optional_str(args, "match_mode") or "auto").lower()
-        if match_mode not in ("auto", "word", "substring"):
-            raise ValueError(f"非法 match_mode 参数: {match_mode!r}，允许值为 auto / word / substring")
+        raw_match_mode = args.get("match_mode")
+        if raw_match_mode is None:
+            match_mode = "auto"
+        elif isinstance(raw_match_mode, str):
+            match_mode = raw_match_mode.strip().lower()
+            if match_mode not in ("auto", "word", "substring"):
+                raise ValueError(f"非法 match_mode 参数: {raw_match_mode!r}，允许值为 auto / word / substring")
+        else:
+            raise ValueError(f"非法参数 match_mode: 必须为字符串，收到 {type(raw_match_mode).__name__}")
+        level = _parse_optional_str(args, "level")
+        if level is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", level):
+            raise ValueError(f"非法 level 参数: {level!r}，仅允许 1..32 位字母/数字/_/-")
         start, end = _resolve_time_window(args)
         return backend.search_by_code_anchor(
             logger_or_class=logger_or_class,
@@ -460,7 +484,7 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
             start_time=start,
             end_time=end,
             env=_parse_optional_str(args, "env"),
-            level=_parse_optional_str(args, "level"),
+            level=level,
             server_id=_parse_optional_str(args, "server_id", allow_int=True),
             node_id=_parse_optional_str(args, "node_id"),
             search_stack=_parse_bool(args.get("search_stack"), True),
@@ -635,7 +659,7 @@ def run_stdio_server(backend: LogBackend) -> None:
                 sys.stdout.flush()
                 continue
 
-            line = chunk.lstrip("\ufeff").strip()
+            line = chunk.strip().lstrip("\ufeff").strip()
             if not line:
                 continue
             try:
