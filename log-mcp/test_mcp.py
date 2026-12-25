@@ -2705,42 +2705,68 @@ class LogMcpTest(unittest.TestCase):
             java_repls = re.findall(r'\.matcher\([^)]+\)\.replaceAll\("([^"]+)"\)', block)[:len(vl._SECRET_RULES)]
             self.assertEqual(len(java_repls), len(vl._SECRET_RULES))
 
-            def _strip_java_possessive(rule_num: int, p: str) -> str:
-                if rule_num in (14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 31) and p.endswith(")++"):
-                    return p[:-3] + ")+"
-                if rule_num == 18:
+            def _strip_java_possessive(rule_name: str, p: str) -> str:
+                res = (
+                    p.replace(r"(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*+", r"(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*")
+                    .replace(r"(?:%(?:25)?(?:20|09))*+", r"(?:%(?:25)?(?:20|09))*")
+                    .replace(r"(?:[ \t\f\x0b]|%(?:25)?(?:20|09|2[bB])|\+)*+", r"(?:[ \t\f\x0b]|%(?:25)?(?:20|09|2[bB])|\+)*")
+                )
+                if rule_name in (
+                    "SECRET_DEEP_ESCAPED_QUOTED_KV_PATTERN",
+                    "SECRET_TRIPLE_ESCAPED_QUOTED_KV_PATTERN",
+                    "SECRET_MULTI_ESCAPED_QUOTED_KV_PATTERN",
+                    "SECRET_ESCAPED_QUOTED_KV_PATTERN",
+                    "SECRET_DOUBLE_QUOTED_KV_PATTERN",
+                    "SECRET_DEEP_ESCAPED_SINGLE_QUOTED_KV_PATTERN",
+                    "SECRET_TRIPLE_ESCAPED_SINGLE_QUOTED_KV_PATTERN",
+                    "SECRET_MULTI_ESCAPED_SINGLE_QUOTED_KV_PATTERN",
+                    "SECRET_ESCAPED_SINGLE_QUOTED_KV_PATTERN",
+                    "SECRET_SINGLE_QUOTED_KV_PATTERN",
+                    "SECRET_BRACKET_PATTERN",
+                ) and res.endswith(")++"):
+                    return res[:-3] + ")+"
+                if rule_name == "SECRET_MULTI_COOKIE_PATTERN":
                     return (
-                        p.replace(r'(?:[^"\\\r\n]|\\[^\r\n])*+', r'(?:[^"\\\r\n]|\\[^\r\n])*')
+                        res.replace(r'(?:[^"\\\r\n]|\\[^\r\n])*+', r'(?:[^"\\\r\n]|\\[^\r\n])*')
                         .replace(r"(?:[^'\\\r\n]|\\[^\r\n])*+", r"(?:[^'\\\r\n]|\\[^\r\n])*")
                         .replace(r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*+', r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*')
                         .replace(r'\\"[^"\\\r\n]*+(?:(?:\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*+)*+\\"', r'\\"[^"\\\r\n]*(?:(?:\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*)*\\"')
+                        .replace(r"){0,32}+", r"){0,32}")
+                        .replace(r"){0,256}+", r"){0,256}")
+                        .replace(r"){0,512}+", r"){0,512}")
                     )
-                if rule_num == 9:
+                if rule_name == "SECRET_NESTED_LIST_VALUE_PATTERN":
                     return (
-                        p.replace(r"){0,32}+", r"){0,32}")
+                        res.replace(r"){0,32}+", r"){0,32}")
                         .replace(r"){0,64}+", r"){0,64}")
                         .replace(r"){0,128}+", r"){0,128}")
                         .replace(r"){0,256}+", r"){0,256}")
                     )
-                if rule_num in (5, 6, 7, 8):
+                if rule_name in (
+                    "SECRET_QUOTED_LIST_VALUE_PATTERN",
+                    "SECRET_UNICODE_QUOTED_LIST_VALUE_PATTERN",
+                    "SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN",
+                    "SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN",
+                    "SECRET_PLAIN_LIST_VALUE_PATTERN",
+                ):
                     res = (
-                        p.replace(r"(?:[ \t\r\n]|\\[nrt])*+", r"(?:[ \t\r\n]|\\[nrt])*")
+                        res.replace(r"(?:[ \t\r\n]|\\[nrt])*+", r"(?:[ \t\r\n]|\\[nrt])*")
                         .replace(r"(?:\\[nrt][ \t\r\n]*)*+", r"(?:\\[nrt][ \t\r\n]*)*")
                         .replace(r"){0,64}+", r"){0,64}")
                         .replace(r"){0,512}+", r"){0,512}")
                         .replace(r"){0,2048}+", r"){0,2048}")
                     )
-                    if rule_num == 6:
+                    if rule_name == "SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN":
                         res = res.replace(r'(?!\\\\\\"(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))', "")
-                    elif rule_num == 7:
+                    elif rule_name == "SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN":
                         res = res.replace(r"(?!\\\\\\'(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))", "")
                     return res
-                return p
+                return res
 
             for idx, (entry, name, j_repl) in enumerate(zip(vl._SECRET_RULES, ordered, java_repls), 1):
                 self.assertEqual(
                     entry[0].pattern,
-                    _strip_java_possessive(idx, java_patterns[name]),
+                    _strip_java_possessive(name, java_patterns[name]),
                     msg=f"Java pattern mismatch at rule {idx} ({name})",
                 )
                 expected_j_repl = entry[1].replace("\\1", "$1").replace("\\2", "$2").replace("\\3", "$3")
@@ -2963,6 +2989,30 @@ class LogMcpTest(unittest.TestCase):
             mcp_server.call_tool(backend, "get_player_timeline", {"player_id": "+123"})
         with self.assertRaises(ValueError):
             mcp_server.call_tool(backend, "get_player_timeline", {"player_id": "123\n456"})
+
+    def test_round43_bearer_colon_eq_rule5_unicode_and_unclosed_nested_cookie(self) -> None:
+        """回归测试：第43轮裸 Bearer:/=/%3A/%3D 无空格、Rule #5 字面引号内含 \\u0022、未闭合深度>=2嵌套 Cookie JSON。"""
+        # P1 #3: 裸 Bearer 冒号/等号/编码无空格
+        self.assertEqual(mask_sensitive("Bearer:SECRET_TOKEN_12345"), "Bearer:***")
+        self.assertEqual(mask_sensitive("Bearer%3ASECRET_TOKEN_12345"), "Bearer%3A***")
+        self.assertEqual(mask_sensitive("Bearer%253ASECRET_TOKEN_12345"), "Bearer%253A***")
+        self.assertEqual(mask_sensitive("Bearer=SECRET_TOKEN_12345"), "Bearer=***")
+        self.assertEqual(mask_sensitive("Bearer%3DSECRET_TOKEN_12345"), "Bearer%3D***")
+        # 仍不误伤常规文案
+        self.assertEqual(mask_sensitive("Bearer: expired"), "Bearer: expired")
+        self.assertEqual(mask_sensitive("Bearer: error: invalid"), "Bearer: error: invalid")
+
+        # P1 #4: Rule #5 字面引号数组含 \u0022 与 \u005b\u0022/\u0027 数组均不泄露后续元素
+        self.assertEqual(mask_sensitive(r'{"tokens":["sec1\u0022","sec2"]}'), '{"tokens":["***"]}')
+        self.assertNotIn("SECRET", mask_sensitive(r'"tokens"\u003a\u005b\u0022SECRET1\u0022,\u0022SECRET2\u0022\u005d'))
+        self.assertNotIn("SECRET", mask_sensitive(r'"tokens"\u003a\u005b\u0027SECRET1\u0027,\u0027SECRET2\u0027\u005d'))
+
+        # P1 #5: 未闭合嵌套 Cookie JSON（深度 2 & 3）不泄露，闭合态仍保留后续字段
+        self.assertEqual(mask_sensitive('cookie: {"sid":"SECRET_D1"'), "cookie: ***")
+        self.assertEqual(mask_sensitive('cookie: {"a":{"sid":"SECRET_D2"'), "cookie: ***")
+        self.assertEqual(mask_sensitive('set-cookie: {"a":{"b":{"sid":"SECRET_SC3"'), "set-cookie: ***")
+        self.assertEqual(mask_sensitive('Cookie: {"a":{"b":"SEC1"}}, "ok":1'), 'Cookie: ***, "ok":1')
+        self.assertEqual(mask_sensitive('Cookie: {"a":{"b":{"c":"SEC1"}}}, "ok":1'), 'Cookie: ***, "ok":1')
 
 
 if __name__ == "__main__":

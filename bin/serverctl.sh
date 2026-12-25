@@ -100,8 +100,9 @@ build_java_cmd() {
     done
 
     local _sc_run_mode="${SERVER_RUN_MODE:-}"
+    local _sc_ops_env="${OPS_ENV:-}"
     local _sc_is_prod=0
-    if [[ "${_sc_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV:-}" == prod* ]]; then
+    if [[ "${_sc_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${_sc_ops_env,,}" == prod* ]]; then
         _sc_is_prod=1
     fi
 

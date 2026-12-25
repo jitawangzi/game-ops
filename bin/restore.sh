@@ -109,12 +109,12 @@ main() {
     _RESTORE_KEEP_STAGING=0
     _cleanup_restore_staging() {
         local rc=$?
-        trap - EXIT
+        trap - EXIT INT TERM
         if [[ "${_RESTORE_KEEP_STAGING:-0}" != "1" && -n "${_RESTORE_STAGING_DIR:-}" && -d "${_RESTORE_STAGING_DIR}" ]]; then
             rm -rf "${_RESTORE_STAGING_DIR}"
         fi
         if declare -F _cleanup_fallback_locks >/dev/null 2>&1; then
-            _cleanup_fallback_locks || true
+            _cleanup_fallback_locks "$rc" || true
         fi
         exit "$rc"
     }

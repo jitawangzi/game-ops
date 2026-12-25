@@ -43,7 +43,9 @@ redis_exec() {
 
 get_target_endpoints() {
     if [[ "${REDIS_MODE:-single}" == "cluster" && -n "${REDIS_CLUSTER_NODES:-}" ]]; then
-        printf '%s\n' ${REDIS_CLUSTER_NODES}
+        local -a nodes=()
+        IFS=' ' read -r -a nodes <<< "${REDIS_CLUSTER_NODES}"
+        printf '%s\n' "${nodes[@]}"
     else
         printf '%s:%s\n' "${REDIS_HOST}" "${REDIS_PORT}"
     fi
@@ -72,6 +74,7 @@ main() {
 
     load_ops_config "" "$env_name"
     [[ "$idle_sec" =~ ^[0-9]+$ ]] || die "无效的 --idle-sec 参数: ${idle_sec}（必须是非负整数）"
+    idle_sec="$((10#$idle_sec))"
     [[ -x "${REDIS_BIN}" ]] || has_cmd "${REDIS_BIN}" || die "未找到 redis-cli: ${REDIS_BIN}"
 
     local ep host port
@@ -101,7 +104,7 @@ main() {
                 redis_exec "$host" "$port" CLIENT LIST | while IFS= read -r line; do
                     idle="$(printf '%s' "$line" | grep -oE 'idle=[0-9]+' | cut -d= -f2 || echo 0)"
                     addr="$(printf '%s' "$line" | grep -oE 'addr=[^ ]+' | cut -d= -f2 || true)"
-                    if [[ -n "$addr" && "${idle:-0}" -ge "$idle_sec" ]]; then
+                    if [[ -n "$addr" ]] && (( 10#${idle:-0} >= idle_sec )); then
                         log_warn "Killing idle client ${addr} (idle=${idle}s)"
                         redis_exec "$host" "$port" CLIENT KILL "$addr" >/dev/null || true
                     fi

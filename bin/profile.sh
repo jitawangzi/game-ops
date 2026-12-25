@@ -100,7 +100,8 @@ guard_production() {
     local allow_prod="$1"
     local settings="${2:-profile}"
     local _run_mode="${SERVER_RUN_MODE:-}"
-    if [[ "${_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV:-}" == prod* ]]; then
+    local _ops_env="${OPS_ENV:-}"
+    if [[ "${_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${_ops_env,,}" == prod* ]]; then
         if [[ "$allow_prod" != "1" ]]; then
             die "安全拦截：禁止默认对生产环境 (${OPS_ENV}/${SERVER_RUN_MODE:-unset}) 执行性能采样；如确需线上低开销排查，请使用 --settings default --allow-prod"
         fi

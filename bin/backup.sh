@@ -73,8 +73,8 @@ main() {
     (
         tmp_archive=""
         trap 'rm -f "${tmp_archive:-}"' EXIT
-        trap 'rm -f "${tmp_archive:-}"; exit 130' INT
-        trap 'rm -f "${tmp_archive:-}"; exit 143' TERM
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
         tmp_archive="$(mktemp "${BACKUP_DIR}/.${SERVER_NAME}_${ts}.XXXXXX.tmp")"
         tar -czf "$tmp_archive" \
             --exclude="./logs" \

@@ -138,7 +138,7 @@ main() {
             rm -f -- "$_EXECUTE_SQL_TMP" || true
         fi
         if declare -F _cleanup_fallback_locks >/dev/null 2>&1; then
-            _cleanup_fallback_locks || true
+            _cleanup_fallback_locks "$rc" || true
         fi
         if [[ "$rc" -ne 0 ]]; then
             exit "$rc"

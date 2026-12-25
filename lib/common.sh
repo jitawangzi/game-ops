@@ -319,7 +319,7 @@ _GAME_OPS_PREV_EXIT_TRAP=""
 _GAME_OPS_LOCK_TRAP_INSTALLED="0"
 
 _cleanup_fallback_locks() {
-    local rc=$?
+    local rc="${1:-$?}"
     local -a dirs=()
     if [[ ${#_GAME_OPS_FALLBACK_LOCK_DIRS[@]} -gt 0 ]]; then
         dirs=("${_GAME_OPS_FALLBACK_LOCK_DIRS[@]}")
@@ -328,7 +328,10 @@ _cleanup_fallback_locks() {
     if [[ ${#dirs[@]} -gt 0 ]]; then
         local d
         for d in "${dirs[@]}"; do
-            [[ -n "$d" ]] && rmdir "$d" 2>/dev/null || true
+            if [[ -n "$d" ]]; then
+                rm -f "${d}/pid" 2>/dev/null || true
+                rmdir "$d" 2>/dev/null || true
+            fi
         done
     fi
     local prev="${_GAME_OPS_PREV_EXIT_TRAP:-}"
@@ -364,10 +367,28 @@ acquire_service_lock() {
         return 0
     fi
 
-    # 回退到基于目录原子创建的锁（使用全局数组与 trap 串联，避免覆盖已有 EXIT trap 或特殊字符注入）
+    # 回退到基于目录原子创建的锁（带 PID 陈旧锁检测与全局 trap 串联）
     local lock_dir="${lock_file}.d"
     local waited=0
     while ! mkdir "$lock_dir" 2>/dev/null; do
+        if [[ -f "${lock_dir}/pid" ]]; then
+            local holder_pid=""
+            holder_pid="$(tr -dc '0-9' < "${lock_dir}/pid" 2>/dev/null || true)"
+            if [[ -n "$holder_pid" && "$holder_pid" != "$$" ]]; then
+                local is_dead=0
+                if [[ -d "/proc" ]]; then
+                    [[ ! -e "/proc/${holder_pid}" ]] && is_dead=1
+                elif ! kill -0 "$holder_pid" 2>/dev/null; then
+                    is_dead=1
+                fi
+                if [[ "$is_dead" -eq 1 ]]; then
+                    log_warn "检测到陈旧回退锁 ${lock_dir} (holder PID=${holder_pid} 已退出)，正在自动清理..."
+                    rm -f "${lock_dir}/pid" 2>/dev/null || true
+                    rmdir "$lock_dir" 2>/dev/null || true
+                    continue
+                fi
+            fi
+        fi
         waited=$((waited + 1))
         if [[ "$waited" -ge "$timeout" ]]; then
             log_error "获取锁超时 (${timeout}s): ${lock_dir}"
@@ -375,6 +396,7 @@ acquire_service_lock() {
         fi
         sleep 1
     done
+    printf '%s\n' "$$" > "${lock_dir}/pid" 2>/dev/null || true
     _GAME_OPS_FALLBACK_LOCK_DIRS+=("$lock_dir")
     if [[ "$_GAME_OPS_LOCK_TRAP_INSTALLED" != "1" ]]; then
         local existing_trap="" trap_decl=""
