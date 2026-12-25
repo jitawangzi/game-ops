@@ -50,6 +50,10 @@ truncate_db() {
     local dbname="$3"
     local skip_list="$4"
 
+    if [[ ! "$dbname" =~ ^[A-Za-z0-9_$-]+$ ]]; then
+        die "非法数据库名: ${dbname}"
+    fi
+
     log_info "正在清理数据库 ${dbname} (${host}:${port})..."
     local tables=()
     mapfile -t tables < <(mysql_query "$host" "$port" "$dbname" \
@@ -64,6 +68,9 @@ truncate_db() {
     local t
     local count=0
     for t in "${tables[@]}"; do
+        if [[ ! "$t" =~ ^[A-Za-z0-9_$-]+$ ]]; then
+            die "非法表名: ${dbname}.${t}"
+        fi
         if [[ ",${skip_list}," == *",${t},"* ]]; then
             log_info "  跳过白名单表: ${dbname}.${t}"
             continue
@@ -120,8 +127,8 @@ main() {
     fi
 
     if [[ "$skip_mysql" == "0" ]]; then
-        truncate_db "${GAME_DB_HOST:-${MYSQL_HOST}}" "${MYSQL_PORT}" "${GAME_DB_NAME:-game}" "sql_updates,data_fix_log"
-        truncate_db "${LOGIN_DB_HOST:-${MYSQL_HOST}}" "${MYSQL_PORT}" "${LOGIN_DB_NAME:-passport}" "t_ip_whitelist,t_notice,sql_updates,data_fix_log"
+        truncate_db "${GAME_DB_HOST:-${MYSQL_HOST}}" "${GAME_DB_PORT:-${MYSQL_PORT}}" "${GAME_DB_NAME:-game}" "sql_updates,data_fix_log"
+        truncate_db "${LOGIN_DB_HOST:-${MYSQL_HOST}}" "${LOGIN_DB_PORT:-${MYSQL_PORT}}" "${LOGIN_DB_NAME:-passport}" "t_ip_whitelist,t_notice,sql_updates,data_fix_log"
     fi
 
     log_info "测试环境 (${OPS_ENV}) 清档全部完成！"

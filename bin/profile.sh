@@ -937,7 +937,7 @@ do_prune() {
     [[ -d "$base_dir" ]] || { log_info "目录不存在，无需清理: ${base_dir}"; return 0; }
 
     local dirs=()
-    mapfile -t dirs < <(find "$base_dir" -mindepth 1 -maxdepth 1 -type d | sort -r)
+    mapfile -d '' -t dirs < <(find "$base_dir" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z -r)
     local total="${#dirs[@]}"
     if [[ "$total" -le "$keep" ]]; then
         log_info "当前共 ${total} 份采样（保留上限 ${keep}），无需清理"
@@ -947,7 +947,7 @@ do_prune() {
     local i
     for (( i = keep; i < total; i++ )); do
         log_info "清理历史采样: ${dirs[$i]}"
-        rm -rf "${dirs[$i]}"
+        rm -rf -- "${dirs[$i]}"
     done
 }
 

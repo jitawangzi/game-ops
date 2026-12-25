@@ -131,10 +131,14 @@ build_java_cmd() {
         fi
     fi
 
-    # 可选：JProfiler
+    # 可选：JProfiler（生产默认拦截；默认仅监听本机回环）
     if [[ "${ENABLE_JPROFILER:-0}" == "1" ]]; then
+        if [[ "$_sc_is_prod" -eq 1 && "${ALLOW_PROD_DEBUG:-0}" != "1" ]]; then
+            die "安全拦截：生产环境禁止开启 ENABLE_JPROFILER=1（如确需应急排查请显式设置 ALLOW_PROD_DEBUG=1 并限内网）"
+        fi
         if [[ -f "${JPROFILER_SO:-}" ]]; then
-            JAVA_CMD_ARR+=("-agentpath:${JPROFILER_SO}=port=${JPROFILER_PORT:-8013},nowait,address=0.0.0.0")
+            local _jprofiler_host="${JPROFILER_BIND_HOST:-127.0.0.1}"
+            JAVA_CMD_ARR+=("-agentpath:${JPROFILER_SO}=port=${JPROFILER_PORT:-8013},nowait,address=${_jprofiler_host}")
         else
             log_warn "ENABLE_JPROFILER=1 但未找到 ${JPROFILER_SO:-<unset>}，已跳过"
         fi

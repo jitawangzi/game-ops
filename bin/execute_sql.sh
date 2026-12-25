@@ -125,14 +125,27 @@ main() {
     run_mysql -e "SELECT 1" >/dev/null || die "数据库连接失败（请检查 env.conf 与 secrets.conf）"
 
     if [[ "${dry_run:-0}" != "1" ]] && declare -F acquire_service_lock >/dev/null 2>&1; then
-        acquire_service_lock "${LOG_BASE_DIR:-/tmp}/locks/sql_${SERVER_NAME:-default}.lock" 60 || die "获取 SQL 迁移锁失败"
+        acquire_service_lock "${LOCK_DIR:-${LOG_BASE_DIR:-/tmp}/locks}/sql_${SERVER_NAME:-default}.lock" 60 || die "获取 SQL 迁移锁失败"
     fi
     init_record_table || die "初始化 sql_updates 表失败"
 
     _EXECUTE_SQL_TMP=""
-    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"' EXIT
-    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"; exit 130' INT
-    trap '[[ -n "${_EXECUTE_SQL_TMP:-}" ]] && rm -f "$_EXECUTE_SQL_TMP"; exit 143' TERM
+    _cleanup_execute_sql() {
+        local rc=$?
+        trap - EXIT INT TERM
+        if [[ -n "${_EXECUTE_SQL_TMP:-}" ]]; then
+            rm -f -- "$_EXECUTE_SQL_TMP" || true
+        fi
+        if declare -F _cleanup_fallback_locks >/dev/null 2>&1; then
+            _cleanup_fallback_locks || true
+        fi
+        if [[ "$rc" -ne 0 ]]; then
+            exit "$rc"
+        fi
+    }
+    trap _cleanup_execute_sql EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     _EXECUTE_SQL_TMP="$(mktemp /tmp/game_ops_sql.XXXXXX)"
 
     local py_bin

@@ -71,6 +71,7 @@ main() {
     done
 
     load_ops_config "" "$env_name"
+    [[ "$idle_sec" =~ ^[0-9]+$ ]] || die "无效的 --idle-sec 参数: ${idle_sec}（必须是非负整数）"
     [[ -x "${REDIS_BIN}" ]] || has_cmd "${REDIS_BIN}" || die "未找到 redis-cli: ${REDIS_BIN}"
 
     local ep host port
@@ -87,7 +88,7 @@ main() {
                 local list total max_idle
                 list="$(redis_exec "$host" "$port" CLIENT LIST 2>/dev/null || true)"
                 total="$(printf '%s\n' "$list" | sed '/^$/d' | wc -l)"
-                max_idle="$(printf '%s\n' "$list" | grep -oE 'idle=[0-9]+' | cut -d= -f2 | sort -rn | head -n 1 || echo 0)"
+                max_idle="$(printf '%s\n' "$list" | awk '{ for (i=1; i<=NF; i++) if ($i ~ /^idle=[0-9]+$/) { v=substr($i,6)+0; if (v>m) m=v } } END { print m+0 }')"
                 log_info "Total connections: ${total}, Max idle: ${max_idle:-0}s"
                 ;;
             slowlog)
