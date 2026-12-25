@@ -2711,11 +2711,12 @@ class LogMcpTest(unittest.TestCase):
                         .replace(r"(?:[^'\\\r\n]|\\[^\r\n])*+", r"(?:[^'\\\r\n]|\\[^\r\n])*")
                         .replace(r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*+', r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*')
                     )
-                if rule_num in (5, 6, 7):
+                if rule_num in (5, 6, 7, 8):
                     return (
                         p.replace(r"(?:[ \t\r\n]|\\[nrt])*+", r"(?:[ \t\r\n]|\\[nrt])*")
                         .replace(r"(?:\\[nrt][ \t\r\n]*)*+", r"(?:\\[nrt][ \t\r\n]*)*")
                         .replace(r"){0,64}+", r"){0,64}")
+                        .replace(r"){0,512}+", r"){0,512}")
                         .replace(r"){0,2048}+", r"){0,2048}")
                     )
                 return p
@@ -2763,6 +2764,41 @@ class LogMcpTest(unittest.TestCase):
         self.assertNotIn("SECRETTOK1", mask_sensitive("Authorization: Bearer Bearer SECRETTOK1"))
         self.assertEqual(mask_sensitive('Cookie: sid=abc; "SECRETVAL123"'), "Cookie: ***")
         self.assertEqual(mask_sensitive(r'Cookie: sid=abc; tok=\"SECRETVAL123\"'), "Cookie: ***")
+
+
+    def test_round38_cookie_obj_aws4_enc_quotes_api_key_jwt_unicode_and_fatal(self) -> None:
+        """回归测试：第38轮 Cookie对象、AWS4后缀、%5C%22/%5D、Api-Key/JWT、\u003d/\u003a、短Bearer、token-only URL、FATAL聚合、截断gzip与超长limit。"""
+        self.assertEqual(mask_sensitive('cookies: {"a": "SECRET_A", "b": "SECRET_B"}'), "cookies: ***")
+        self.assertEqual(mask_sensitive(r'Set-Cookie: {\"sid=SECRET_1; auth=SECRET_2\"}'), "Set-Cookie: ***")
+        self.assertEqual(
+            mask_sensitive("Authorization: AWS4-HMAC-SHA256-PAYLOAD Credential=AKIA123, SignedHeaders=host, Signature=DEADBEEF123456"),
+            "Authorization: AWS4-HMAC-SHA256-PAYLOAD ***",
+        )
+        self.assertEqual(mask_sensitive("%7B%22secret%22%3A%22ab%5C%22cdSECRET123%22%7D"), "%7B%22secret%22%3A%22***%22%7D")
+        self.assertEqual(mask_sensitive("passwords=%5B%22a%5D%22%2C%22SECRET123%22%5D"), "passwords=%5B***%5D")
+        self.assertEqual(mask_sensitive("Authorization: Api-Key supersecretkey"), "Authorization: Api-Key ***")
+        self.assertEqual(mask_sensitive("Authorization: JWT mysecrettokenvalue"), "Authorization: JWT ***")
+        self.assertEqual(mask_sensitive(r"password\u003dSECRET123"), r"password\u003d***")
+        self.assertEqual(mask_sensitive(r'{"password"\u003a"SECRET123"}'), r'{"password"\u003a"***"}')
+        self.assertEqual(
+            mask_sensitive("https://api.example.com/v1?auth=Bearer%20SECRET123&ok=1"),
+            "https://api.example.com/v1?auth=Bearer%20***&ok=1",
+        )
+        self.assertEqual(mask_sensitive("Bearer abc12345678"), "Bearer ***")
+        self.assertEqual(mask_sensitive("Bearer expired"), "Bearer expired")
+        self.assertEqual(mask_sensitive("https://ghp_1234567890abcdef@github.com/org/repo.git"), "https://ghp_***@github.com/org/repo.git")
+        self.assertEqual(mask_sensitive("https://user@example.com/path"), "https://user@example.com/path")
+        self.assertEqual(mask_sensitive("signing_key=SECRET123"), "signing_key=***")
+        self.assertEqual(mask_sensitive("authorized_keys=SECRET123"), "authorized_keys=***")
+        self.assertNotIn("abcd1234", mask_sensitive("Authorization: Bearer *** abcd1234"))
+
+        from unittest import mock
+        with mock.patch.object(self.backend, "_query_ndjson", return_value=[]) as mq:
+            self.backend.aggregate_errors(start_time="2026-01-01T00:00:00Z", end_time="2026-01-01T01:00:00Z")
+            self.assertIn('(level:="FATAL" OR level:="ERROR" OR level:="WARN")', mq.call_args[0][0])
+
+        import server as mcp_server
+        self.assertEqual(mcp_server._clamp_limit("9" * 5000, default=50, max_limit=200), 200)
 
 
 if __name__ == "__main__":

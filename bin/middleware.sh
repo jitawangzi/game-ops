@@ -413,9 +413,16 @@ zkui_action() {
                 printf '%s\n' "$!" > "$pid_file"
             )
             local i
+            local zpid
+            zpid="$(cat "$pid_file" 2>/dev/null || true)"
             for i in $(seq 1 20); do
+                if [[ -n "$zpid" ]] && ! kill -0 "$zpid" 2>/dev/null; then
+                    rm -f "$pid_file"
+                    log_error "ZKUI 启动失败（进程已退出），请查看日志: ${out_log}"
+                    return 1
+                fi
                 if is_port_listening "$port"; then
-                    log_info "ZKUI 启动成功 (PID: $(cat "$pid_file"), Port: ${port})"
+                    log_info "ZKUI 启动成功 (PID: ${zpid}, Port: ${port})"
                     return 0
                 fi
                 sleep 1

@@ -99,13 +99,26 @@ build_java_cmd() {
         JAVA_CMD_ARR+=("$opt")
     done
 
-    # 可选：远程调试 JDWP
-    if [[ "${ENABLE_JDWP:-0}" == "1" && -n "${JDWP_PORT:-}" ]]; then
-        JAVA_CMD_ARR+=("-agentlib:jdwp=transport=dt_socket,address=*:${JDWP_PORT},server=y,suspend=n")
+    local _sc_run_mode="${SERVER_RUN_MODE:-}"
+    local _sc_is_prod=0
+    if [[ "${_sc_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV:-}" == prod* ]]; then
+        _sc_is_prod=1
     fi
 
-    # 可选：JMX
+    # 可选：远程调试 JDWP（生产默认拦截；默认仅监听本机回环）
+    if [[ "${ENABLE_JDWP:-0}" == "1" && -n "${JDWP_PORT:-}" ]]; then
+        if [[ "$_sc_is_prod" -eq 1 && "${ALLOW_PROD_DEBUG:-0}" != "1" ]]; then
+            die "安全拦截：生产环境禁止开启 ENABLE_JDWP=1（如确需应急排查请显式设置 ALLOW_PROD_DEBUG=1 并限内网）"
+        fi
+        local _jdwp_host="${JDWP_BIND_HOST:-127.0.0.1}"
+        JAVA_CMD_ARR+=("-agentlib:jdwp=transport=dt_socket,address=${_jdwp_host}:${JDWP_PORT},server=y,suspend=n")
+    fi
+
+    # 可选：JMX（生产默认拦截无鉴权/无SSL JMX）
     if [[ "${ENABLE_JMX:-0}" == "1" && -n "${JMX_PORT:-}" ]]; then
+        if [[ "$_sc_is_prod" -eq 1 && "${ALLOW_PROD_DEBUG:-0}" != "1" ]]; then
+            die "安全拦截：生产环境禁止开启无鉴权 JMX (ENABLE_JMX=1)"
+        fi
         JAVA_CMD_ARR+=(
             "-Dcom.sun.management.jmxremote"
             "-Dcom.sun.management.jmxremote.port=${JMX_PORT}"
@@ -408,7 +421,8 @@ do_health() {
         return 1
     fi
 
-    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" && "${SERVER_RUN_MODE^^}" != "PRODUCTION" && "${IS_PRODUCTION:-0}" != "1" ]]; then
+    local _gm_run_mode="${SERVER_RUN_MODE:-}"
+    if [[ "${SERVER_NAME}" == "gameserver" && -n "${GM_HTTP_PORT:-}" && "${_gm_run_mode^^}" != "PRODUCTION" && "${IS_PRODUCTION:-0}" != "1" ]]; then
         if is_port_listening "$GM_HTTP_PORT"; then
             log_info "${PROCESS_NAME} GM 控制台端口 ${GM_HTTP_PORT} 正常监听"
         else

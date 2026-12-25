@@ -60,7 +60,7 @@ init_record_table() {
 CREATE TABLE IF NOT EXISTS sql_updates (
     id INT AUTO_INCREMENT PRIMARY KEY,
     sql_hash VARCHAR(64) NOT NULL,
-    sql_content TEXT NOT NULL,
+    sql_content MEDIUMTEXT NOT NULL,
     execute_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY unique_sql (sql_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

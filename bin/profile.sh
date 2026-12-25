@@ -99,7 +99,8 @@ require_running_pid() {
 guard_production() {
     local allow_prod="$1"
     local settings="${2:-profile}"
-    if [[ "${SERVER_RUN_MODE^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV:-}" == "prod" ]]; then
+    local _run_mode="${SERVER_RUN_MODE:-}"
+    if [[ "${_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV:-}" == prod* ]]; then
         if [[ "$allow_prod" != "1" ]]; then
             die "安全拦截：禁止默认对生产环境 (${OPS_ENV}/${SERVER_RUN_MODE}) 执行性能采样；如确需线上低开销排查，请使用 --settings default --allow-prod"
         fi
