@@ -2862,6 +2862,29 @@ class LogMcpTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             vl_mod._validate_and_split_url("http://127.0.0.1:9428/a/%2e%2e/b")
 
+    def test_round41_url_multi_pct40(self) -> None:
+        """回归测试：第41轮 Rule 2 无字面量 @ 的多 %40 / %40+%2540 / 多 %2540 贪婪截断到最后分隔符。"""
+        self.assertEqual(
+            mask_sensitive("https://user:a%40b%40c%40host.com/api"),
+            "https://user:***%40host.com/api",
+        )
+        self.assertEqual(
+            mask_sensitive("https://user:abc%40def%2540host.com/api"),
+            "https://user:***%2540host.com/api",
+        )
+        self.assertEqual(
+            mask_sensitive("https://user:a%2540b%2540host.com/api"),
+            "https://user:***%2540host.com/api",
+        )
+        self.assertEqual(
+            mask_sensitive("https://user:pass%40word@host.com/api"),
+            "https://user:***@host.com/api",
+        )
+        self.assertEqual(
+            mask_sensitive("https://example.com:8080/api?email=a%40b.com"),
+            "https://example.com:8080/api?email=a%40b.com",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

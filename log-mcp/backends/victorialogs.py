@@ -69,7 +69,7 @@ _SECRET_PEM_KEY_PATTERN = re.compile(
     r"(?is)(-----BEGIN [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----|\r?\n$|$)"
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
-    r'''(?i)([a-z][a-z0-9+.-]{0,15}:(?:\\{0,7}/\\{0,7}/)(?:[^/ \t\r\n\f\x0b:@"'\\]{0,256}:|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))(?:[^/?# \t\r\n\f\x0b,"'\\&]+(@)|(?:[^/?# \t\r\n\f\x0b,"'\\&%]|(?:%[^4\r\n]|%4[^0\r\n]))+(%(?:25)?40))'''
+    r'''(?i)([a-z][a-z0-9+.-]{0,15}:(?:\\{0,7}/\\{0,7}/)(?:[^/ \t\r\n\f\x0b:@"'\\]{0,256}:|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))[^/?# \t\r\n\f\x0b,"'\\&]+(@|%(?:25)?40)'''
 )
 _SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN = re.compile(
     rf'''(?i)([a-z][a-z0-9+.-]{{0,15}}(?::|%(?:25)?3a)(?:\\{{0,7}}(?:/|%2f)){{2}}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,256}}(?:{_SECRET_SINGLE_ENC_USER_ESC}[^/ \t\r\n\f\x0b:@"'\\&%]{{0,64}}){{0,16}}(?::|%(?:25)?3a))(?:[^/?# \t\r\n\f\x0b,"'\\&%]+(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{0,128}}|(?:{_SECRET_SINGLE_ENC_PASS_ESC}[^/?# \t\r\n\f\x0b,"'\\&%]*){{1,128}})(@|%(?:25)?40)'''
@@ -186,7 +186,7 @@ _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
 
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_PEM_KEY_PATTERN, r"\1***\2", "${1}***${2}"),
-    (_SECRET_URL_USERINFO_PATTERN, r"\1***\2\3", "${1}***${2}${3}"),
+    (_SECRET_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_ENCODED_URL_USERINFO_DOUBLE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
