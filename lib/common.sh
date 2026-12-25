@@ -300,7 +300,7 @@ curl_config_escape() {
 rotate_daemon_log_file() {
     local log_file="$1"
     local max_bytes="${2:-52428800}"
-    if [[ -f "/etc/logrotate.d/game-ops-logging" ]]; then
+    if [[ -f "/etc/logrotate.d/game-ops-logging" ]] && has_cmd logrotate && grep -Fq -- "$log_file" /etc/logrotate.d/game-ops-logging 2>/dev/null; then
         return 0
     fi
     if [[ -f "$log_file" ]]; then
@@ -382,11 +382,25 @@ acquire_service_lock() {
                     is_dead=1
                 fi
                 if [[ "$is_dead" -eq 1 ]]; then
-                    log_warn "检测到陈旧回退锁 ${lock_dir} (holder PID=${holder_pid} 已退出)，正在自动清理..."
-                    rm -f "${lock_dir}/pid" 2>/dev/null || true
-                    rmdir "$lock_dir" 2>/dev/null || true
+                    local stale_dir="${lock_dir}.stale.$$"
+                    if mv "$lock_dir" "$stale_dir" 2>/dev/null; then
+                        log_warn "检测到陈旧回退锁 ${lock_dir} (holder PID=${holder_pid} 已退出)，正在原子清理..."
+                        rm -rf -- "$stale_dir" 2>/dev/null || true
+                    fi
                     continue
                 fi
+            fi
+        elif [[ -d "$lock_dir" ]]; then
+            local dir_mtime now_ts
+            dir_mtime="$(stat -c %Y "$lock_dir" 2>/dev/null || echo 0)"
+            now_ts="$(date +%s)"
+            if [[ "$dir_mtime" =~ ^[0-9]+$ && "$dir_mtime" -gt 0 && $((now_ts - dir_mtime)) -ge 10 ]]; then
+                local stale_dir="${lock_dir}.stale.$$"
+                if mv "$lock_dir" "$stale_dir" 2>/dev/null; then
+                    log_warn "检测到无 PID 的孤儿回退锁 ${lock_dir}（超 10s），正在原子清理..."
+                    rm -rf -- "$stale_dir" 2>/dev/null || true
+                fi
+                continue
             fi
         fi
         waited=$((waited + 1))

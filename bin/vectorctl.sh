@@ -61,6 +61,12 @@ if [[ "${VICTORIALOGS_AUTH_USER:-}" == *:* ]]; then
 fi
 
 VEC_HOME="${VECTOR_HOME:-/server/vector}"
+while [[ "$VEC_HOME" != "/" && "$VEC_HOME" == */ ]]; do
+    VEC_HOME="${VEC_HOME%/}"
+done
+if [[ "$VEC_HOME" != /* ]]; then
+    die "VECTOR_HOME 必须为绝对路径，当前值: ${VEC_HOME}"
+fi
 VEC_BIN="${VEC_HOME}/bin/vector"
 VEC_DATA="${VEC_HOME}/data"
 VEC_CFG_DIR="${VEC_HOME}/config"

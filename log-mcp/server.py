@@ -397,8 +397,8 @@ def _parse_levels(raw: Any) -> list[str] | None:
         if not isinstance(item, str) or not item.strip():
             raise ValueError(f"非法参数 levels[{idx}]: 必须为非空字符串，收到 {item!r}")
         text = item.strip()
-        if len(text) > 32:
-            raise ValueError(f"非法参数 levels[{idx}]: 长度超过上限 (32 字符)")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", text):
+            raise ValueError(f"非法参数 levels[{idx}]: 仅允许 1..32 位字母/数字/_/-，收到 {text!r}")
         parsed.append(text)
     return parsed or None
 
@@ -518,8 +518,10 @@ def call_tool(backend: LogBackend, name: str, arguments: dict[str, Any] | None) 
 
 
 def _is_valid_rpc_id(val: Any) -> bool:
-    """JSON-RPC 2.0 合法请求 id 仅允许非 bool 的 int 或 str。"""
-    return isinstance(val, str) or (isinstance(val, int) and not isinstance(val, bool))
+    """JSON-RPC 2.0 合法请求 id 仅允许非 bool 的 int 或不含孤立代理项的 str。"""
+    if isinstance(val, str):
+        return not any(0xD800 <= ord(c) <= 0xDFFF for c in val)
+    return isinstance(val, int) and not isinstance(val, bool)
 
 
 def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
@@ -587,10 +589,11 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
                     "error": {"code": -32602, "message": "Invalid params: tool name must be a non-empty string"},
                 }
             if not any(t["name"] == tool_name for t in TOOL_DEFINITIONS):
+                safe_tool = mask_sensitive(tool_name[:128])
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "error": {"code": -32602, "message": f"Invalid params: Unknown tool: {mask_sensitive(tool_name)}"},
+                    "error": {"code": -32602, "message": f"Invalid params: Unknown tool: {safe_tool}"},
                 }
             raw_args = params.get("arguments")
             if raw_args is not None and not isinstance(raw_args, dict):
@@ -612,10 +615,11 @@ def handle_rpc_request(backend: LogBackend, req: Any) -> dict[str, Any] | None:
                     "isError": True,
                 }
         else:
+            safe_method = mask_sensitive(method[:128])
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "error": {"code": -32601, "message": f"Method not found: {mask_sensitive(method)}"},
+                "error": {"code": -32601, "message": f"Method not found: {safe_method}"},
             }
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
     except Exception as exc:

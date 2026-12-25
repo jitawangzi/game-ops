@@ -115,7 +115,11 @@ redis_action() {
             if [[ -f "$pid_file" ]]; then
                 local pid
                 pid="$(tr -dc '0-9' < "$pid_file" 2>/dev/null || true)"
-                [[ -n "$pid" ]] && kill -TERM "$pid" 2>/dev/null || true
+                if [[ -n "$pid" ]] && is_pid_matching "$pid" "redis-server"; then
+                    kill -TERM "$pid" 2>/dev/null || true
+                elif [[ -n "$pid" ]]; then
+                    log_warn "忽略不匹配的陈旧 Redis PID (${pid})，避免误杀无关进程"
+                fi
             fi
 
             local i

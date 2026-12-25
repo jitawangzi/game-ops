@@ -64,13 +64,16 @@ if [[ ! "$VLOGS_START_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_START_TIMEOUT_
     die "VICTORIALOGS_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VLOGS_START_TIMEOUT_SEC}"
 fi
 VLOGS_START_TIMEOUT_SEC="$((10#$VLOGS_START_TIMEOUT_SEC))"
-VLOGS_MAX_LINE_SIZE_BYTES="${VICTORIALOGS_MAX_LINE_SIZE_BYTES:-1048576}"
+VLOGS_MAX_LINE_SIZE_BYTES="${VICTORIALOGS_MAX_LINE_SIZE_BYTES:-2097152}"
 if [[ ! "$VLOGS_MAX_LINE_SIZE_BYTES" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_MAX_LINE_SIZE_BYTES < 1024 )); then
     die "VICTORIALOGS_MAX_LINE_SIZE_BYTES 必须为 >= 1024 的整数，当前值: ${VLOGS_MAX_LINE_SIZE_BYTES}"
 fi
 VLOGS_MAX_LINE_SIZE_BYTES="$((10#$VLOGS_MAX_LINE_SIZE_BYTES))"
 
 VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
+while [[ "$VLOGS_HOME" != "/" && "$VLOGS_HOME" == */ ]]; do
+    VLOGS_HOME="${VLOGS_HOME%/}"
+done
 if [[ "$VLOGS_HOME" != /* ]]; then
     die "VICTORIALOGS_HOME 必须为绝对路径，当前值: ${VLOGS_HOME}"
 fi
@@ -94,8 +97,8 @@ else
     VLOGS_LISTEN="${VICTORIALOGS_LISTEN}"
 fi
 VLOGS_RETENTION="${VICTORIALOGS_RETENTION:-14d}"
-if [[ ! "$VLOGS_RETENTION" =~ ^[1-9][0-9]*([hHdDwWyY]|M)?$ ]]; then
-    die "VICTORIALOGS_RETENTION 格式非法（最低 1d，示例: 14d / 30d / 72h / 1y / 2M），当前值: ${VLOGS_RETENTION}"
+if [[ ! "$VLOGS_RETENTION" =~ ^[1-9][0-9]*([hHdDwWyY]|M)$ ]]; then
+    die "VICTORIALOGS_RETENTION 格式非法（必须带单位且最低 1d，示例: 14d / 30d / 72h / 1y / 2M），当前值: ${VLOGS_RETENTION}"
 fi
 if [[ "$VLOGS_RETENTION" =~ ^([0-9]+)[hH]$ ]] && (( 10#${BASH_REMATCH[1]} < 24 )); then
     die "VICTORIALOGS_RETENTION 不可低于 1d (24h)，当前值: ${VLOGS_RETENTION}"

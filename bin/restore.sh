@@ -111,7 +111,7 @@ main() {
         local rc=$?
         trap - EXIT INT TERM
         if [[ "${_RESTORE_KEEP_STAGING:-0}" != "1" && -n "${_RESTORE_STAGING_DIR:-}" && -d "${_RESTORE_STAGING_DIR}" ]]; then
-            rm -rf "${_RESTORE_STAGING_DIR}"
+            rm -rf "${_RESTORE_STAGING_DIR}" || true
         fi
         if declare -F _cleanup_fallback_locks >/dev/null 2>&1; then
             _cleanup_fallback_locks "$rc" || true

@@ -718,9 +718,17 @@ class LogMcpTest(unittest.TestCase):
                 zip(found, vl_mod._SECRET_RULES), start=1
             ):
                 normalized_vrl = vrl_pat.replace(r"\x27", "'")
+                # VRL（Rust regex 线性引擎）天然免疫回溯 ReDoS 且不支持前瞻，仅在此处剥离 Python/Java 为防回溯添加的 3 类负向前瞻
+                normalized_py = (
+                    py_pat.pattern
+                    .replace(r'(?!\\\\\\"(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))', "")
+                    .replace(r"(?!\\\\\\'(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))", "")
+                    .replace(r"(?!\\\\u0022)", "")
+                    .replace(r"(?!\\\\u0027)", "")
+                )
                 self.assertEqual(
                     normalized_vrl,
-                    py_pat.pattern,
+                    normalized_py,
                     f"{var_name} 第 {idx} 条脱敏正则与 victorialogs.py 不一致",
                 )
                 self.assertEqual(
@@ -2673,7 +2681,11 @@ class LogMcpTest(unittest.TestCase):
         for var in ("low_msg_str", "low_stack_str", "low_bi_msg"):
             m_pf = re.search(rf"may_sens_{var[4:]} = ([^\n]+)", vec_text)
             self.assertIsNotNone(m_pf, f"Missing prefilter line for {var}")
-            for kw in ("eyJ", "-----begin", "bearer", "sess", r"\\u003"):
+            for kw in (
+                "eyJ", "-----begin", "bearer", "sess", r"\\u003",
+                "pass", "pwd", "jwt", "tok", "sec", "key", "sig",
+                "code", "tick", "rece", "cred", "auth", "cook",
+            ):
                 self.assertIn(kw, m_pf.group(1), f"Missing {kw} in {var} prefilter")
 
         parent_root = pathlib.Path(__file__).resolve().parents[2]
@@ -2696,13 +2708,14 @@ class LogMcpTest(unittest.TestCase):
                     lit,
                 )
             start_idx = java_text.find("SECRET_PEM_KEY_PATTERN.matcher")
-            block = java_text[start_idx:start_idx + 8000]
+            end_idx = java_text.find("catch (StackOverflowError", start_idx)
+            block = java_text[start_idx:end_idx] if end_idx > start_idx else java_text[start_idx:]
             ordered = [
                 n for n in re.findall(r"\b(SECRET_[A-Z0-9_]+_PATTERN)\b", block)
                 if n in java_patterns
-            ][:len(vl._SECRET_RULES)]
+            ]
             self.assertEqual(len(ordered), len(vl._SECRET_RULES))
-            java_repls = re.findall(r'\.matcher\([^)]+\)\.replaceAll\("([^"]+)"\)', block)[:len(vl._SECRET_RULES)]
+            java_repls = re.findall(r'\.matcher\([^)]+\)\.replaceAll\("([^"]+)"\)', block)
             self.assertEqual(len(java_repls), len(vl._SECRET_RULES))
 
             def _strip_java_possessive(rule_name: str, p: str) -> str:
@@ -2725,7 +2738,7 @@ class LogMcpTest(unittest.TestCase):
                     "SECRET_BRACKET_PATTERN",
                 ) and res.endswith(")++"):
                     return res[:-3] + ")+"
-                if rule_name == "SECRET_MULTI_COOKIE_PATTERN":
+                if rule_name in ("SECRET_MULTI_COOKIE_PATTERN", "SECRET_JSON_OBJ_KV_PATTERN"):
                     return (
                         res.replace(r'(?:[^"\\\r\n]|\\[^\r\n])*+', r'(?:[^"\\\r\n]|\\[^\r\n])*')
                         .replace(r"(?:[^'\\\r\n]|\\[^\r\n])*+", r"(?:[^'\\\r\n]|\\[^\r\n])*")
@@ -2748,19 +2761,15 @@ class LogMcpTest(unittest.TestCase):
                     "SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN",
                     "SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN",
                     "SECRET_PLAIN_LIST_VALUE_PATTERN",
+                    "SECRET_UNICODE_QUOTED_KV_PATTERN",
                 ):
-                    res = (
+                    return (
                         res.replace(r"(?:[ \t\r\n]|\\[nrt])*+", r"(?:[ \t\r\n]|\\[nrt])*")
                         .replace(r"(?:\\[nrt][ \t\r\n]*)*+", r"(?:\\[nrt][ \t\r\n]*)*")
                         .replace(r"){0,64}+", r"){0,64}")
                         .replace(r"){0,512}+", r"){0,512}")
                         .replace(r"){0,2048}+", r"){0,2048}")
                     )
-                    if rule_name == "SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN":
-                        res = res.replace(r'(?!\\\\\\"(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))', "")
-                    elif rule_name == "SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN":
-                        res = res.replace(r"(?!\\\\\\'(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))", "")
-                    return res
                 return res
 
             for idx, (entry, name, j_repl) in enumerate(zip(vl._SECRET_RULES, ordered, java_repls), 1):
@@ -2774,7 +2783,9 @@ class LogMcpTest(unittest.TestCase):
         else:
             if os.environ.get("REQUIRE_JAVA_PARITY") == "1":
                 self.fail("REQUIRE_JAVA_PARITY=1 but sibling server LogContext.java was not found")
-            sys.stderr.write("[WARN] sibling server LogContext.java not found; skipped Java 34-rule parity check\n")
+            sys.stderr.write(
+                f"[WARN] sibling server LogContext.java not found; skipped Java {len(vl._SECRET_RULES)}-rule parity check\n"
+            )
 
     def test_round37_redos_rule12_auth_cookie_jwt_and_bom(self) -> None:
         """回归测试：第37轮 Rule#12 96字节ReDoS修复、裸Bearer:、字面量\\n停步、SAS分号/空格、JWT短签名、双Scheme与Cookie裸/转义引号项。"""
@@ -3013,6 +3024,76 @@ class LogMcpTest(unittest.TestCase):
         self.assertEqual(mask_sensitive('set-cookie: {"a":{"b":{"sid":"SECRET_SC3"'), "set-cookie: ***")
         self.assertEqual(mask_sensitive('Cookie: {"a":{"b":"SEC1"}}, "ok":1'), 'Cookie: ***, "ok":1')
         self.assertEqual(mask_sensitive('Cookie: {"a":{"b":{"c":"SEC1"}}}, "ok":1'), 'Cookie: ***, "ok":1')
+
+    def test_round44_redos_p0_cloud_hmac_unicode_kv_obj_and_mcp_hardening(self) -> None:
+        """回归测试：第44轮 3 项 P0 ReDoS、TC3/ACS3/HMAC/SigV4、Unicode 引号 KV/混排数组、敏感 JSON 对象、\\u003a URL、短冒号 Bearer、长 s 折叠与 MCP 截断/代理项校验。"""
+        import time
+        import server as mcp_server
+
+        # P0-1/2/3 + P2-4: 全量 ReDoS 线性回归
+        for label, payload in (
+            ("cookie_l2", "Cookie: {" + "{}" * 40 + "a" * 2480 + '"'),
+            ("esc_dq", 'token=[\\\\\\"' + 'a\\\\\\" ,\\\\\\"' * 25 + "x"),
+            ("esc_sq", "token=[\\\\\\'" + "a\\\\\\' ,\\\\\\'" * 25 + "x"),
+            ("uni_dq", 'tokens=[\\\\u0022' + 'a\\\\u0022,\\\\u0022' * 25 + 'x' * 5000),
+            ("uni_sq", 'tokens=[\\\\u0027' + 'a\\\\u0027,\\\\u0027' * 25 + 'x' * 5000),
+            ("unclosed_800", "token=[" * 800 + "]"),
+        ):
+            t0 = time.perf_counter()
+            mask_sensitive(payload)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            self.assertLess(elapsed_ms, 200.0, f"{label} exceeded 200ms: {elapsed_ms:.2f}ms")
+
+        # P1-1: TC3 / ACS3 / HMAC / SigV4
+        self.assertEqual(
+            mask_sensitive("Authorization: TC3-HMAC-SHA256 Credential=AKID123/2026-12-25/cvm/tc3_request, SignedHeaders=content-type;host, Signature=SECRET_TC3_SIG"),
+            "Authorization: TC3-HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: ACS3-HMAC-SHA256 Credential=LTAI123,SignedHeaders=host,Signature=SECRET_ACS3_SIG"),
+            "Authorization: ACS3-HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: HMAC-SHA256 Credential=id1, Signature=SECRET_HMAC_SIG"),
+            "Authorization: HMAC-SHA256 ***",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: SigV4 Credential=id1, Signature=SECRET_SIGV4"),
+            "Authorization: SigV4 ***",
+        )
+
+        # P1-2: 字面引号内 \u0022 与 Unicode 引号 Authorization 不双打码
+        self.assertEqual(mask_sensitive(r'password="\u0022secret123\u0022"'), 'password="***"')
+        self.assertEqual(mask_sensitive(r'{"token":"abc\u0022def"}'), '{"token":"***"}')
+        self.assertEqual(mask_sensitive(r'{\u0022authorization\u0022:\u0022Bearer secret12345\u0022}'), r'{\u0022authorization\u0022:***}')
+
+        # P1-3: 混排 Unicode 引号数组
+        self.assertEqual(mask_sensitive(r'tokens: [\u0022tok1\u0022, "tok2"]'), "tokens: [***]")
+
+        # P1-4: 敏感 JSON 嵌套对象整段脱敏且保留 password={mySecret}
+        self.assertEqual(mask_sensitive('{"password":{"hash":"abc","salt":"def"}}'), '{"password":***}')
+        self.assertEqual(mask_sensitive('{"password":{"hash":"abc","salt":"def"}, "user":"alice"}'), '{"password":***, "user":"alice"}')
+        self.assertEqual(mask_sensitive("password={mySecret}"), "password=***")
+
+        # P1-5: URL userinfo \u003a / \u002f
+        self.assertEqual(mask_sensitive(r"https\u003a//user:PASS123@example.com"), r"https\u003a//user:***@example.com")
+        self.assertEqual(mask_sensitive(r"https\u003a\u002f\u002fuser\u003aPASS123@example.com"), r"https\u003a\u002f\u002fuser\u003a***@example.com")
+
+        # P2-6 & P3: 短冒号裸 Bearer 与 Unicode 长 s (U+017F) 大小写折叠
+        self.assertEqual(mask_sensitive("Bearer: ab:12345"), "Bearer: ***")
+        self.assertEqual(mask_sensitive("pa\u017f\u017fword=SECRET_LONGS"), "pa\u017f\u017fword=***")
+
+        # P2-5 & P3: 超长 method/tool_name 截断、孤立代理项 rpc id 拒绝、levels 字符集校验
+        backend = VictoriaLogsBackend("http://127.0.0.1:9428")
+        resp_m = mcp_server.handle_rpc_request(backend, {"jsonrpc": "2.0", "id": 1, "method": "x" * 5000})
+        self.assertLess(len(resp_m["error"]["message"]), 200)
+        resp_t = mcp_server.handle_rpc_request(
+            backend, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "t" * 5000}}
+        )
+        self.assertLess(len(resp_t["error"]["message"]), 200)
+        self.assertFalse(mcp_server._is_valid_rpc_id("bad\ud800id"))
+        with self.assertRaises(ValueError):
+            mcp_server._parse_levels(["ERROR\nWARN"])
 
 
 if __name__ == "__main__":

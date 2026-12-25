@@ -117,13 +117,33 @@ main() {
     fi
 
     if [[ "$skip_redis" == "0" ]]; then
-        log_info "正在清空 Redis (${REDIS_HOST}:${REDIS_PORT}, mode=${REDIS_MODE})..."
-        local -a rcmd=("${REDIS_BIN}" "-h" "${REDIS_HOST}" "-p" "${REDIS_PORT}")
-        [[ "${REDIS_MODE}" == "cluster" ]] && rcmd+=("-c")
-        if [[ -n "${REDIS_PASSWORD:-}" ]]; then
-            REDISCLI_AUTH="${REDIS_PASSWORD}" "${rcmd[@]}" FLUSHALL
+        if [[ "${REDIS_MODE:-single}" == "cluster" && -n "${REDIS_CLUSTER_NODES:-}" ]]; then
+            log_info "正在清空 Redis Cluster 全部节点 (${REDIS_CLUSTER_NODES})..."
+            local -a _nodes=()
+            IFS=' ' read -r -a _nodes <<< "${REDIS_CLUSTER_NODES}"
+            local _ep _rhost _rport
+            for _ep in "${_nodes[@]}"; do
+                [[ -n "$_ep" ]] || continue
+                _rhost="${_ep%:*}"
+                _rhost="${_rhost#[}"
+                _rhost="${_rhost%]}"
+                _rport="${_ep##*:}"
+                local -a rcmd=("${REDIS_BIN}" "-h" "${_rhost}" "-p" "${_rport}" "-c")
+                if [[ -n "${REDIS_PASSWORD:-}" ]]; then
+                    REDISCLI_AUTH="${REDIS_PASSWORD}" "${rcmd[@]}" FLUSHALL
+                else
+                    "${rcmd[@]}" FLUSHALL
+                fi
+            done
         else
-            "${rcmd[@]}" FLUSHALL
+            log_info "正在清空 Redis (${REDIS_HOST}:${REDIS_PORT}, mode=${REDIS_MODE})..."
+            local -a rcmd=("${REDIS_BIN}" "-h" "${REDIS_HOST}" "-p" "${REDIS_PORT}")
+            [[ "${REDIS_MODE}" == "cluster" ]] && rcmd+=("-c")
+            if [[ -n "${REDIS_PASSWORD:-}" ]]; then
+                REDISCLI_AUTH="${REDIS_PASSWORD}" "${rcmd[@]}" FLUSHALL
+            else
+                "${rcmd[@]}" FLUSHALL
+            fi
         fi
         log_info "Redis 清空完成"
     fi

@@ -120,6 +120,10 @@ resolve_ops_user() {
 install_logging_logrotate() {
     local tmpl="${OPS_ROOT}/config/common/logrotate-logging.conf.tmpl"
     [[ -f "$tmpl" ]] || return 0
+    if ! has_cmd logrotate; then
+        log_warn "未检测到 logrotate 命令，跳过安装 /etc/logrotate.d/game-ops-logging（将由脚本兜底轮转）"
+        return 0
+    fi
 
     local vec_log="${VECTOR_HOME:-/server/vector}/logs/vector.log"
     local vlogs_log="${VICTORIALOGS_HOME:-/server/victorialogs}/logs/victorialogs.log"
