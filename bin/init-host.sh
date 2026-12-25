@@ -125,8 +125,11 @@ install_logging_logrotate() {
         return 0
     fi
 
-    local vec_log="${VECTOR_HOME:-/server/vector}/logs/vector.log"
-    local vlogs_log="${VICTORIALOGS_HOME:-/server/victorialogs}/logs/victorialogs.log"
+    local vec_home vlogs_home
+    vec_home="$(normalize_abs_dir "VECTOR_HOME" "${VECTOR_HOME:-/server/vector}")"
+    vlogs_home="$(normalize_abs_dir "VICTORIALOGS_HOME" "${VICTORIALOGS_HOME:-/server/victorialogs}")"
+    local vec_log="${vec_home}/logs/vector.log"
+    local vlogs_log="${vlogs_home}/logs/victorialogs.log"
     assert_no_control_chars "VECTOR_LOG_FILE" "$vec_log"
     assert_no_control_chars "VLOGS_LOG_FILE" "$vlogs_log"
     if [[ "$vec_log" == *\"* || "$vec_log" == *\\* || "$vlogs_log" == *\"* || "$vlogs_log" == *\\* ]]; then

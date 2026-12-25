@@ -51,6 +51,7 @@ usage() {
   --force                     jfr-start 时强制覆盖同名运行中录制
   --keep <N>                  prune 保留最新份数（默认 20）
   --top <N>                   heap-histo 显示类数量（默认 40）
+  --live                      capture / heap-histo 仅统计存活对象（注意：会触发一次 Full GC STW；默认 -all 不触发）
   --allow-prod                显式允许对 PRODUCTION 环境采样（默认拦截高开销 profile）
   -h, --help                  显示帮助
 
@@ -99,9 +100,7 @@ require_running_pid() {
 guard_production() {
     local allow_prod="$1"
     local settings="${2:-profile}"
-    local _run_mode="${SERVER_RUN_MODE:-}"
-    local _ops_env="${OPS_ENV:-}"
-    if [[ "${_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${_ops_env,,}" == prod* ]]; then
+    if is_production_env; then
         if [[ "$allow_prod" != "1" ]]; then
             die "安全拦截：禁止默认对生产环境 (${OPS_ENV}/${SERVER_RUN_MODE:-unset}) 执行性能采样；如确需线上低开销排查，请使用 --settings default --allow-prod"
         fi
@@ -685,6 +684,7 @@ do_capture() {
     local tag="$8"
     local explicit_out="$9"
     local allow_prod="${10}"
+    local live_histo="${11:-0}"
 
     guard_production "$allow_prod" "$settings"
     ensure_java || return 1
@@ -721,8 +721,10 @@ do_capture() {
 
     local gc_log="${SERVICE_LOG_DIR}/gc/gc.log"
     local gc_start_line=0
+    local gc_start_inode=""
     if [[ "$enable_gc" == "1" && -f "$gc_log" ]]; then
         gc_start_line="$(wc -l < "$gc_log" 2>/dev/null || echo 0)"
+        gc_start_inode="$(stat -c %i "$gc_log" 2>/dev/null || echo "")"
     fi
 
     # 2. 启动有界 JFR 录制
@@ -752,9 +754,21 @@ do_capture() {
     fi
     if [[ "$enable_gc" == "1" ]]; then
         "${JAVA_HOME}/bin/jcmd" "$pid" GC.heap_info > "${out_dir}/heap-post.txt" 2>&1 || true
-        "${JAVA_HOME}/bin/jcmd" "$pid" GC.class_histogram > "${out_dir}/heap-histo.txt" 2>&1 || true
+        if [[ "$live_histo" == "1" ]]; then
+            log_warn "已启用 --live，执行 GC.class_histogram 将触发一次 Full GC (STW)..."
+            "${JAVA_HOME}/bin/jcmd" "$pid" GC.class_histogram > "${out_dir}/heap-histo.txt" 2>&1 || true
+        else
+            "${JAVA_HOME}/bin/jcmd" "$pid" GC.class_histogram -all > "${out_dir}/heap-histo.txt" 2>&1 || true
+        fi
         if [[ -f "$gc_log" ]]; then
-            tail -n +"$((gc_start_line + 1))" "$gc_log" > "${out_dir}/gc-window.log" 2>/dev/null || true
+            local gc_end_inode=""
+            gc_end_inode="$(stat -c %i "$gc_log" 2>/dev/null || echo "")"
+            if [[ -n "$gc_start_inode" && -n "$gc_end_inode" && "$gc_start_inode" != "$gc_end_inode" ]]; then
+                log_warn "检测到 GC 日志在采样窗口内发生轮转 (inode ${gc_start_inode} -> ${gc_end_inode})，从新文件首行截取 gc-window.log"
+                cat "$gc_log" > "${out_dir}/gc-window.log" 2>/dev/null || true
+            else
+                tail -n +"$((gc_start_line + 1))" "$gc_log" > "${out_dir}/gc-window.log" 2>/dev/null || true
+            fi
         fi
     fi
 
@@ -799,6 +813,7 @@ do_heap_histo() {
     local tag="$2"
     local explicit_out="$3"
     local allow_prod="$4"
+    local live_histo="${5:-0}"
 
     guard_production "$allow_prod" "default"
     ensure_java || return 1
@@ -808,10 +823,15 @@ do_heap_histo() {
     local out_dir
     out_dir="$(make_output_dir "$explicit_out" "${tag:-heap}")"
 
-    log_info "采集堆概况与类直方图 (PID=${pid}, top=${top_n})..."
+    log_info "采集堆概况与类直方图 (PID=${pid}, top=${top_n}, live=${live_histo})..."
     "${JAVA_HOME}/bin/jcmd" "$pid" GC.heap_info | tee "${out_dir}/heap-post.txt"
     echo "--- Top ${top_n} Classes ---"
-    "${JAVA_HOME}/bin/jcmd" "$pid" GC.class_histogram > "${out_dir}/heap-histo.txt"
+    if [[ "$live_histo" == "1" ]]; then
+        log_warn "已启用 --live，执行 GC.class_histogram 将触发一次 Full GC (STW)..."
+        "${JAVA_HOME}/bin/jcmd" "$pid" GC.class_histogram > "${out_dir}/heap-histo.txt"
+    else
+        "${JAVA_HOME}/bin/jcmd" "$pid" GC.class_histogram -all > "${out_dir}/heap-histo.txt"
+    fi
     head -n "$((top_n + 4))" "${out_dir}/heap-histo.txt"
     tail -n 2 "${out_dir}/heap-histo.txt"
     echo "PROFILE_DIR=${out_dir}"
@@ -989,6 +1009,7 @@ main() {
     local force="0"
     local keep="${PROFILE_RETENTION_COUNT:-20}"
     local top_n="40"
+    local live_histo="0"
     local allow_prod="0"
 
     while [[ $# -gt 0 ]]; do
@@ -1007,6 +1028,7 @@ main() {
             --force)          force="1"; shift ;;
             --keep)           [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; keep="$2"; shift 2 ;;
             --top)            [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; top_n="$2"; shift 2 ;;
+            --live)           live_histo="1"; shift ;;
             --allow-prod)     allow_prod="1"; shift ;;
             -h|--help)        usage; exit 0 ;;
             *)                die "未知选项: $1" ;;
@@ -1037,9 +1059,9 @@ main() {
     load_ops_config "$service" "$env_name"
 
     case "$action" in
-        capture)    do_capture "$duration" "$settings" "$enable_cpu_time" "$enable_vthreads" "$enable_mid_vthreads" "$enable_gc" "$method_timing" "$tag" "$out_dir" "$allow_prod" ;;
+        capture)    do_capture "$duration" "$settings" "$enable_cpu_time" "$enable_vthreads" "$enable_mid_vthreads" "$enable_gc" "$method_timing" "$tag" "$out_dir" "$allow_prod" "$live_histo" ;;
         vthreads)   do_vthreads "$tag" "$out_dir" "$allow_prod" ;;
-        heap-histo) do_heap_histo "$top_n" "$tag" "$out_dir" "$allow_prod" ;;
+        heap-histo) do_heap_histo "$top_n" "$tag" "$out_dir" "$allow_prod" "$live_histo" ;;
         jfr-start)  do_jfr_start "$rec_name" "$settings" "$duration" "$enable_cpu_time" "$method_timing" "$tag" "$out_dir" "$allow_prod" "$force" ;;
         jfr-stop)   do_jfr_stop "$rec_name" "$out_dir" ;;
         jfr-status) do_jfr_status ;;

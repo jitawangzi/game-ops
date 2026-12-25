@@ -80,10 +80,7 @@ main() {
     local ep host port
     while IFS= read -r ep; do
         [[ -n "$ep" ]] || continue
-        host="${ep%:*}"
-        host="${host#[}"
-        host="${host%]}"
-        port="${ep##*:}"
+        parse_host_port "$ep" host port || die "非法 Redis 节点地址（期望 host:port 或 [ipv6]:port）: ${ep}"
         log_info "=== Redis ${host}:${port} ==="
         case "$action" in
             info)

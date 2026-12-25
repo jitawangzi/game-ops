@@ -52,24 +52,33 @@ _SECRET_COOKIE_CONT = (
 )
 _SECRET_STRUCTURED_AUTH_VAL = r'''(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\{3}"[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\{3}"|\\\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\\\"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%]*(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^2 \t\r\n\f\x0b&])[^& \t\r\n\f\x0b;"'\\\}\)\]%]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]+(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&]|%2[^0256cC \t\r\n\f\x0b&]|%25[^2 \t\r\n\f\x0b&]|%252[^026cC \t\r\n\f\x0b&])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%]*){1,64})'''
 _SECRET_STRUCTURED_AUTH_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
+_SECRET_STRUCTURED_AUTH_COMMA_KEY = r"(?:Credential|Signature|HashedRequestPayload|Headers|AccessKeyId|Date|Expires|oauth_[A-Za-z0-9_.-]*|mchid|nonce_str|timestamp|serial_no|sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|realm|nonce|mac|ts|ext|app|dlg|id|hash|bodyhash|qop|nc|cnonce|response|uri|username|opaque|algorithm|userhash|domain|stale|charset|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred|digest|hmac)[A-Za-z0-9_.-]*)"
+_SECRET_STRUCTURED_AUTH_CONT_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|{_SECRET_STRUCTURED_AUTH_COMMA_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
 _SECRET_STRUCTURED_AUTH_SEMI_KEY = r"(?:oauth_[A-Za-z0-9_.-]*|mchid|nonce_str|timestamp|serial_no|sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|realm|nonce|mac|signature|ts|ext|app|dlg|id|hash|qop|nc|cnonce|response|uri|username|opaque|algorithm|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred)[A-Za-z0-9_.-]*)"
 _SECRET_SINGLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_SINGLE_ENC_PASS_ESC = r"(?:%[^23 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&])"
 _SECRET_DOUBLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^356f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&]|%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^af \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
 _SECRET_DOUBLE_ENC_PASS_ESC = r"(?:%[^2 \t\r\n\f\x0b&]|%2[^5 \t\r\n\f\x0b&]|%25[^23 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^f \t\r\n\f\x0b&])"
 _SECRET_DQ_ITEM = r'''[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}'''
-_SECRET_DQ_U_ITEM = r'''[^"\\\r\n]*(?:(?:(?!\\\\u0022)\\[^u\r\n]|\\u[^0\r\n]|\\u0[^0\r\n]|\\u00[^2\r\n]|\\u002[^2\r\n])[^"\\\r\n]*){0,64}'''
+_SECRET_DQ_U_ITEM = r'''[^"\\\r\n]*(?:(?:\\[^u\\\r\n]|\\u[^0\r\n]|\\u0[^0\r\n]|\\u00[^2\r\n]|\\u002[^2\r\n]|\\\\[^u\\\r\n]|\\\\u[^0\r\n]|\\\\u0[^0\r\n]|\\\\u00[^2\r\n]|\\\\u002[^2\r\n]|\\\\\\\\)[^"\\\r\n]*){0,64}'''
 _SECRET_SQ_ITEM = r'''[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'''
-_SECRET_SQ_U_ITEM = r'''[^'\\\r\n]*(?:(?:(?!\\\\u0027)\\[^u\r\n]|\\u[^0\r\n]|\\u0[^0\r\n]|\\u00[^2\r\n]|\\u002[^7\r\n])[^'\\\r\n]*){0,64}'''
+_SECRET_SQ_U_ITEM = r'''[^'\\\r\n]*(?:(?:\\[^u\\\r\n]|\\u[^0\r\n]|\\u0[^0\r\n]|\\u00[^2\r\n]|\\u002[^7\r\n]|\\\\[^u\\\r\n]|\\\\u[^0\r\n]|\\\\u0[^0\r\n]|\\\\u00[^2\r\n]|\\\\u002[^7\r\n]|\\\\\\\\)[^'\\\r\n]*){0,64}'''
 _SECRET_ESC_DQ_ITEM = r'''[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}'''
 _SECRET_ESC_SQ_ITEM = r'''[^'\\\r\n]*(?:(?:\\{7}'|\\{5}'|\\\\\\\\|\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])[^'\\\r\n]*){0,64}'''
-_SECRET_ESC_DQ_LIST_ITEM = r'''[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|(?!\\\\\\"(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}'''
-_SECRET_ESC_SQ_LIST_ITEM = r'''[^'\\\r\n]*(?:(?:\\{7}'|\\{5}'|\\\\\\\\|(?!\\\\\\'(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))\\\\\\'|\\\\[^'\\\r\n]|\\[^'\\\r\n])[^'\\\r\n]*){0,64}'''
+_SECRET_ESC_DQ_LIST_ITEM = r'''[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\\\"[^,\]\\\r\n]|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}'''
+_SECRET_ESC_SQ_LIST_ITEM = r'''[^'\\\r\n]*(?:(?:\\{7}'|\\{5}'|\\\\\\\\|\\\\\\'[^,\]\\\r\n]|\\\\[^'\\\r\n]|\\[^'\\\r\n])[^'\\\r\n]*){0,64}'''
+_SECRET_TRIPLE_ESC_DQ_ITEM = r'''[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}'''
+_SECRET_TRIPLE_ESC_SQ_ITEM = r'''[^'\\\r\n]*(?:(?:\\{7}'|\\{5}'|\\\\\\\\|\\\\[^'\\\r\n]|\\[^'\\\r\n])[^'\\\r\n]*){0,64}'''
 _SECRET_LIST_QUOTED_ITEM = rf'''(?:"{_SECRET_DQ_ITEM}"|'{_SECRET_SQ_ITEM}'|\\"{_SECRET_ESC_DQ_ITEM}\\"|\\'{_SECRET_ESC_SQ_ITEM}\\')'''
 _SECRET_PREFIX_BOUNDARY = r"(?:^|\\[nrt]|%(?:25)?(?:2[026789bBcCfF]|0[9adAD]|3[aAbBdDfF]|5[bBcC])|[^A-Za-z0-9_])"
+_SECRET_PEM_UNCLOSED_LINE = r'''(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Armor)[ \t]*:[^\r\n"']*|[A-Za-z0-9+/]{2,}={0,2}(?:[ \t]+[A-Za-z0-9+/]{2,}={0,2}){0,16})'''
+_SECRET_PEM_NL_SEP = r"(?:[ \t]*(?:\\r?\\n|\r?\n)[ \t]*){1,4}"
 
 _SECRET_PEM_KEY_PATTERN = re.compile(
-    r"(?is)(-----BEGIN [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----|\r?\n$|$)"
+    r"(?is)(-----BEGIN [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 _-]{0,64}?PRIVATE KEY(?: BLOCK)?-----)"
+)
+_SECRET_PEM_UNCLOSED_KEY_PATTERN = re.compile(
+    rf'''(?i)(-----BEGIN [A-Z0-9 _-]{{0,64}}?PRIVATE KEY(?: BLOCK)?-----)(?:[ \t]*{_SECRET_PEM_UNCLOSED_LINE}(?:{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}){{0,256}}|{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}(?:{_SECRET_PEM_NL_SEP}{_SECRET_PEM_UNCLOSED_LINE}){{0,256}})([ \t]+|\r?\n|["',}}\)\]]|$)'''
 )
 _SECRET_URL_USERINFO_PATTERN = re.compile(
     r'''(?i)([a-z][a-z0-9+.-]{0,15}:(?:\\{0,7}/\\{0,7}/)(?:[^/ \t\r\n\f\x0b:@"'\\]{0,256}:|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|AIza|sk-)))[^/?# \t\r\n\f\x0b,"'\\&]+(@|%(?:25)?40)'''
@@ -86,11 +95,17 @@ _SECRET_QUOTED_LIST_VALUE_PATTERN = re.compile(
 _SECRET_UNICODE_QUOTED_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27]|\\{{1,2}}u002[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27]|\\{{1,2}}u002[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}(?:\\?\[|%5[bB]|\\{{1,2}}u005[bB])[ \t\r\n]*)(?:\\{{1,2}}u0022{_SECRET_DQ_U_ITEM}(?:\\{{1,2}}u0022[ \t\r\n]*,[ \t\r\n]*\\{{1,2}}u0022{_SECRET_DQ_U_ITEM}){{0,2048}}\\{{1,2}}u0022|\\{{1,2}}u0027{_SECRET_SQ_U_ITEM}(?:\\{{1,2}}u0027[ \t\r\n]*,[ \t\r\n]*\\{{1,2}}u0027{_SECRET_SQ_U_ITEM}){{0,2048}}\\{{1,2}}u0027)([ \t\r\n]*(?:,[ \t\r\n]*)?(?:\\?\]|%5[dD]|\\{{1,2}}u005[dD]))'''
 )
+_SECRET_TRIPLE_ESCAPED_QUOTED_LIST_VALUE_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[(?:[ \t\r\n]|\\[nrt])*\\{{3}}"(?:[ \t\r\n]|\\[nrt])*){_SECRET_TRIPLE_ESC_DQ_ITEM}(?:\\{{3}}"(?:[ \t\r\n]|\\[nrt])*,[ \t\r\n]*(?:\\[nrt][ \t\r\n]*)*\\{{3}}"(?:[ \t\r\n]|\\[nrt])*{_SECRET_TRIPLE_ESC_DQ_ITEM}){{0,2048}}(\\{{3}}"(?:[ \t\r\n]|\\[nrt])*(?:,(?:[ \t\r\n]|\\[nrt])*)?\\?\])'''
+)
 _SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[(?:[ \t\r\n]|\\[nrt])*\\{{1,3}}"(?:[ \t\r\n]|\\[nrt])*){_SECRET_ESC_DQ_LIST_ITEM}(?:\\{{1,3}}"(?:[ \t\r\n]|\\[nrt])*,[ \t\r\n]*(?:\\[nrt][ \t\r\n]*)*\\{{1,3}}"(?:[ \t\r\n]|\\[nrt])*{_SECRET_ESC_DQ_LIST_ITEM}){{0,2048}}(\\{{1,3}}"(?:[ \t\r\n]|\\[nrt])*(?:,(?:[ \t\r\n]|\\[nrt])*)?\\?\])'''
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[(?:[ \t\r\n]|\\[nrt])*\\{{1,2}}"(?:[ \t\r\n]|\\[nrt])*){_SECRET_ESC_DQ_LIST_ITEM}(?:\\{{1,3}}"(?:[ \t\r\n]|\\[nrt])*,[ \t\r\n]*(?:\\[nrt][ \t\r\n]*)*\\{{1,2}}"(?:[ \t\r\n]|\\[nrt])*{_SECRET_ESC_DQ_LIST_ITEM}){{0,2048}}(\\{{1,3}}"(?:[ \t\r\n]|\\[nrt])*(?:,(?:[ \t\r\n]|\\[nrt])*)?\\?\])'''
+)
+_SECRET_TRIPLE_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN = re.compile(
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[(?:[ \t\r\n]|\\[nrt])*\\{{3}}'(?:[ \t\r\n]|\\[nrt])*){_SECRET_TRIPLE_ESC_SQ_ITEM}(?:\\{{3}}'(?:[ \t\r\n]|\\[nrt])*,[ \t\r\n]*(?:\\[nrt][ \t\r\n]*)*\\{{3}}'(?:[ \t\r\n]|\\[nrt])*{_SECRET_TRIPLE_ESC_SQ_ITEM}){{0,2048}}(\\{{3}}'(?:[ \t\r\n]|\\[nrt])*(?:,(?:[ \t\r\n]|\\[nrt])*)?\\?\])'''
 )
 _SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[(?:[ \t\r\n]|\\[nrt])*\\{{1,3}}'(?:[ \t\r\n]|\\[nrt])*){_SECRET_ESC_SQ_LIST_ITEM}(?:\\{{1,3}}'(?:[ \t\r\n]|\\[nrt])*,[ \t\r\n]*(?:\\[nrt][ \t\r\n]*)*\\{{1,3}}'(?:[ \t\r\n]|\\[nrt])*{_SECRET_ESC_SQ_LIST_ITEM}){{0,2048}}(\\{{1,3}}'(?:[ \t\r\n]|\\[nrt])*(?:,(?:[ \t\r\n]|\\[nrt])*)?\\?\])'''
+    rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[(?:[ \t\r\n]|\\[nrt])*\\{{1,2}}'(?:[ \t\r\n]|\\[nrt])*){_SECRET_ESC_SQ_LIST_ITEM}(?:\\{{1,3}}'(?:[ \t\r\n]|\\[nrt])*,[ \t\r\n]*(?:\\[nrt][ \t\r\n]*)*\\{{1,2}}'(?:[ \t\r\n]|\\[nrt])*{_SECRET_ESC_SQ_LIST_ITEM}){{0,2048}}(\\{{1,3}}'(?:[ \t\r\n]|\\[nrt])*(?:,(?:[ \t\r\n]|\\[nrt])*)?\\?\])'''
 )
 _SECRET_PLAIN_LIST_VALUE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}\\?\[)[ \t\r\n]*(?:\\"{_SECRET_ESC_DQ_ITEM}\\"(?:[ \t\r\n]*,[ \t\r\n]*\\"{_SECRET_ESC_DQ_ITEM}\\"){{0,2048}}[ \t\r\n]*,[ \t\r\n]*(?:[^\[\] \t\r\n,"'\\]|\\'{_SECRET_ESC_SQ_ITEM}\\'|'{_SECRET_SQ_ITEM}'|"{_SECRET_DQ_ITEM}")[^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}}|[^\[\] \t\r\n"'\\][^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}}|'{_SECRET_SQ_ITEM}'[^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}}|"{_SECRET_DQ_ITEM}"(?:[ \t\r\n]*,[ \t\r\n]*"{_SECRET_DQ_ITEM}"){{0,2048}}[ \t\r\n]*,[ \t\r\n]*(?:[^\[\] \t\r\n",']|'{_SECRET_SQ_ITEM}')[^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}}|(?:\\{{1,2}}u0022{_SECRET_DQ_U_ITEM}\\{{1,2}}u0022|\\{{1,2}}u0027{_SECRET_SQ_U_ITEM}\\{{1,2}}u0027)[ \t\r\n]*,[ \t\r\n]*[^\[\]\\\r\n"']*(?:(?:{_SECRET_LIST_QUOTED_ITEM}|\\\]|\[(?:"[^"\r\n]{{0,64}}"|'[^'\r\n]{{0,64}}'|[^\[\]"'\r\n]){{0,64}}\]|\\|\r?\n)[^\[\]\\\r\n"']*){{0,512}})(\\?\])'''
@@ -160,7 +175,7 @@ _SECRET_MULTI_COOKIE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookies?(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})(?:\{{(?:{_SECRET_COOKIE_OBJ_ATOM}|{_SECRET_COOKIE_OBJ_L2}){{0,512}}{_SECRET_COOKIE_OBJ_END}|(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'){_SECRET_COOKIE_CONT}{{1,64}}|(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL}){_SECRET_COOKIE_CONT}{{0,64}})'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4|Digest|OAuth|MAC|Hawk|SharedAccessSignature)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_PAIR}|(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:&|%(?:25)?26)(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|token|signature|secret|key|pass|auth)(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}|(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*|(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_SEMI_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}){{0,32}}'''
+    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4|Digest|OAuth|MAC|Hawk|SharedAccessSignature)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_CONT_PAIR}|(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:&|%(?:25)?26)(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|token|signature|secret|key|pass|auth)(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}|(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*|(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_SEMI_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}){{0,32}}'''
 )
 _SECRET_DOUBLE_ENC_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}{_SECRET_LIST_OPEN}%2522{_SECRET_AUTH_SCHEME}){_SECRET_DENC_DQ_VAL}(%2522)'''
@@ -199,12 +214,15 @@ _SECRET_BARE_SESSION_KEY_PATTERN = re.compile(
 
 _SECRET_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (_SECRET_PEM_KEY_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_PEM_UNCLOSED_KEY_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_URL_USERINFO_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_ENCODED_URL_USERINFO_DOUBLE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_UNICODE_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_TRIPLE_ESCAPED_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
+    (_SECRET_TRIPLE_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_PLAIN_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
     (_SECRET_NESTED_LIST_VALUE_PATTERN, r"\1***\2", "${1}***${2}"),
@@ -543,7 +561,7 @@ class VictoriaLogsBackend(LogBackend):
     def _headers(self) -> dict[str, str]:
         headers = {
             "Accept": "application/json",
-            "Accept-Encoding": "gzip",
+            "Accept-Encoding": "gzip, identity",
         }
         if self.auth_header:
             # 自定义 HTTP Header 须写成 "Header-Name: value"（冒号后带空白），
@@ -664,7 +682,18 @@ class VictoriaLogsBackend(LogBackend):
                 return self._read_bounded_response(resp, deadline=deadline)
         except urllib.error.HTTPError as exc:
             with exc:
-                raw_err = exc.read(65536) if exc.fp is not None else b""
+                err_chunks: list[bytes] = []
+                err_read = 0
+                if exc.fp is not None:
+                    while err_read < 65536:
+                        if time.monotonic() > deadline:
+                            break
+                        chunk = exc.read(min(4096, 65536 - err_read))
+                        if not chunk:
+                            break
+                        err_chunks.append(chunk)
+                        err_read += len(chunk)
+                raw_err = b"".join(err_chunks)
                 encoding = (exc.headers.get("Content-Encoding") or "").lower() if exc.headers else ""
                 if "gzip" in encoding and raw_err:
                     try:
@@ -1065,10 +1094,21 @@ class VictoriaLogsBackend(LogBackend):
         truncated = len(rows) > max_nodes
         if truncated:
             rows = rows[:max_nodes]
+        safe_rows: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            item: dict[str, Any] = {}
+            for k in ("env", "service", "node_id", "server_id", "log_type", "first_seen", "last_seen"):
+                if k in row and row[k] is not None:
+                    item[k] = mask_sensitive(str(row[k]))[:256]
+            if "cnt" in row and row["cnt"] is not None:
+                item["cnt"] = row["cnt"]
+            safe_rows.append(item)
         result: dict[str, Any] = {
             "query": query,
             "truncated": truncated,
-            "nodes": rows,
+            "nodes": safe_rows,
         }
         if norm_player:
             result["player_id"] = norm_player

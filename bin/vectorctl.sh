@@ -60,13 +60,7 @@ if [[ "${VICTORIALOGS_AUTH_USER:-}" == *:* ]]; then
     die "VICTORIALOGS_AUTH_USER 不能包含冒号 ':'（RFC 7617 Basic Auth 限制）"
 fi
 
-VEC_HOME="${VECTOR_HOME:-/server/vector}"
-while [[ "$VEC_HOME" != "/" && "$VEC_HOME" == */ ]]; do
-    VEC_HOME="${VEC_HOME%/}"
-done
-if [[ "$VEC_HOME" != /* ]]; then
-    die "VECTOR_HOME 必须为绝对路径，当前值: ${VEC_HOME}"
-fi
+VEC_HOME="$(normalize_abs_dir "VECTOR_HOME" "${VECTOR_HOME:-/server/vector}")"
 VEC_BIN="${VEC_HOME}/bin/vector"
 VEC_DATA="${VEC_HOME}/data"
 VEC_CFG_DIR="${VEC_HOME}/config"

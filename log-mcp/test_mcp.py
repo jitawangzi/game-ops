@@ -718,17 +718,10 @@ class LogMcpTest(unittest.TestCase):
                 zip(found, vl_mod._SECRET_RULES), start=1
             ):
                 normalized_vrl = vrl_pat.replace(r"\x27", "'")
-                # VRL（Rust regex 线性引擎）天然免疫回溯 ReDoS 且不支持前瞻，仅在此处剥离 Python/Java 为防回溯添加的 3 类负向前瞻
-                normalized_py = (
-                    py_pat.pattern
-                    .replace(r'(?!\\\\\\"(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))', "")
-                    .replace(r"(?!\\\\\\'(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))", "")
-                    .replace(r"(?!\\\\u0022)", "")
-                    .replace(r"(?!\\\\u0027)", "")
-                )
+                # 三端全量规则已消除负向前瞻，要求 Vector VRL 与 victorialogs.py 严格字符级一致（零漂移）
                 self.assertEqual(
                     normalized_vrl,
-                    normalized_py,
+                    py_pat.pattern,
                     f"{var_name} 第 {idx} 条脱敏正则与 victorialogs.py 不一致",
                 )
                 self.assertEqual(
@@ -2744,21 +2737,38 @@ class LogMcpTest(unittest.TestCase):
                         .replace(r"(?:[^'\\\r\n]|\\[^\r\n])*+", r"(?:[^'\\\r\n]|\\[^\r\n])*")
                         .replace(r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*+', r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*')
                         .replace(r'\\"[^"\\\r\n]*+(?:(?:\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*+)*+\\"', r'\\"[^"\\\r\n]*(?:(?:\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*)*\\"')
+                        .replace(r"){0,16}+", r"){0,16}")
                         .replace(r"){0,32}+", r"){0,32}")
+                        .replace(r"){0,64}+", r"){0,64}")
+                        .replace(r"){0,127}+", r"){0,127}")
+                        .replace(r"){0,128}+", r"){0,128}")
                         .replace(r"){0,256}+", r"){0,256}")
                         .replace(r"){0,512}+", r"){0,512}")
                     )
-                if rule_name == "SECRET_NESTED_LIST_VALUE_PATTERN":
+                if rule_name in (
+                    "SECRET_PEM_UNCLOSED_KEY_PATTERN",
+                    "SECRET_ENCODED_URL_USERINFO_SINGLE_PATTERN",
+                    "SECRET_ENCODED_URL_USERINFO_DOUBLE_PATTERN",
+                    "SECRET_NESTED_LIST_VALUE_PATTERN",
+                    "SECRET_DOUBLE_ENC_LIST_VALUE_PATTERN",
+                    "SECRET_SINGLE_ENC_LIST_VALUE_PATTERN",
+                    "SECRET_STRUCTURED_AUTH_PATTERN",
+                ):
                     return (
-                        res.replace(r"){0,32}+", r"){0,32}")
+                        res.replace(r"){0,16}+", r"){0,16}")
+                        .replace(r"){0,32}+", r"){0,32}")
                         .replace(r"){0,64}+", r"){0,64}")
+                        .replace(r"){1,64}+", r"){1,64}")
                         .replace(r"){0,128}+", r"){0,128}")
+                        .replace(r"){1,128}+", r"){1,128}")
                         .replace(r"){0,256}+", r"){0,256}")
                     )
                 if rule_name in (
                     "SECRET_QUOTED_LIST_VALUE_PATTERN",
                     "SECRET_UNICODE_QUOTED_LIST_VALUE_PATTERN",
+                    "SECRET_TRIPLE_ESCAPED_QUOTED_LIST_VALUE_PATTERN",
                     "SECRET_ESCAPED_QUOTED_LIST_VALUE_PATTERN",
+                    "SECRET_TRIPLE_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN",
                     "SECRET_ESCAPED_SINGLE_QUOTED_LIST_VALUE_PATTERN",
                     "SECRET_PLAIN_LIST_VALUE_PATTERN",
                     "SECRET_UNICODE_QUOTED_KV_PATTERN",
@@ -3094,6 +3104,69 @@ class LogMcpTest(unittest.TestCase):
         self.assertFalse(mcp_server._is_valid_rpc_id("bad\ud800id"))
         with self.assertRaises(ValueError):
             mcp_server._parse_levels(["ERROR\nWARN"])
+
+    def test_round45_zero_lookahead_vrl_parity_auth_comma_pem_and_mcp_hardening(self) -> None:
+        """回归测试：第45轮零前瞻三端严格对齐、Rule#6/#7/#8/#26 无吞字段、Rule#14 逗号白名单、Rule#1 未闭合 PEM 边界与 MCP 防护。"""
+        import re
+
+        # P1-1: 全量 40 条规则零负向前瞻（Python = Vector VRL 字符级严格一致）
+        for idx, (pat, _, _) in enumerate(vl_mod._SECRET_RULES, 1):
+            self.assertNotIn("(?!", pat.pattern, f"Rule {idx} should not contain negative lookahead")
+            self.assertNotIn("(?=", pat.pattern, f"Rule {idx} should not contain positive lookahead")
+
+        # P1-1: 原 VRL 漂移用例在 Python 与模拟 VRL 下均保留后续业务字段
+        for raw, expected in (
+            (r'tokens=[\u0022s1\u0022], other=[\u0022v1\u0022] playerId=1', r'tokens=[***], other=[\u0022v1\u0022] playerId=1'),
+            (r'tokens=[\\u0022s1\\u0022], other=[\\u0022v1\\u0022] playerId=1', r'tokens=[***], other=[\\u0022v1\\u0022] playerId=1'),
+            (r'tokens=[\"s1\"], other=[\"v1\"] playerId=1', r'tokens=[\"***\"], other=[\"v1\"] playerId=1'),
+            (r'tokens=[\\\"s1\\\"], other=[\\\"v1\\\"] playerId=1', r'tokens=[\\\"***\\\"], other=[\\\"v1\\\"] playerId=1'),
+            (r"tokens=[\'s1\'], other=[\'v1\'] playerId=1", r"tokens=[\'***\'], other=[\'v1\'] playerId=1"),
+            (r"tokens=[\\\'s1\\\'], other=[\\\'v1\\\'] playerId=1", r"tokens=[\\\'***\\\'], other=[\\\'v1\\\'] playerId=1"),
+            (r'token:\u0022secret123\u0022, playerId=123', r'token:***, playerId=123'),
+            (r'token:\\u0022secret123\\u0022, playerId=123', r'token:***, playerId=123'),
+            (r'token:\\u0027secret123\\u0027, playerId=123', r'token:***, playerId=123'),
+        ):
+            self.assertEqual(mask_sensitive(raw), expected)
+
+        # P2-1: Rule #14 逗号续接白名单不误吞业务字段，同时完整脱敏标准认证字段
+        self.assertEqual(
+            mask_sensitive('Authorization: Digest username="u", response="r", playerId=10086, trace_id=tr123'),
+            "Authorization: Digest ***, playerId=10086, trace_id=tr123",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: AWS4-HMAC-SHA256 Credential=AKIA/2026/s3, SignedHeaders=host;x-amz-date, Signature=abcdef1234, playerId=42'),
+            "Authorization: AWS4-HMAC-SHA256 ***, playerId=42",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: WECHATPAY2-SHA256-RSA2048 mchid="1900",nonce_str="abc",timestamp="123",serial_no="s1",signature="sig123", playerId=99'),
+            "Authorization: WECHATPAY2-SHA256-RSA2048 ***, playerId=99",
+        )
+
+        # P2-3: Rule #1/#2 闭合与未闭合 PEM 均脱敏，且未闭合 PEM 不吞掉后续排障字段
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADAN\nplayerId=10086"),
+            "-----BEGIN PRIVATE KEY-----***\nplayerId=10086",
+        )
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PRIVATE KEY----- MIIEvQIBADAN playerId=10086"),
+            "-----BEGIN PRIVATE KEY-----*** playerId=10086",
+        )
+        self.assertEqual(
+            mask_sensitive("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADAN\n-----END PRIVATE KEY-----\nplayerId=10086"),
+            "-----BEGIN PRIVATE KEY-----***-----END PRIVATE KEY-----\nplayerId=10086",
+        )
+
+        # P3: Accept-Encoding 同时声明 gzip 与 identity，且 locate_player_nodes 字段做白名单与脱敏裁剪
+        backend = VictoriaLogsBackend("http://127.0.0.1:9428")
+        self.assertEqual(backend._headers()["Accept-Encoding"], "gzip, identity")
+        with mock.patch.object(
+            backend,
+            "_query_ndjson",
+            return_value=[{"env": "test", "service": "gameserver", "node_id": "n1", "server_id": "s1", "log_type": "app", "cnt": "3", "first_seen": "2026-01-01T00:00:00Z", "last_seen": "2026-01-01T00:01:00Z", "extra_secret": "token=LEAK123"}],
+        ):
+            loc = backend.locate_player_nodes(player_id="1001", start_time="2026-01-01T00:00:00Z", end_time="2026-01-01T01:00:00Z")
+            self.assertEqual(len(loc["nodes"]), 1)
+            self.assertNotIn("extra_secret", loc["nodes"][0])
 
 
 if __name__ == "__main__":

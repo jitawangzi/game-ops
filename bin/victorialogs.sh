@@ -70,13 +70,7 @@ if [[ ! "$VLOGS_MAX_LINE_SIZE_BYTES" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_MAX_LINE_SIZ
 fi
 VLOGS_MAX_LINE_SIZE_BYTES="$((10#$VLOGS_MAX_LINE_SIZE_BYTES))"
 
-VLOGS_HOME="${VICTORIALOGS_HOME:-/server/victorialogs}"
-while [[ "$VLOGS_HOME" != "/" && "$VLOGS_HOME" == */ ]]; do
-    VLOGS_HOME="${VLOGS_HOME%/}"
-done
-if [[ "$VLOGS_HOME" != /* ]]; then
-    die "VICTORIALOGS_HOME 必须为绝对路径，当前值: ${VLOGS_HOME}"
-fi
+VLOGS_HOME="$(normalize_abs_dir "VICTORIALOGS_HOME" "${VICTORIALOGS_HOME:-/server/victorialogs}")"
 VLOGS_BIN="${VLOGS_HOME}/bin/victoria-logs-prod"
 VLOGS_DATA="${VLOGS_HOME}/data"
 VLOGS_LOG_DIR="${VLOGS_HOME}/logs"

@@ -410,7 +410,11 @@ acquire_service_lock() {
         fi
         sleep 1
     done
-    printf '%s\n' "$$" > "${lock_dir}/pid" 2>/dev/null || true
+    if ! printf '%s\n' "$$" > "${lock_dir}/pid" 2>/dev/null; then
+        rmdir "$lock_dir" 2>/dev/null || true
+        log_error "写入回退锁 PID 文件失败: ${lock_dir}/pid"
+        return 1
+    fi
     _GAME_OPS_FALLBACK_LOCK_DIRS+=("$lock_dir")
     if [[ "$_GAME_OPS_LOCK_TRAP_INSTALLED" != "1" ]]; then
         local existing_trap="" trap_decl=""
@@ -468,4 +472,67 @@ sed_escape() {
     val="${val//&/\\&}"
     val="${val//|/\\|}"
     printf '%s' "$val"
+}
+
+# 规范化绝对目录路径（去除多余尾斜杠并校验以 / 开头）
+normalize_abs_dir() {
+    local label="$1"
+    local dir="$2"
+    assert_no_control_chars "$label" "$dir"
+    while [[ "$dir" != "/" && "$dir" == */ ]]; do
+        dir="${dir%/}"
+    done
+    if [[ "$dir" != /* ]]; then
+        die "${label} 必须为绝对路径，当前值: ${dir}"
+    fi
+    printf '%s' "$dir"
+}
+
+# 统一判定当前是否处于生产环境（去首尾空白 + 布尔/大小写归一化）
+is_production_env() {
+    local _is_prod="${IS_PRODUCTION:-0}"
+    local _ops_env="${OPS_ENV:-}"
+    local _run_mode="${SERVER_RUN_MODE:-}"
+    _is_prod="${_is_prod#"${_is_prod%%[![:space:]]*}"}"
+    _is_prod="${_is_prod%"${_is_prod##*[![:space:]]}"}"
+    _ops_env="${_ops_env#"${_ops_env%%[![:space:]]*}"}"
+    _ops_env="${_ops_env%"${_ops_env##*[![:space:]]}"}"
+    _run_mode="${_run_mode#"${_run_mode%%[![:space:]]*}"}"
+    _run_mode="${_run_mode%"${_run_mode##*[![:space:]]}"}"
+    case "${_is_prod,,}" in
+        1|true|yes) return 0 ;;
+    esac
+    if [[ "${_ops_env,,}" == prod* || "${_run_mode^^}" == "PRODUCTION" ]]; then
+        return 0
+    fi
+    return 1
+}
+
+# 严格解析 host:port 或 [ipv6]:port（校验端口为 1..65535）
+# 用法: parse_host_port "$ep" out_host out_port
+parse_host_port() {
+    local ep="$1"
+    local _host_var="$2"
+    local _port_var="$3"
+    local _h="" _p=""
+    if [[ "$ep" == "["* ]]; then
+        if [[ "$ep" =~ ^\[([0-9A-Fa-f:.%_-]+)\]:([0-9]+)$ ]]; then
+            _h="${BASH_REMATCH[1]}"
+            _p="${BASH_REMATCH[2]}"
+        else
+            return 1
+        fi
+    elif [[ "$ep" != *[* && "$ep" != *]* && "$ep" =~ ^([^:[:space:]]+):([0-9]+)$ ]]; then
+        _h="${BASH_REMATCH[1]}"
+        _p="${BASH_REMATCH[2]}"
+    else
+        return 1
+    fi
+    if [[ -z "$_h" || ! "$_p" =~ ^[0-9]+$ ]] || (( 10#$_p < 1 || 10#$_p > 65535 )); then
+        return 1
+    fi
+    _p="$((10#$_p))"
+    printf -v "$_host_var" '%s' "$_h"
+    printf -v "$_port_var" '%s' "$_p"
+    return 0
 }

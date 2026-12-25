@@ -16,8 +16,13 @@ fi
 SYSCTL_FILE="/etc/sysctl.d/99-game-vertx.conf"
 LIMITS_FILE="/etc/security/limits.d/99-game-vertx.conf"
 
+TMP_SYSCTL=""
+TMP_LIMITS=""
+trap 'rm -f "${TMP_SYSCTL:-}" "${TMP_LIMITS:-}"' EXIT
+
 echo "[INFO] 写入内核参数: ${SYSCTL_FILE}"
-cat > "$SYSCTL_FILE" <<'EOF'
+TMP_SYSCTL="$(mktemp)"
+cat > "$TMP_SYSCTL" <<'EOF'
 # Vert.x / Netty 高并发游戏服务器内核调优
 net.core.somaxconn = 32768
 net.core.netdev_max_backlog = 32768
@@ -35,15 +40,18 @@ net.ipv4.tcp_wmem = 4096 65536 16777216
 fs.file-max = 1048576
 vm.swappiness = 10
 EOF
+install -m 0644 "$TMP_SYSCTL" "$SYSCTL_FILE"
 
 sysctl -p "$SYSCTL_FILE"
 
 echo "[INFO] 写入进程打开文件数上限: ${LIMITS_FILE}"
-cat > "$LIMITS_FILE" <<'EOF'
+TMP_LIMITS="$(mktemp)"
+cat > "$TMP_LIMITS" <<'EOF'
 * soft nofile 1048576
 * hard nofile 1048576
 * soft nproc  131072
 * hard nproc  131072
 EOF
+install -m 0644 "$TMP_LIMITS" "$LIMITS_FILE"
 
 echo "[INFO] 优化完成（limits.d 配置需重新登录 shell 后对新进程生效）"

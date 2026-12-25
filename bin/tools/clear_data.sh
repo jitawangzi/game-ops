@@ -105,9 +105,7 @@ main() {
 
     load_ops_config "" "$env_name"
 
-    local _cd_run_mode="${SERVER_RUN_MODE:-}"
-    local _cd_ops_env="${OPS_ENV:-}"
-    if [[ "${IS_PRODUCTION:-0}" == "1" || "${_cd_ops_env,,}" == prod* || "${_cd_run_mode^^}" == "PRODUCTION" ]]; then
+    if is_production_env; then
         die "安全拦截：禁止在生产环境 (${OPS_ENV}) 执行清档操作！"
     fi
 
@@ -118,17 +116,33 @@ main() {
 
     if [[ "$skip_redis" == "0" ]]; then
         if [[ "${REDIS_MODE:-single}" == "cluster" && -n "${REDIS_CLUSTER_NODES:-}" ]]; then
-            log_info "正在清空 Redis Cluster 全部节点 (${REDIS_CLUSTER_NODES})..."
+            log_info "正在清空 Redis Cluster 全部主节点 (${REDIS_CLUSTER_NODES})..."
             local -a _nodes=()
+            local -a _hosts=()
+            local -a _ports=()
             IFS=' ' read -r -a _nodes <<< "${REDIS_CLUSTER_NODES}"
             local _ep _rhost _rport
             for _ep in "${_nodes[@]}"; do
                 [[ -n "$_ep" ]] || continue
-                _rhost="${_ep%:*}"
-                _rhost="${_rhost#[}"
-                _rhost="${_rhost%]}"
-                _rport="${_ep##*:}"
+                parse_host_port "$_ep" _rhost _rport \
+                    || die "REDIS_CLUSTER_NODES 包含非法节点地址（期望 host:port 或 [ipv6]:port）: ${_ep}"
+                _hosts+=("$_rhost")
+                _ports+=("$_rport")
+            done
+            local _idx _role
+            for _idx in "${!_hosts[@]}"; do
+                _rhost="${_hosts[$_idx]}"
+                _rport="${_ports[$_idx]}"
                 local -a rcmd=("${REDIS_BIN}" "-h" "${_rhost}" "-p" "${_rport}" "-c")
+                if [[ -n "${REDIS_PASSWORD:-}" ]]; then
+                    _role="$(REDISCLI_AUTH="${REDIS_PASSWORD}" "${rcmd[@]}" ROLE 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+                else
+                    _role="$("${rcmd[@]}" ROLE 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+                fi
+                if [[ -n "$_role" && "${_role,,}" != "master" ]]; then
+                    log_info "跳过 Redis Cluster 非主节点 ${_rhost}:${_rport} (role=${_role})"
+                    continue
+                fi
                 if [[ -n "${REDIS_PASSWORD:-}" ]]; then
                     REDISCLI_AUTH="${REDIS_PASSWORD}" "${rcmd[@]}" FLUSHALL
                 else
