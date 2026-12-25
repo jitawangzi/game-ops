@@ -114,7 +114,7 @@ main() {
             rm -rf "${_RESTORE_STAGING_DIR}"
         fi
         if declare -F _cleanup_fallback_locks >/dev/null 2>&1; then
-            (exit "$rc"); _cleanup_fallback_locks || true
+            _cleanup_fallback_locks || true
         fi
         exit "$rc"
     }

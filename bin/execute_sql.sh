@@ -124,6 +124,9 @@ main() {
     log_info "连接数据库: ${MYSQL_USER}@${SERVICE_DB_HOST}:${SERVICE_DB_PORT}/${SERVICE_DB_NAME}"
     run_mysql -e "SELECT 1" >/dev/null || die "数据库连接失败（请检查 env.conf 与 secrets.conf）"
 
+    if [[ "${dry_run:-0}" != "1" ]] && declare -F acquire_service_lock >/dev/null 2>&1; then
+        acquire_service_lock "${LOG_BASE_DIR:-/tmp}/locks/sql_${SERVER_NAME:-default}.lock" 60 || die "获取 SQL 迁移锁失败"
+    fi
     init_record_table || die "初始化 sql_updates 表失败"
 
     _EXECUTE_SQL_TMP=""

@@ -2670,8 +2670,11 @@ class LogMcpTest(unittest.TestCase):
         vec_text = vec_path.read_text(encoding="utf-8")
         for var in ("msg_str", "stack_str", "bi_msg"):
             self.assertIn(f"if may_sens_{var}", vec_text)
-        for kw in ("eyJ", "-----begin", "bearer", "sess"):
-            self.assertIn(kw, vec_text)
+        for var in ("low_msg_str", "low_stack_str", "low_bi_msg"):
+            m_pf = re.search(rf"may_sens_{var[4:]} = ([^\n]+)", vec_text)
+            self.assertIsNotNone(m_pf, f"Missing prefilter line for {var}")
+            for kw in ("eyJ", "-----begin", "bearer", "sess", r"\\u003"):
+                self.assertIn(kw, m_pf.group(1), f"Missing {kw} in {var} prefilter")
 
         parent_root = pathlib.Path(__file__).resolve().parents[2]
         java_candidates = [
@@ -2712,13 +2715,18 @@ class LogMcpTest(unittest.TestCase):
                         .replace(r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*+', r'(?:[^"\\\r\n]|\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])*')
                     )
                 if rule_num in (5, 6, 7, 8):
-                    return (
+                    res = (
                         p.replace(r"(?:[ \t\r\n]|\\[nrt])*+", r"(?:[ \t\r\n]|\\[nrt])*")
                         .replace(r"(?:\\[nrt][ \t\r\n]*)*+", r"(?:\\[nrt][ \t\r\n]*)*")
                         .replace(r"){0,64}+", r"){0,64}")
                         .replace(r"){0,512}+", r"){0,512}")
                         .replace(r"){0,2048}+", r"){0,2048}")
                     )
+                    if rule_num == 6:
+                        res = res.replace(r'(?!\\\\\\"(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))', "")
+                    elif rule_num == 7:
+                        res = res.replace(r"(?!\\\\\\'(?:[ \t\r\n]|\\[nrt])*(?:,|\\?\]))", "")
+                    return res
                 return p
 
             for idx, (entry, name, j_repl) in enumerate(zip(vl._SECRET_RULES, ordered, java_repls), 1):
@@ -2799,6 +2807,36 @@ class LogMcpTest(unittest.TestCase):
 
         import server as mcp_server
         self.assertEqual(mcp_server._clamp_limit("9" * 5000, default=50, max_limit=200), 200)
+
+
+    def test_round39_cookie_nested_encoded_lists_unicode_short_bearer_and_clamp(self) -> None:
+        """回归测试：第39轮 Cookie嵌套/含}/多行/未闭合、%27/%2522/%2527编码列表、\u0022/\\u003d、短Bearer防误伤、GHP/%40/WX/AWS4尾值与_clamp_limit边界。"""
+        self.assertEqual(mask_sensitive('cookies: {"a": {"b": "SECRET_B"}, "c": "SECRET_C"}'), "cookies: ***")
+        self.assertEqual(mask_sensitive('cookies: {"a": "x}y", "b": "SECRET"}'), "cookies: ***")
+        self.assertEqual(mask_sensitive('cookies: {\n  "a": "SECRET"\n}'), "cookies: ***")
+        self.assertEqual(mask_sensitive('cookies: {"a": "SECRET_TRUNC'), "cookies: ***")
+        self.assertEqual(mask_sensitive("passwords=%5B%27a%5D%27%2C%27SECRET123%27%5D"), "passwords=%5B***%5D")
+        self.assertEqual(mask_sensitive("passwords=%255B%2522a%255D%2522%252C%2522SECRET123%2522%255D"), "passwords=%255B***%255D")
+        self.assertEqual(mask_sensitive("passwords=%255B%2527a%255D%2527%252C%2527SECRET123%2527%255D"), "passwords=%255B***%255D")
+        self.assertEqual(mask_sensitive(r"{\u0022password\u0022:\u0022SECRET123\u0022}"), r"{\u0022password\u0022:***}")
+        self.assertEqual(mask_sensitive(r"password\\u003dSECRET123"), r"password\\u003d***")
+        self.assertEqual(mask_sensitive("Bearer auth-failed"), "Bearer auth-failed")
+        self.assertEqual(mask_sensitive("Bearer not-found"), "Bearer not-found")
+        self.assertEqual(mask_sensitive("Bearer abc123"), "Bearer ***")
+        self.assertEqual(mask_sensitive("Bearer a1b2c3d4"), "Bearer ***")
+        self.assertEqual(mask_sensitive("Bearer ab123456"), "Bearer ***")
+        self.assertEqual(mask_sensitive("https://GHP_1234567890abcdef@github.com/org/repo.git"), "https://GHP_***@github.com/org/repo.git")
+        self.assertEqual(mask_sensitive("https://ghp_1234567890abcdef%40github.com/org/repo.git"), "https://ghp_***%40github.com/org/repo.git")
+        self.assertEqual(mask_sensitive("https://SK-1234567890abcdef@api.example.com/v1"), "https://SK-***@api.example.com/v1")
+        self.assertEqual(mask_sensitive("Authorization: WECHATPAY2-SHA256-RSA2048 *** secret123"), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: AWS4-HMAC-SHA256-PAYLOAD *** deadbeef12"), "Authorization: ***")
+
+        import server as mcp_server
+        for bad in ("-9999999999999999999999999", "-00000000000000000001", "-0000000000000000000000000", "+0000000000000000000000000", "0" * 5000):
+            with self.assertRaises(ValueError, msg=bad[:16]):
+                mcp_server._clamp_limit(bad, default=50, max_limit=500)
+        self.assertEqual(mcp_server._clamp_limit("0" * 5000 + "5", default=50, max_limit=500), 5)
+        self.assertEqual(mcp_server._clamp_limit("9" * 5000, default=50, max_limit=500), 500)
 
 
 if __name__ == "__main__":

@@ -94,7 +94,7 @@ else
     VLOGS_LISTEN="${VICTORIALOGS_LISTEN}"
 fi
 VLOGS_RETENTION="${VICTORIALOGS_RETENTION:-14d}"
-if [[ ! "$VLOGS_RETENTION" =~ ^[0-9]+([hHdDwWmMyY])?$ ]]; then
+if [[ ! "$VLOGS_RETENTION" =~ ^[0-9]+([sShHdDwWyY]|M)?$ ]]; then
     die "VICTORIALOGS_RETENTION 格式非法（示例: 14d / 30d / 72h / 1y），当前值: ${VLOGS_RETENTION}"
 fi
 VLOGS_MAX_DISK="${VICTORIALOGS_MAX_DISK:-}"

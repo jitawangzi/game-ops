@@ -101,8 +101,8 @@ if [[ "$VEC_BUFFER_WHEN_FULL" != "drop_newest" && "$VEC_BUFFER_WHEN_FULL" != "bl
 fi
 VEC_LOG_LEVEL="${VECTOR_LOG_LEVEL:-warn}"
 VEC_LOG_LEVEL="${VEC_LOG_LEVEL,,}"
-if [[ ! "$VEC_LOG_LEVEL" =~ ^(trace|debug|info|warn|error)$ ]]; then
-    die "VECTOR_LOG_LEVEL 非法（允许: trace|debug|info|warn|error），当前值: ${VEC_LOG_LEVEL}"
+if [[ ! "$VEC_LOG_LEVEL" =~ ^(trace|debug|info|warn|error|off)$ ]]; then
+    die "VECTOR_LOG_LEVEL 非法（允许: trace|debug|info|warn|error|off），当前值: ${VEC_LOG_LEVEL}"
 fi
 VEC_API_ENABLED="${VECTOR_API_ENABLED:-true}"
 VEC_API_ENABLED="${VEC_API_ENABLED,,}"

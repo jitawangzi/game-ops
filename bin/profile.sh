@@ -102,7 +102,7 @@ guard_production() {
     local _run_mode="${SERVER_RUN_MODE:-}"
     if [[ "${_run_mode^^}" == "PRODUCTION" || "${IS_PRODUCTION:-0}" == "1" || "${OPS_ENV:-}" == prod* ]]; then
         if [[ "$allow_prod" != "1" ]]; then
-            die "安全拦截：禁止默认对生产环境 (${OPS_ENV}/${SERVER_RUN_MODE}) 执行性能采样；如确需线上低开销排查，请使用 --settings default --allow-prod"
+            die "安全拦截：禁止默认对生产环境 (${OPS_ENV}/${SERVER_RUN_MODE:-unset}) 执行性能采样；如确需线上低开销排查，请使用 --settings default --allow-prod"
         fi
         if [[ "$settings" == "profile" ]]; then
             log_warn "生产环境检测到 --settings profile，建议改用 --settings default 以降低采样开销"

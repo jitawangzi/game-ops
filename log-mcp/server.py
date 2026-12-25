@@ -162,9 +162,18 @@ def _clamp_limit(raw_limit: Any, default: int = 100, max_limit: int = _MAX_LIMIT
             return default
         if not _ASCII_INT_PATTERN.match(text):
             raise ValueError(f"非法 limit 参数: 必须为纯 ASCII 正整数，收到 {raw_limit!r}")
-        if len(text.lstrip("0")) > 18:
+        sign = ""
+        digits = text
+        if digits[0] in ("+", "-"):
+            sign, digits = digits[0], digits[1:]
+        digits = digits.lstrip("0")
+        if not digits:
+            raise ValueError(f"非法 limit 参数: 必须 >= 1，收到 {raw_limit!r}")
+        if sign == "-":
+            raise ValueError(f"非法 limit 参数: 必须 >= 1，收到 {raw_limit!r}")
+        if len(digits) > 18:
             return max_limit
-        val = int(text)
+        val = int(digits)
     else:
         raise ValueError(f"非法 limit 参数: 必须为正整数，收到 {type(raw_limit).__name__}")
     if val < 1:
