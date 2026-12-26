@@ -97,7 +97,7 @@
 2. **Apollo 客户端本地缓存目录 `/opt/data`**：
    - 游戏服源码 `ApolloLoader` 在 Linux 下读取 `/opt/data/<appId>/config-cache/`，非 `root` 用户必须拥有 `/opt/data` 写权限（`init-host.sh` 已自动处理）。
 3. **JDK 25 XML 属性数量限制 (`JAXP00010002`)**：
-   - JDK 25 将 `jdk.xml.elementAttributeLimit` 默认阈值收紧至 200，导致加载 `GlobalConst.xml` 报错；`config/common/jvm.conf` 已内置 `-Djdk.xml.elementAttributeLimit=0 -Djdk.xml.entityExpansionLimit=0 -Djdk.xml.totalEntitySizeLimit=0 --enable-native-access=ALL-UNNAMED`。
+   - JDK 25 将 `jdk.xml.elementAttributeLimit` 默认阈值收紧至 200，导致加载 `GlobalConst.xml` 报错；`config/common/jvm.conf` 已内置 `-Djdk.xml.elementAttributeLimit=10000 --enable-native-access=ALL-UNNAMED`，并有意保留 JDK 默认的 XML 实体展开上限（`entityExpansionLimit` / `totalEntitySizeLimit`）以防范实体展开 DoS。
 4. **`game.zip` 排除 `log4j2.xml`**：
    - `game/package*.xml` 有意排除 `log4j2.xml` 以防止覆盖各环境日志配置；`config/servers/gameserver-log4j2.xml` 作为运维默认模板，`release.sh` 在首次部署时自动补齐，已有则不覆盖。
 5. **Ubuntu 24.04 原生 Redis**：

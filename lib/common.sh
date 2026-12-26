@@ -523,9 +523,9 @@ parse_host_port() {
     local _port_var="$3"
     local _h="" _p=""
     if [[ "$ep" == "["* ]]; then
-        if [[ "$ep" =~ ^\[([0-9A-Fa-f:.%_-]+)\]:([0-9]+)$ ]]; then
+        if [[ "$ep" =~ ^\[([0-9A-Fa-f:.]+(%[A-Za-z0-9._-]+)?)\]:([0-9]+)$ ]]; then
             _h="${BASH_REMATCH[1]}"
-            _p="${BASH_REMATCH[2]}"
+            _p="${BASH_REMATCH[3]}"
         else
             return 1
         fi
@@ -535,7 +535,7 @@ parse_host_port() {
     else
         return 1
     fi
-    if [[ -z "$_h" || ! "$_p" =~ ^[0-9]+$ ]] || (( 10#$_p < 1 || 10#$_p > 65535 )); then
+    if [[ -z "$_h" || "$_h" == -* || ! "$_p" =~ ^[0-9]+$ ]] || (( 10#$_p < 1 || 10#$_p > 65535 )); then
         return 1
     fi
     _p="$((10#$_p))"

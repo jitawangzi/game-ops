@@ -224,6 +224,8 @@ while i < n:
             comment_is_conditional = (i + 2 < n and src[i + 2] == "!")
             comment_quote = ""
             comment_line_comment = False
+            comment_started_stmt = comment_is_conditional and not has_code
+            comment_last_code_ch = ""
             if comment_is_conditional:
                 has_code = True
             if has_code:
@@ -294,7 +296,15 @@ while i < n:
                         buf.append("*/")
                     i += 2
                     state = "normal"
+                    if comment_started_stmt and comment_last_code_ch == ";":
+                        stmt = "".join(buf).strip()
+                        if stmt:
+                            stmts.append(stmt)
+                        buf = []
+                        has_code = False
                     comment_is_conditional = False
+                    comment_started_stmt = False
+                    comment_last_code_ch = ""
                     comment_quote = ""
                     comment_line_comment = False
                     continue
@@ -333,6 +343,7 @@ while i < n:
                 continue
             if ch in ("'", '"', "`"):
                 comment_quote = ch
+                comment_last_code_ch = ch
                 if has_code:
                     buf.append(ch)
                 i += 1
@@ -342,10 +353,20 @@ while i < n:
                 buf.append("*/")
             i += 2
             state = "normal"
+            if comment_is_conditional and comment_started_stmt and comment_last_code_ch == ";":
+                stmt = "".join(buf).strip()
+                if stmt:
+                    stmts.append(stmt)
+                buf = []
+                has_code = False
             comment_is_conditional = False
+            comment_started_stmt = False
+            comment_last_code_ch = ""
             comment_quote = ""
             comment_line_comment = False
         else:
+            if comment_is_conditional and not ch.isspace():
+                comment_last_code_ch = ch
             if has_code:
                 buf.append(ch)
             i += 1

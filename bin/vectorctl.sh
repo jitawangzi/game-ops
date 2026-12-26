@@ -139,6 +139,9 @@ fi
 if [[ ! "$VEC_API_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VEC_API_HEALTH_PORT < 1 || 10#$VEC_API_HEALTH_PORT > 65535 )); then
     die "VECTOR_API_ADDRESS 端口非法（必须为 1..65535），当前值: ${VEC_API_ADDRESS}"
 fi
+if [[ "$VEC_API_HOST" == -* ]]; then
+    die "VECTOR_API_ADDRESS 主机名非法（不允许以 '-' 开头），当前值: ${VEC_API_ADDRESS}"
+fi
 VEC_API_HEALTH_PORT="$((10#$VEC_API_HEALTH_PORT))"
 # 规范化回写带端口地址（兼顾裸 IPv4/域名/IPv6、:port 通配与去前导零），确保 Vector api.address 合法
 if [[ -z "$VEC_API_HOST" ]]; then

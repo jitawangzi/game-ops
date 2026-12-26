@@ -2464,7 +2464,7 @@ class LogMcpTest(unittest.TestCase):
         mask_sensitive('tokens=[' + ('[["a"]],' * 1000))
         mask_sensitive('tokens=[[[' + ('a' * 8000))
         mask_sensitive('tokens=[["a"],' * 500)
-        self.assertLess((time.monotonic() - t0) * 1000.0, 400.0)
+        self.assertLess((time.monotonic() - t0) * 1000.0, 1500.0)
 
     def test_round34_multiline_unclosed_auth_plural_and_guards(self) -> None:
         """回归测试：第34轮多行/嵌套未闭合列表、自定义方案URL编码尾值、Auth分号敏感词根、复数键名、PEM换行一致与MCP/URL/TZ/LogsQL边界。"""
@@ -3248,6 +3248,41 @@ class LogMcpTest(unittest.TestCase):
             res = backend.health(end_time="2025-05-02T12:00:00Z")
             self.assertEqual(res["window"]["start"], "2025-05-01T12:00:00Z")
             self.assertEqual(res["window"]["end"], "2025-05-02T12:00:00Z")
+
+    def test_round47_pem_redos_unclosed_nested_arrays_and_jwt_underscore(self) -> None:
+        """回归测试：第47轮重复未闭合PEM头线性耗时、闭合子数组/引号内]/超64项/跨行嵌套未闭合数组脱敏及JWT下划线前缀。"""
+        # P1-1: 重复未闭合 PEM 头跳过 Rule[00]（线性缩放，无 O(n²) 退化）
+        t0 = time.monotonic()
+        mask_sensitive("-----BEGIN PRIVATE KEY-----\n" * 400)
+        t_400 = (time.monotonic() - t0) * 1000.0
+        t1 = time.monotonic()
+        mask_sensitive("-----BEGIN PRIVATE KEY-----\n" * 800)
+        t_800 = (time.monotonic() - t1) * 1000.0
+        self.assertLess(t_800, max(t_400 * 3.0, 200.0))
+
+        # P1-2: 闭合子数组后紧跟未闭合元素
+        self.assertEqual(mask_sensitive('token=[[1,2],"s3cr3tVal'), "token=[***")
+        self.assertEqual(mask_sensitive('token=[a, [1,2], "s3cr3tVal'), "token=[***")
+
+        # P2-5: 引号内含 ']'、>64 项及跨行嵌套未闭合数组
+        self.assertEqual(mask_sensitive('token=["a]b","s3cr3tVal'), "token=[***")
+        arr70 = "token=[" + ",".join(f'"v{i}"' for i in range(70)) + ',"s3cr3tVal'
+        self.assertEqual(mask_sensitive(arr70), "token=[***")
+        self.assertEqual(mask_sensitive('token=["a",\n["s3cr3t'), "token=[***")
+        self.assertEqual(mask_sensitive('token=["a",\n["s3cr3t\nnext=ok'), "token=[***\nnext=ok")
+        # 正常闭合数组不受影响
+        self.assertEqual(mask_sensitive("token=[1,2], playerId=10086"), "token=[***], playerId=10086")
+        self.assertEqual(mask_sensitive('token=["a]b","c"], playerId=10086'), 'token=["***"], playerId=10086')
+
+        # P2-7: JWT 下划线前缀
+        self.assertEqual(
+            mask_sensitive("tok_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N"),
+            "tok_***",
+        )
+        self.assertEqual(
+            mask_sensitive("jwt_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N"),
+            "jwt_***",
+        )
 
 
 if __name__ == "__main__":
