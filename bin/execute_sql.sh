@@ -224,7 +224,6 @@ while i < n:
             comment_is_conditional = (i + 2 < n and src[i + 2] == "!")
             comment_quote = ""
             comment_line_comment = False
-            comment_started_stmt = comment_is_conditional and not has_code
             comment_last_code_ch = ""
             if comment_is_conditional:
                 has_code = True
@@ -296,14 +295,13 @@ while i < n:
                         buf.append("*/")
                     i += 2
                     state = "normal"
-                    if comment_started_stmt and comment_last_code_ch == ";":
+                    if comment_last_code_ch == ";":
                         stmt = "".join(buf).strip()
                         if stmt:
                             stmts.append(stmt)
                         buf = []
                         has_code = False
                     comment_is_conditional = False
-                    comment_started_stmt = False
                     comment_last_code_ch = ""
                     comment_quote = ""
                     comment_line_comment = False
@@ -353,14 +351,13 @@ while i < n:
                 buf.append("*/")
             i += 2
             state = "normal"
-            if comment_is_conditional and comment_started_stmt and comment_last_code_ch == ";":
+            if comment_is_conditional and comment_last_code_ch == ";":
                 stmt = "".join(buf).strip()
                 if stmt:
                     stmts.append(stmt)
                 buf = []
                 has_code = False
             comment_is_conditional = False
-            comment_started_stmt = False
             comment_last_code_ch = ""
             comment_quote = ""
             comment_line_comment = False

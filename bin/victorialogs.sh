@@ -30,8 +30,7 @@ while [[ $# -gt 0 ]]; do
         -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
         -n|--lines)
             [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
-            [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 )) || die "选项 $1 需要正整数参数，收到: $2"
-            LINES="$((10#$2))"
+            parse_uint_bounded "$2" 1 1000000 LINES || die "选项 $1 需要 1..1000000 正整数参数，收到: $2"
             shift 2
             ;;
         -h|--help)  usage; exit 0 ;;
@@ -60,15 +59,13 @@ if [[ "${VICTORIALOGS_AUTH_USER:-}" == *:* ]]; then
     die "VICTORIALOGS_AUTH_USER 不能包含冒号 ':'（RFC 7617 Basic Auth 限制）"
 fi
 VLOGS_START_TIMEOUT_SEC="${VICTORIALOGS_START_TIMEOUT_SEC:-45}"
-if [[ ! "$VLOGS_START_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_START_TIMEOUT_SEC < 1 )); then
-    die "VICTORIALOGS_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VLOGS_START_TIMEOUT_SEC}"
+if ! parse_uint_bounded "$VLOGS_START_TIMEOUT_SEC" 1 86400 VLOGS_START_TIMEOUT_SEC; then
+    die "VICTORIALOGS_START_TIMEOUT_SEC 必须为 1..86400 的正整数秒，当前值: ${VLOGS_START_TIMEOUT_SEC}"
 fi
-VLOGS_START_TIMEOUT_SEC="$((10#$VLOGS_START_TIMEOUT_SEC))"
 VLOGS_MAX_LINE_SIZE_BYTES="${VICTORIALOGS_MAX_LINE_SIZE_BYTES:-2097152}"
-if [[ ! "$VLOGS_MAX_LINE_SIZE_BYTES" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_MAX_LINE_SIZE_BYTES < 1024 )); then
-    die "VICTORIALOGS_MAX_LINE_SIZE_BYTES 必须为 >= 1024 的整数，当前值: ${VLOGS_MAX_LINE_SIZE_BYTES}"
+if ! parse_uint_bounded "$VLOGS_MAX_LINE_SIZE_BYTES" 1024 1073741824 VLOGS_MAX_LINE_SIZE_BYTES; then
+    die "VICTORIALOGS_MAX_LINE_SIZE_BYTES 必须为 1024..1073741824 的整数，当前值: ${VLOGS_MAX_LINE_SIZE_BYTES}"
 fi
-VLOGS_MAX_LINE_SIZE_BYTES="$((10#$VLOGS_MAX_LINE_SIZE_BYTES))"
 
 VLOGS_HOME="$(normalize_abs_dir "VICTORIALOGS_HOME" "${VICTORIALOGS_HOME:-/server/victorialogs}")"
 VLOGS_BIN="${VLOGS_HOME}/bin/victoria-logs-prod"
@@ -77,10 +74,9 @@ VLOGS_LOG_DIR="${VLOGS_HOME}/logs"
 VLOGS_LOG_FILE="${VLOGS_LOG_DIR}/victorialogs.log"
 VLOGS_PID_FILE="${VLOGS_HOME}/victorialogs.pid"
 VLOGS_PORT="${VICTORIALOGS_PORT:-9428}"
-if [[ ! "$VLOGS_PORT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_PORT < 1 || 10#$VLOGS_PORT > 65535 )); then
+if ! parse_uint_bounded "$VLOGS_PORT" 1 65535 VLOGS_PORT; then
     die "VICTORIALOGS_PORT 必须为 1..65535 整数，当前值: ${VLOGS_PORT}"
 fi
-VLOGS_PORT="$((10#$VLOGS_PORT))"
 if [[ -z "${VICTORIALOGS_LISTEN:-}" ]]; then
     if is_production_env; then
         VLOGS_LISTEN="127.0.0.1:${VLOGS_PORT}"
@@ -94,8 +90,8 @@ VLOGS_RETENTION="${VICTORIALOGS_RETENTION:-14d}"
 if [[ ! "$VLOGS_RETENTION" =~ ^[1-9][0-9]*([hHdDwWyY]|M)$ ]]; then
     die "VICTORIALOGS_RETENTION 格式非法（必须带单位且最低 1d，示例: 14d / 30d / 72h / 1y / 2M），当前值: ${VLOGS_RETENTION}"
 fi
-if [[ "$VLOGS_RETENTION" =~ ^([0-9]+)[hH]$ ]] && (( 10#${BASH_REMATCH[1]} < 24 )); then
-    die "VICTORIALOGS_RETENTION 不可低于 1d (24h)，当前值: ${VLOGS_RETENTION}"
+if [[ "$VLOGS_RETENTION" =~ ^([0-9]+)[hH]$ ]] && ! parse_uint_bounded "${BASH_REMATCH[1]}" 24 876000; then
+    die "VICTORIALOGS_RETENTION 小时值必须在 24..876000（不可低于 1d / 24h），当前值: ${VLOGS_RETENTION}"
 fi
 VLOGS_MAX_DISK="${VICTORIALOGS_MAX_DISK:-}"
 if [[ -n "$VLOGS_MAX_DISK" && ! "$VLOGS_MAX_DISK" =~ ^[0-9]+([KkMmGgTt][iI]?[Bb]?)?$ ]]; then
@@ -103,10 +99,9 @@ if [[ -n "$VLOGS_MAX_DISK" && ! "$VLOGS_MAX_DISK" =~ ^[0-9]+([KkMmGgTt][iI]?[Bb]
 fi
 VLOGS_MEMORY_ALLOWED_PERCENT="${VICTORIALOGS_MEMORY_ALLOWED_PERCENT:-}"
 if [[ -n "$VLOGS_MEMORY_ALLOWED_PERCENT" ]]; then
-    if [[ ! "$VLOGS_MEMORY_ALLOWED_PERCENT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_MEMORY_ALLOWED_PERCENT < 1 || 10#$VLOGS_MEMORY_ALLOWED_PERCENT > 100 )); then
+    if ! parse_uint_bounded "$VLOGS_MEMORY_ALLOWED_PERCENT" 1 100 VLOGS_MEMORY_ALLOWED_PERCENT; then
         die "VICTORIALOGS_MEMORY_ALLOWED_PERCENT 必须是 1..100 的整数，当前值: ${VLOGS_MEMORY_ALLOWED_PERCENT}"
     fi
-    VLOGS_MEMORY_ALLOWED_PERCENT="$((10#$VLOGS_MEMORY_ALLOWED_PERCENT))"
 fi
 
 # 推导本机健康检查 host 与 port：兼容 IPv4、通配端口、带/不带端口 IPv6（校验 1..65535）
@@ -135,10 +130,9 @@ fi
 if [[ -n "$VLOGS_LISTEN_HOST" && "$VLOGS_LISTEN_HOST" == -* ]]; then
     die "VICTORIALOGS_LISTEN 主机名非法（禁止以 '-' 开头），当前值: ${VLOGS_LISTEN}"
 fi
-if [[ ! "$VLOGS_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VLOGS_HEALTH_PORT < 1 || 10#$VLOGS_HEALTH_PORT > 65535 )); then
+if ! parse_uint_bounded "$VLOGS_HEALTH_PORT" 1 65535 VLOGS_HEALTH_PORT; then
     die "VICTORIALOGS_LISTEN 端口非法（必须为 1..65535），当前值: ${VLOGS_LISTEN}"
 fi
-VLOGS_HEALTH_PORT="$((10#$VLOGS_HEALTH_PORT))"
 # 规范化回写带端口监听地址（补全裸地址端口并去除端口前导零），确保 -httpListenAddr 合法
 if [[ -z "$VLOGS_LISTEN_HOST" ]]; then
     VLOGS_LISTEN=":${VLOGS_HEALTH_PORT}"

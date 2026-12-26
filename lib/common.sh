@@ -116,7 +116,7 @@ check_disk_space() {
 # 检查本地 TCP 端口是否处于监听状态（优先 ss，回退 netstat / python3）
 is_port_listening() {
     local port="$1"
-    [[ "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]] || return 1
+    parse_uint_bounded "$port" 1 65535 port || return 1
 
     if has_cmd ss; then
         ss -tlnH 2>/dev/null | awk -v p="$port" '$4 ~ ("(^|:)" p "$") { found=1 } END { exit !found }'
@@ -515,7 +515,33 @@ is_production_env() {
     return 1
 }
 
-# 严格解析 host:port 或 [ipv6]:port（校验端口为 1..65535）
+# 严格校验非负十进制整数并防止 Bash 64 位整数回绕与前导零八进制误解析
+# 用法: parse_uint_bounded "$raw" "$min" "$max" [out_var]
+parse_uint_bounded() {
+    local raw="$1"
+    local min="$2"
+    local max="$3"
+    local out_var="${4:-}"
+    [[ "$raw" =~ ^[0-9]+$ ]] || return 1
+    local stripped="${raw#"${raw%%[!0]*}"}"
+    [[ -n "$stripped" ]] || stripped="0"
+    local max_len="${#max}"
+    if (( max_len > 18 )); then
+        max_len=18
+    fi
+    if (( ${#stripped} > max_len )); then
+        return 1
+    fi
+    if (( stripped < min || stripped > max )); then
+        return 1
+    fi
+    if [[ -n "$out_var" ]]; then
+        printf -v "$out_var" '%s' "$stripped"
+    fi
+    return 0
+}
+
+# 严格解析 host:port 或 [ipv6]:port（校验端口为 1..65535，防 64 位回绕）
 # 用法: parse_host_port "$ep" out_host out_port
 parse_host_port() {
     local ep="$1"
@@ -535,10 +561,9 @@ parse_host_port() {
     else
         return 1
     fi
-    if [[ -z "$_h" || "$_h" == -* || ! "$_p" =~ ^[0-9]+$ ]] || (( 10#$_p < 1 || 10#$_p > 65535 )); then
+    if [[ -z "$_h" || "$_h" == -* ]] || ! parse_uint_bounded "$_p" 1 65535 _p; then
         return 1
     fi
-    _p="$((10#$_p))"
     printf -v "$_host_var" '%s' "$_h"
     printf -v "$_port_var" '%s' "$_p"
     return 0

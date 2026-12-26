@@ -30,8 +30,7 @@ while [[ $# -gt 0 ]]; do
         -e|--env)   [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"; ENV_NAME="$2"; shift 2 ;;
         -n|--lines)
             [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
-            [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 )) || die "选项 $1 需要正整数参数，收到: $2"
-            LINES="$((10#$2))"
+            parse_uint_bounded "$2" 1 1000000 LINES || die "选项 $1 需要 1..1000000 正整数参数，收到: $2"
             shift 2
             ;;
         -h|--help)  usage; exit 0 ;;
@@ -80,10 +79,9 @@ fi
 GAME_LOG_GLOB="${VECTOR_APP_LOG_GLOB:-${APP_BASE_DIR}/*/logs/system/app.jsonl}"
 GAME_ARCHIVE_LOG_GLOB="${VECTOR_APP_ARCHIVE_GLOB:-${APP_BASE_DIR}/*/logs/system/*/app.*.jsonl}"
 APP_IGNORE_OLDER_SECS="${VECTOR_APP_IGNORE_OLDER_SECS:-259200}"
-if [[ ! "$APP_IGNORE_OLDER_SECS" =~ ^[0-9]+$ ]]; then
-    die "VECTOR_APP_IGNORE_OLDER_SECS 必须为非负整数秒，当前值: ${APP_IGNORE_OLDER_SECS}"
+if ! parse_uint_bounded "$APP_IGNORE_OLDER_SECS" 0 315360000 APP_IGNORE_OLDER_SECS; then
+    die "VECTOR_APP_IGNORE_OLDER_SECS 必须为 0..315360000 的非负整数秒，当前值: ${APP_IGNORE_OLDER_SECS}"
 fi
-APP_IGNORE_OLDER_SECS="$((10#$APP_IGNORE_OLDER_SECS))"
 VEC_TZ_OFFSET="${VECTOR_TIMEZONE_OFFSET:-+08:00}"
 if [[ ! "$VEC_TZ_OFFSET" =~ ^[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00)$ ]]; then
     die "VECTOR_TIMEZONE_OFFSET 格式非法（期望如 +08:00 / -05:00 / +14:00），当前值: ${VEC_TZ_OFFSET}"
@@ -111,10 +109,9 @@ if [[ "$VEC_API_ENABLED" != "true" && "$VEC_API_ENABLED" != "false" ]]; then
 fi
 VEC_API_ADDRESS="${VECTOR_API_ADDRESS:-127.0.0.1:8686}"
 VEC_START_TIMEOUT_SEC="${VECTOR_START_TIMEOUT_SEC:-15}"
-if [[ ! "$VEC_START_TIMEOUT_SEC" =~ ^[0-9]+$ ]] || (( 10#$VEC_START_TIMEOUT_SEC < 1 )); then
-    die "VECTOR_START_TIMEOUT_SEC 必须为正整数秒，当前值: ${VEC_START_TIMEOUT_SEC}"
+if ! parse_uint_bounded "$VEC_START_TIMEOUT_SEC" 1 86400 VEC_START_TIMEOUT_SEC; then
+    die "VECTOR_START_TIMEOUT_SEC 必须为 1..86400 的正整数秒，当前值: ${VEC_START_TIMEOUT_SEC}"
 fi
-VEC_START_TIMEOUT_SEC="$((10#$VEC_START_TIMEOUT_SEC))"
 if [[ "$VEC_API_ADDRESS" == *[[:space:]]* ]]; then
     die "VECTOR_API_ADDRESS 格式非法（不允许包含空白字符），当前值: ${VEC_API_ADDRESS}"
 fi
@@ -136,13 +133,12 @@ elif [[ -n "$VEC_API_ADDRESS" && "$VEC_API_ADDRESS" != *:* && "$VEC_API_ADDRESS"
 else
     die "VECTOR_API_ADDRESS 格式非法（期望 host:port / [ipv6]:port / 合法地址），当前值: ${VEC_API_ADDRESS}"
 fi
-if [[ ! "$VEC_API_HEALTH_PORT" =~ ^[0-9]+$ ]] || (( 10#$VEC_API_HEALTH_PORT < 1 || 10#$VEC_API_HEALTH_PORT > 65535 )); then
+if ! parse_uint_bounded "$VEC_API_HEALTH_PORT" 1 65535 VEC_API_HEALTH_PORT; then
     die "VECTOR_API_ADDRESS 端口非法（必须为 1..65535），当前值: ${VEC_API_ADDRESS}"
 fi
 if [[ "$VEC_API_HOST" == -* ]]; then
     die "VECTOR_API_ADDRESS 主机名非法（不允许以 '-' 开头），当前值: ${VEC_API_ADDRESS}"
 fi
-VEC_API_HEALTH_PORT="$((10#$VEC_API_HEALTH_PORT))"
 # 规范化回写带端口地址（兼顾裸 IPv4/域名/IPv6、:port 通配与去前导零），确保 Vector api.address 合法
 if [[ -z "$VEC_API_HOST" ]]; then
     VEC_API_ADDRESS="0.0.0.0:${VEC_API_HEALTH_PORT}"
@@ -162,10 +158,9 @@ fi
 VEC_API_HEALTH_URL="http://${VEC_API_HEALTH_HOST}:${VEC_API_HEALTH_PORT}/health"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     VEC_BUFFER_MAX_SIZE="${VECTOR_BUFFER_MAX_SIZE:-536870912}"
-    if [[ ! "$VEC_BUFFER_MAX_SIZE" =~ ^[0-9]+$ ]]; then
-        die "VECTOR_BUFFER_MAX_SIZE 必须为纯字节整数（如 536870912），当前值: ${VEC_BUFFER_MAX_SIZE}"
+    if ! parse_uint_bounded "$VEC_BUFFER_MAX_SIZE" 0 1099511627776 VEC_BUFFER_MAX_SIZE; then
+        die "VECTOR_BUFFER_MAX_SIZE 必须为 0..1099511627776 的纯字节整数（如 536870912），当前值: ${VEC_BUFFER_MAX_SIZE}"
     fi
-    VEC_BUFFER_MAX_SIZE="$((10#$VEC_BUFFER_MAX_SIZE))"
     if (( VEC_BUFFER_MAX_SIZE < 268435488 )); then
         log_warn "VECTOR_BUFFER_MAX_SIZE=${VEC_BUFFER_MAX_SIZE} 小于 Vector disk buffer 最小要求 268435488，已自动调整"
         VEC_BUFFER_MAX_SIZE=268435488
@@ -173,10 +168,9 @@ if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
     VEC_BUFFER_LIMIT_LINE="max_size: ${VEC_BUFFER_MAX_SIZE}"
 else
     VEC_BUFFER_MAX_EVENTS="${VECTOR_BUFFER_MAX_EVENTS:-10000}"
-    if [[ ! "$VEC_BUFFER_MAX_EVENTS" =~ ^[0-9]+$ ]] || (( 10#$VEC_BUFFER_MAX_EVENTS < 1 )); then
-        die "VECTOR_BUFFER_MAX_EVENTS 必须为正整数，当前值: ${VEC_BUFFER_MAX_EVENTS}"
+    if ! parse_uint_bounded "$VEC_BUFFER_MAX_EVENTS" 1 100000000 VEC_BUFFER_MAX_EVENTS; then
+        die "VECTOR_BUFFER_MAX_EVENTS 必须为 1..100000000 的正整数，当前值: ${VEC_BUFFER_MAX_EVENTS}"
     fi
-    VEC_BUFFER_MAX_EVENTS="$((10#$VEC_BUFFER_MAX_EVENTS))"
     VEC_BUFFER_LIMIT_LINE="max_events: ${VEC_BUFFER_MAX_EVENTS}"
 fi
 

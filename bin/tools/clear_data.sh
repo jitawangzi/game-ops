@@ -55,9 +55,14 @@ truncate_db() {
     fi
 
     log_info "正在清理数据库 ${dbname} (${host}:${port})..."
+    local raw_tables=""
+    raw_tables="$(mysql_query "$host" "$port" "$dbname" \
+        "SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA='${dbname}' AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME;")" \
+        || die "查询数据库 ${dbname} 表列表失败（请检查 MySQL 连接与权限）"
     local tables=()
-    mapfile -t tables < <(mysql_query "$host" "$port" "$dbname" \
-        "SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA='${dbname}' AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME;")
+    if [[ -n "$raw_tables" ]]; then
+        mapfile -t tables <<< "$raw_tables"
+    fi
 
     if [[ ${#tables[@]} -eq 0 ]]; then
         log_info "  ${dbname} 无可清理表"

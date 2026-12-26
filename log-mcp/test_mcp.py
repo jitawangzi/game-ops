@@ -3284,6 +3284,35 @@ class LogMcpTest(unittest.TestCase):
             "jwt_***",
         )
 
+    def test_round48_unclosed_inner_array_and_multi_challenge_auth(self) -> None:
+        """回归测试：第48轮外层未闭合+内层已闭合数组（单元素/多元素/尾逗号/花括号截断）与逗号分隔多 challenge Authorization 脱敏。"""
+        # P1-1: 外层未闭合但末尾元素为已闭合内层数组或尾逗号
+        for raw, expected in (
+            ('tokens=[["SECRET987654"]', "tokens=[***"),
+            ('tokens=[["a","SECRET987654"]', "tokens=[***"),
+            ('tokens=[["a"],["SECRET987654"]', "tokens=[***"),
+            ('tokens=[["a","SECRET987654"],', "tokens=[***"),
+            ('{"tokens":[["a","SECRET987654"]}', '{"tokens":[***'),
+            ('authorization=[["Bearer SECRET987654"],["Basic OTHER"]', "authorization=[***"),
+            ('tokens=[["a"]], playerId=10086', "tokens=[***], playerId=10086"),
+            ('{"tokens":[["a"]], "ok":1}', '{"tokens":[***], "ok":1}'),
+        ):
+            self.assertEqual(mask_sensitive(raw), expected, raw)
+
+        # P2-3: Authorization 头内逗号分隔的多 challenge 凭据（且不误吞非 scheme 业务字段）
+        self.assertEqual(
+            mask_sensitive("Authorization: Bearer SUPERSECRET987654, Basic OTHERSECRET12345"),
+            "Authorization: ***",
+        )
+        self.assertEqual(
+            mask_sensitive('Authorization: Bearer SUPERSECRET987654, Digest username="u", response="SECRET2", playerId=10086'),
+            "Authorization: ***, playerId=10086",
+        )
+        self.assertEqual(
+            mask_sensitive("Authorization: Bearer SUPERSECRET987654, playerId=10086"),
+            "Authorization: Bearer ***, playerId=10086",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
