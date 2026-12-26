@@ -3350,6 +3350,36 @@ class LogMcpTest(unittest.TestCase):
             self.assertEqual(mask_sensitive(raw), expected, raw)
             self.assertEqual(mask_sensitive(expected), expected, f"not idempotent: {expected}")
 
+    def test_round50_scram_plus_vapid_signature_and_multiline_quoted_bracket(self) -> None:
+        """回归测试：第50轮 SCRAM-*-PLUS/Vapid/Signature 结构化认证脱敏与多行未闭合列表引号内 ']' 续行脱敏。"""
+        # P1-2: SCRAM-SHA-256-PLUS / SCRAM-SHA-1-PLUS / Vapid / Signature 结构化认证与防误伤
+        for raw, expected in (
+            ("Authorization: SCRAM-SHA-256-PLUS data=c2VjcmV0MTIz, sid=abc999", "Authorization: SCRAM-SHA-256-PLUS ***"),
+            ("Authorization: SCRAM-SHA-1-PLUS data=c2VjcmV0MTIz, sid=abc999", "Authorization: SCRAM-SHA-1-PLUS ***"),
+            ("Authorization: Bearer tok111, SCRAM-SHA-256-PLUS data=c2VjcmV0MTIz, sid=abc999", "Authorization: ***"),
+            ("Authorization: Vapid t=zzz999888, k=BEl62iUYgSECRET999", "Authorization: Vapid ***"),
+            ('Authorization: Signature keyId="rsa-1", algorithm="rsa-sha256", signature="SECRET_LEAK_999"', "Authorization: Signature ***"),
+            ("Authorization: Vapid t=zzz999888, playerId=10086", "Authorization: Vapid ***, playerId=10086"),
+            ('Authorization: Signature keyId="rsa-1", traceId=req999', "Authorization: Signature ***, traceId=req999"),
+        ):
+            self.assertEqual(mask_sensitive(raw), expected, raw)
+            self.assertEqual(mask_sensitive(expected), expected, f"not idempotent: {expected}")
+
+        # P1-3: 多行未闭合列表在续行或首行含引号内 ']' 时完整脱敏后续行且不误伤已闭合数组
+        for raw, expected in (
+            ('tokens=[\n  "aaa",\n  "x]y",\n  "SECRET_LEAK_999', "tokens=[***"),
+            ('tokens=[\n  "aaa",\n  "x\\"]y",\n  "SECRET_LEAK_999', "tokens=[***"),
+            ('tokens=[\n  "x]y",\n  "SECRET_LEAK_999', "tokens=[***"),
+            ('tokens=["x]y",\n  "SECRET_LEAK_999', "tokens=[***"),
+            ('tokens=[\n  \\"x]y\\",\n  \\"SECRET_LEAK_999', "tokens=[***"),
+            ('tokens=[\n  "aaa",\n  "x]y",\n  "SECRET_LEAK_999\nnext=ok', "tokens=[***\nnext=ok"),
+            ('[INFO] tokens=["x]y",\n  "SECRET_LEAK_999', "[INFO] tokens=[***"),
+            ('tokens=[\n  "x]y",\n  "SECRET_LEAK_999"\n]', 'tokens=[\n  "***"\n]'),
+            ('{"password": [\n"***"\n]}', '{"password": [\n"***"\n]}'),
+        ):
+            self.assertEqual(mask_sensitive(raw), expected, raw)
+            self.assertEqual(mask_sensitive(expected), expected, f"not idempotent: {expected}")
+
 
 if __name__ == "__main__":
     unittest.main()

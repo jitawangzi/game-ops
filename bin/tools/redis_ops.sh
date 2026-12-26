@@ -50,7 +50,12 @@ get_target_endpoints() {
             [[ -n "$_ep" ]] && printf '%s\n' "$_ep"
         done
     else
-        printf '%s:%s\n' "${REDIS_HOST}" "${REDIS_PORT}"
+        local _rhost="${REDIS_HOST}"
+        if [[ "$_rhost" == *:* && "$_rhost" != "["* ]]; then
+            printf '[%s]:%s\n' "$_rhost" "${REDIS_PORT}"
+        else
+            printf '%s:%s\n' "$_rhost" "${REDIS_PORT}"
+        fi
     fi
 }
 
@@ -90,7 +95,8 @@ main() {
                 ;;
             clients)
                 local list total max_idle
-                list="$(redis_exec "$host" "$port" CLIENT LIST 2>/dev/null || true)"
+                list="$(redis_exec "$host" "$port" CLIENT LIST)" || die "执行 Redis CLIENT LIST 失败: ${host}:${port}"
+                [[ "$list" != "(error)"* ]] || die "Redis CLIENT LIST 返回错误 (${host}:${port}): ${list%%$'\n'*}"
                 total="$(printf '%s\n' "$list" | sed '/^$/d' | wc -l)"
                 max_idle="$(printf '%s\n' "$list" | awk '{ for (i=1; i<=NF; i++) if ($i ~ /^idle=[0-9]+$/) { v=substr($i,6)+0; if (v>m) m=v } } END { print m+0 }')"
                 log_info "Total connections: ${total}, Max idle: ${max_idle:-0}s"

@@ -109,26 +109,28 @@ if [[ "$VLOGS_LISTEN" == *[[:space:]]* ]]; then
     die "VICTORIALOGS_LISTEN 格式非法（不允许包含空白字符），当前值: ${VLOGS_LISTEN}"
 fi
 if [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+    _is_valid_ipv6_literal "${BASH_REMATCH[1]}" || die "VICTORIALOGS_LISTEN IPv6 地址非法，当前值: ${VLOGS_LISTEN}"
     VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
     VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
 elif [[ "$VLOGS_LISTEN" =~ ^\[([^]]+)\]$ ]]; then
+    _is_valid_ipv6_literal "${BASH_REMATCH[1]}" || die "VICTORIALOGS_LISTEN IPv6 地址非法，当前值: ${VLOGS_LISTEN}"
     VLOGS_LISTEN_HOST="[${BASH_REMATCH[1]}]"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
 elif [[ "$VLOGS_LISTEN" != *[* && "$VLOGS_LISTEN" != *]* && "$VLOGS_LISTEN" =~ ^([^:]*):([0-9]+)$ ]]; then
     VLOGS_LISTEN_HOST="${BASH_REMATCH[1]}"
     VLOGS_HEALTH_PORT="${BASH_REMATCH[2]}"
-elif [[ "$VLOGS_LISTEN" =~ ^[0-9A-Fa-f:]+$ && "$VLOGS_LISTEN" == *:* ]]; then
+    if [[ -n "$VLOGS_LISTEN_HOST" && ! "$VLOGS_LISTEN_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+        die "VICTORIALOGS_LISTEN 主机名非法，当前值: ${VLOGS_LISTEN}"
+    fi
+elif [[ "$VLOGS_LISTEN" == *:* ]] && _is_valid_ipv6_literal "$VLOGS_LISTEN"; then
     # 裸 IPv6 地址（如 :: 或 ::1）不含端口，包方括号并补默认端口
     VLOGS_LISTEN_HOST="[${VLOGS_LISTEN}]"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
-elif [[ -n "$VLOGS_LISTEN" && "$VLOGS_LISTEN" != *:* && "$VLOGS_LISTEN" != *[* && "$VLOGS_LISTEN" != *]* ]]; then
+elif [[ "$VLOGS_LISTEN" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     VLOGS_LISTEN_HOST="$VLOGS_LISTEN"
     VLOGS_HEALTH_PORT="${VLOGS_PORT}"
 else
     die "VICTORIALOGS_LISTEN 格式非法（期望 :port / host:port / [ipv6]:port），当前值: ${VLOGS_LISTEN}"
-fi
-if [[ -n "$VLOGS_LISTEN_HOST" && "$VLOGS_LISTEN_HOST" == -* ]]; then
-    die "VICTORIALOGS_LISTEN 主机名非法（禁止以 '-' 开头），当前值: ${VLOGS_LISTEN}"
 fi
 if ! parse_uint_bounded "$VLOGS_HEALTH_PORT" 1 65535 VLOGS_HEALTH_PORT; then
     die "VICTORIALOGS_LISTEN 端口非法（必须为 1..65535），当前值: ${VLOGS_LISTEN}"
@@ -146,8 +148,8 @@ elif [[ "$VLOGS_LISTEN_HOST" == "[::]" ]]; then
 else
     VLOGS_HEALTH_HOST="$VLOGS_LISTEN_HOST"
 fi
-if [[ "$VLOGS_HEALTH_HOST" == \[*%*\] && "$VLOGS_HEALTH_HOST" != *%25* ]]; then
-    VLOGS_HEALTH_HOST="${VLOGS_HEALTH_HOST//%/%25}"
+if [[ "$VLOGS_HEALTH_HOST" == \[*%*\] ]]; then
+    VLOGS_HEALTH_HOST="${VLOGS_HEALTH_HOST/\%/%25}"
 fi
 VLOGS_HEALTH_URL="http://${VLOGS_HEALTH_HOST}:${VLOGS_HEALTH_PORT}/health"
 

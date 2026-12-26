@@ -146,10 +146,17 @@ main() {
                     _role="$("${rcmd[@]}" ROLE 2>/dev/null | head -n 1 | tr -d '\r' || true)"
                 fi
                 [[ -n "$_role" ]] || die "无法获取 Redis Cluster 节点角色: ${_rhost}:${_rport}"
-                if [[ "${_role,,}" != "master" ]]; then
-                    log_info "跳过 Redis Cluster 非主节点 ${_rhost}:${_rport} (role=${_role})"
-                    continue
-                fi
+                case "${_role,,}" in
+                    master)
+                        ;;
+                    slave|replica|sentinel)
+                        log_info "跳过 Redis Cluster 非主节点 ${_rhost}:${_rport} (role=${_role})"
+                        continue
+                        ;;
+                    *)
+                        die "获取 Redis Cluster 节点角色失败 (${_rhost}:${_rport}): ${_role}"
+                        ;;
+                esac
                 if [[ -n "${REDIS_PASSWORD:-}" ]]; then
                     REDISCLI_AUTH="${REDIS_PASSWORD}" "${rcmd[@]}" FLUSHALL
                 else

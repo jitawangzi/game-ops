@@ -116,18 +116,23 @@ if [[ "$VEC_API_ADDRESS" == *[[:space:]]* ]]; then
     die "VECTOR_API_ADDRESS 格式非法（不允许包含空白字符），当前值: ${VEC_API_ADDRESS}"
 fi
 if [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+    _is_valid_ipv6_literal "${BASH_REMATCH[1]}" || die "VECTOR_API_ADDRESS IPv6 地址非法，当前值: ${VEC_API_ADDRESS}"
     VEC_API_HOST="[${BASH_REMATCH[1]}]"
     VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
 elif [[ "$VEC_API_ADDRESS" =~ ^\[([^]]+)\]$ ]]; then
+    _is_valid_ipv6_literal "${BASH_REMATCH[1]}" || die "VECTOR_API_ADDRESS IPv6 地址非法，当前值: ${VEC_API_ADDRESS}"
     VEC_API_HOST="[${BASH_REMATCH[1]}]"
     VEC_API_HEALTH_PORT="8686"
 elif [[ "$VEC_API_ADDRESS" != *[* && "$VEC_API_ADDRESS" != *]* && "$VEC_API_ADDRESS" =~ ^([^:]*):([0-9]+)$ ]]; then
     VEC_API_HOST="${BASH_REMATCH[1]}"
     VEC_API_HEALTH_PORT="${BASH_REMATCH[2]}"
-elif [[ "$VEC_API_ADDRESS" =~ ^[0-9A-Fa-f:]+$ && "$VEC_API_ADDRESS" == *:* ]]; then
+    if [[ -n "$VEC_API_HOST" && ! "$VEC_API_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+        die "VECTOR_API_ADDRESS 主机名非法，当前值: ${VEC_API_ADDRESS}"
+    fi
+elif [[ "$VEC_API_ADDRESS" == *:* ]] && _is_valid_ipv6_literal "$VEC_API_ADDRESS"; then
     VEC_API_HOST="[${VEC_API_ADDRESS}]"
     VEC_API_HEALTH_PORT="8686"
-elif [[ -n "$VEC_API_ADDRESS" && "$VEC_API_ADDRESS" != *:* && "$VEC_API_ADDRESS" != *[* && "$VEC_API_ADDRESS" != *]* ]]; then
+elif [[ "$VEC_API_ADDRESS" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     VEC_API_HOST="$VEC_API_ADDRESS"
     VEC_API_HEALTH_PORT="8686"
 else
@@ -135,9 +140,6 @@ else
 fi
 if ! parse_uint_bounded "$VEC_API_HEALTH_PORT" 1 65535 VEC_API_HEALTH_PORT; then
     die "VECTOR_API_ADDRESS 端口非法（必须为 1..65535），当前值: ${VEC_API_ADDRESS}"
-fi
-if [[ "$VEC_API_HOST" == -* ]]; then
-    die "VECTOR_API_ADDRESS 主机名非法（不允许以 '-' 开头），当前值: ${VEC_API_ADDRESS}"
 fi
 # 规范化回写带端口地址（兼顾裸 IPv4/域名/IPv6、:port 通配与去前导零），确保 Vector api.address 合法
 if [[ -z "$VEC_API_HOST" ]]; then
@@ -152,8 +154,8 @@ elif [[ "$VEC_API_HOST" == "[::]" ]]; then
 else
     VEC_API_HEALTH_HOST="$VEC_API_HOST"
 fi
-if [[ "$VEC_API_HEALTH_HOST" == \[*%*\] && "$VEC_API_HEALTH_HOST" != *%25* ]]; then
-    VEC_API_HEALTH_HOST="${VEC_API_HEALTH_HOST//%/%25}"
+if [[ "$VEC_API_HEALTH_HOST" == \[*%*\] ]]; then
+    VEC_API_HEALTH_HOST="${VEC_API_HEALTH_HOST/\%/%25}"
 fi
 VEC_API_HEALTH_URL="http://${VEC_API_HEALTH_HOST}:${VEC_API_HEALTH_PORT}/health"
 if [[ "$VEC_BUFFER_TYPE" == "disk" ]]; then
