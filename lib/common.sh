@@ -518,53 +518,128 @@ is_production_env() {
 # 严格校验非负十进制整数并防止 Bash 64 位整数回绕与前导零八进制误解析
 # 用法: parse_uint_bounded "$raw" "$min" "$max" [out_var]
 parse_uint_bounded() {
-    local raw="$1"
-    local min="$2"
-    local max="$3"
-    local out_var="${4:-}"
-    [[ "$raw" =~ ^[0-9]+$ ]] || return 1
-    local stripped="${raw#"${raw%%[!0]*}"}"
-    [[ -n "$stripped" ]] || stripped="0"
-    local max_len="${#max}"
-    if (( max_len > 18 )); then
-        max_len=18
+    local _pub_raw="$1"
+    local _pub_min="$2"
+    local _pub_max="$3"
+    local _pub_out="${4:-}"
+    [[ "$_pub_raw" =~ ^[0-9]+$ ]] || return 1
+    local _pub_stripped="${_pub_raw#"${_pub_raw%%[!0]*}"}"
+    [[ -n "$_pub_stripped" ]] || _pub_stripped="0"
+    local _pub_max_len="${#_pub_max}"
+    if (( _pub_max_len > 18 )); then
+        _pub_max_len=18
     fi
-    if (( ${#stripped} > max_len )); then
+    if (( ${#_pub_stripped} > _pub_max_len )); then
         return 1
     fi
-    if (( stripped < min || stripped > max )); then
+    if (( _pub_stripped < _pub_min || _pub_stripped > _pub_max )); then
         return 1
     fi
-    if [[ -n "$out_var" ]]; then
-        printf -v "$out_var" '%s' "$stripped"
+    if [[ -n "$_pub_out" ]]; then
+        printf -v "$_pub_out" '%s' "$_pub_stripped"
     fi
     return 0
 }
 
-# 严格解析 host:port 或 [ipv6]:port（校验端口为 1..65535，防 64 位回绕）
+# 校验 IPv6 字面量（不含方括号，可带 %zone）
+_is_valid_ipv6_literal() {
+    local _v6_addr="$1"
+    # 剥离可选 %zone
+    if [[ "$_v6_addr" == *"%"* ]]; then
+        local _v6_zone="${_v6_addr#*%}"
+        _v6_addr="${_v6_addr%%\%*}"
+        [[ "$_v6_zone" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+    fi
+    [[ "$_v6_addr" == *":"* ]] || return 1
+    [[ "$_v6_addr" != *":::"* ]] || return 1
+    # 最多允许一个 "::"
+    local _v6_has_dc=0
+    local _v6_left="" _v6_right=""
+    if [[ "$_v6_addr" == *"::"* ]]; then
+        _v6_has_dc=1
+        _v6_left="${_v6_addr%%::*}"
+        _v6_right="${_v6_addr#*::}"
+        [[ "$_v6_right" != *"::"* ]] || return 1
+    else
+        _v6_left="$_v6_addr"
+    fi
+    # 禁止单冒号首尾（非 "::" 处）
+    [[ "$_v6_left" != :* && "$_v6_left" != *: ]] || return 1
+    [[ "$_v6_right" != :* && "$_v6_right" != *: ]] || return 1
+
+    local -a _v6_parts=()
+    local _v6_part="" _v6_groups=0 _v6_idx=0 _v6_last_idx=0
+    if [[ -n "$_v6_left" ]]; then
+        IFS=':' read -r -a _v6_parts <<< "$_v6_left"
+        _v6_last_idx=$(( ${#_v6_parts[@]} - 1 ))
+        for _v6_idx in "${!_v6_parts[@]}"; do
+            _v6_part="${_v6_parts[$_v6_idx]}"
+            if (( _v6_has_dc == 0 && _v6_idx == _v6_last_idx )) && [[ "$_v6_part" == *"."* ]]; then
+                [[ "$_v6_part" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+                local _v6_o
+                for _v6_o in "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"; do
+                    parse_uint_bounded "$_v6_o" 0 255 || return 1
+                done
+                (( _v6_groups += 2 ))
+            elif [[ "$_v6_part" =~ ^[0-9A-Fa-f]{1,4}$ ]]; then
+                (( _v6_groups += 1 ))
+            else
+                return 1
+            fi
+        done
+    fi
+    if [[ -n "$_v6_right" ]]; then
+        IFS=':' read -r -a _v6_parts <<< "$_v6_right"
+        _v6_last_idx=$(( ${#_v6_parts[@]} - 1 ))
+        for _v6_idx in "${!_v6_parts[@]}"; do
+            _v6_part="${_v6_parts[$_v6_idx]}"
+            if (( _v6_idx == _v6_last_idx )) && [[ "$_v6_part" == *"."* ]]; then
+                [[ "$_v6_part" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+                local _v6_o
+                for _v6_o in "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"; do
+                    parse_uint_bounded "$_v6_o" 0 255 || return 1
+                done
+                (( _v6_groups += 2 ))
+            elif [[ "$_v6_part" =~ ^[0-9A-Fa-f]{1,4}$ ]]; then
+                (( _v6_groups += 1 ))
+            else
+                return 1
+            fi
+        done
+    fi
+    if (( _v6_has_dc == 1 )); then
+        (( _v6_groups < 8 )) || return 1
+    else
+        (( _v6_groups == 8 )) || return 1
+    fi
+    return 0
+}
+
+# 严格解析 host:port 或 [ipv6]:port（校验端口为 1..65535，防 64 位回绕与局部名遮蔽）
 # 用法: parse_host_port "$ep" out_host out_port
 parse_host_port() {
-    local ep="$1"
-    local _host_var="$2"
-    local _port_var="$3"
-    local _h="" _p=""
-    if [[ "$ep" == "["* ]]; then
-        if [[ "$ep" =~ ^\[([0-9A-Fa-f:.]+(%[A-Za-z0-9._-]+)?)\]:([0-9]+)$ ]]; then
-            _h="${BASH_REMATCH[1]}"
-            _p="${BASH_REMATCH[3]}"
+    local _php_ep="$1"
+    local _php_host_var="$2"
+    local _php_port_var="$3"
+    local _php_host="" _php_port=""
+    if [[ "$_php_ep" == "["* ]]; then
+        if [[ "$_php_ep" =~ ^\[([0-9A-Fa-f:.]+(%[A-Za-z0-9._-]+)?)\]:([0-9]+)$ ]]; then
+            _php_host="${BASH_REMATCH[1]}"
+            _php_port="${BASH_REMATCH[3]}"
+            _is_valid_ipv6_literal "$_php_host" || return 1
         else
             return 1
         fi
-    elif [[ "$ep" != *[* && "$ep" != *]* && "$ep" =~ ^([^:[:space:]]+):([0-9]+)$ ]]; then
-        _h="${BASH_REMATCH[1]}"
-        _p="${BASH_REMATCH[2]}"
+    elif [[ "$_php_ep" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*):([0-9]+)$ ]]; then
+        _php_host="${BASH_REMATCH[1]}"
+        _php_port="${BASH_REMATCH[2]}"
     else
         return 1
     fi
-    if [[ -z "$_h" || "$_h" == -* ]] || ! parse_uint_bounded "$_p" 1 65535 _p; then
+    if ! parse_uint_bounded "$_php_port" 1 65535 _php_port; then
         return 1
     fi
-    printf -v "$_host_var" '%s' "$_h"
-    printf -v "$_port_var" '%s' "$_p"
+    printf -v "$_php_host_var" '%s' "$_php_host"
+    printf -v "$_php_port_var" '%s' "$_php_port"
     return 0
 }

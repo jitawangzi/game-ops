@@ -508,8 +508,7 @@ main() {
             -f|--force)  force="1"; shift ;;
             -n|--lines)
                 [[ $# -ge 2 ]] || die "选项 $1 缺少参数值"
-                [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 )) || die "选项 $1 需要正整数参数，收到: $2"
-                lines="$((10#$2))"
+                parse_uint_bounded "$2" 1 1000000 lines || die "选项 $1 需要 1..1000000 正整数参数，收到: $2"
                 shift 2
                 ;;
             --follow)    follow="1"; shift ;;

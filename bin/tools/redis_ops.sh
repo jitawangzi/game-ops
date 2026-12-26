@@ -76,8 +76,7 @@ main() {
     done
 
     load_ops_config "" "$env_name"
-    [[ "$idle_sec" =~ ^[0-9]+$ ]] || die "无效的 --idle-sec 参数: ${idle_sec}（必须是非负整数）"
-    idle_sec="$((10#$idle_sec))"
+    parse_uint_bounded "$idle_sec" 0 315360000 idle_sec || die "无效的 --idle-sec 参数: ${idle_sec}（必须是 0..315360000 的整数）"
     [[ -x "${REDIS_BIN}" ]] || has_cmd "${REDIS_BIN}" || die "未找到 redis-cli: ${REDIS_BIN}"
 
     local ep host port

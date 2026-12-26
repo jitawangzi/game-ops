@@ -2242,7 +2242,7 @@ class LogMcpTest(unittest.TestCase):
         # 3. 通用非内置 Auth scheme 兜底（保留 Bearer/Basic 语义，不误吞错误文本与 kv 字段）
         self.assertEqual(mask_sensitive("Authorization: CustomScheme MY_SECRET_TOKEN"), "Authorization: ***")
         self.assertEqual(mask_sensitive("Authorization: MAC abc123def456"), "Authorization: MAC ***")
-        self.assertEqual(mask_sensitive("Authorization: HOBA a1b2c3d4e5f6=="), "Authorization: ***")
+        self.assertEqual(mask_sensitive("Authorization: HOBA a1b2c3d4e5f6=="), "Authorization: HOBA ***")
         self.assertEqual(mask_sensitive("Authorization: CustomScheme dXNlcjpwYXNz=="), "Authorization: ***")
         self.assertEqual(mask_sensitive("Authorization: CustomScheme dXNlcjpwYXNz= ok=1"), "Authorization: *** ok=1")
         self.assertEqual(mask_sensitive("Authorization: Bearer mySecretToken123"), "Authorization: Bearer ***")
@@ -3312,6 +3312,43 @@ class LogMcpTest(unittest.TestCase):
             mask_sensitive("Authorization: Bearer SUPERSECRET987654, playerId=10086"),
             "Authorization: Bearer ***, playerId=10086",
         )
+
+    def test_round49_unicode_at_prefilter_and_auth_multi_challenge(self) -> None:
+        """回归测试：第49轮 \\u0040 预过滤与 URL 凭据脱敏、HOBA/SCRAM 结构化头与自定义多 Challenge 脱敏。"""
+        # P1-1: \\u0040 / \\\\u0040 / \\U0040 预过滤与脱敏
+        for raw, expected in (
+            (r"https://admin:s3cr3t99\u0040example.com", r"https://admin:***\u0040example.com"),
+            (r"redis://:s3cr3t99\u0040redis.local:6379", r"redis://:***\u0040redis.local:6379"),
+            (r"https:\u002f\u002fadmin:s3cr3t99\u0040example.com", r"https:\u002f\u002fadmin:***\u0040example.com"),
+            (r"https://admin:s3cr3t99\\u0040example.com", r"https://admin:***\\u0040example.com"),
+            (r"https://admin:s3cr3t99\U0040example.com", r"https://admin:***\U0040example.com"),
+            (r"https://admin\u0040example.com", r"https://admin\u0040example.com"),
+        ):
+            self.assertEqual(mask_sensitive(raw), expected, raw)
+
+        # 验证 vector.yaml.tmpl 三处预过滤同步包含 \u0040
+        import pathlib
+        vtmpl = (pathlib.Path(__file__).resolve().parent.parent / "config" / "common" / "vector.yaml.tmpl").read_text(encoding="utf-8")
+        self.assertEqual(vtmpl.count(r'contains(low_msg_str, "\\u0040")'), 1)
+        self.assertEqual(vtmpl.count(r'contains(low_stack_str, "\\u0040")'), 1)
+        self.assertEqual(vtmpl.count(r'contains(low_bi_msg, "\\u0040")'), 1)
+
+        # P2-2: HOBA / SCRAM-SHA-* 结构化头与多 Challenge 自定义 Scheme（不误伤业务字段）
+        for raw, expected in (
+            ("Authorization: Bearer tok123456, CustomScheme tok999999", "Authorization: ***"),
+            ("Authorization: SCRAM-SHA-256 sid=abc, data=tok999999", "Authorization: SCRAM-SHA-256 ***"),
+            ("Authorization: SCRAM-SHA-1 sid=abc, data=tok999999", "Authorization: SCRAM-SHA-1 ***"),
+            ('Authorization: HOBA result="tok999999"', "Authorization: HOBA ***"),
+            ("Authorization: CustomA tok123456, CustomB tok999999", "Authorization: ***"),
+            ("Authorization: CustomA tok123456, Bearer tok999999", "Authorization: ***"),
+            ("Authorization: CustomA tok123456, SCRAM-SHA-256 sid=abc, data=tok999999", "Authorization: ***"),
+            ("Authorization: CustomA tok123456, traceId=req123456", "Authorization: ***, traceId=req123456"),
+            ("Authorization: Bearer tok123456, userId 10086", "Authorization: Bearer ***, userId 10086"),
+            ("Authorization: Bearer tok123456, status ok", "Authorization: Bearer ***, status ok"),
+            ("Authorization: SCRAM-SHA-256 sid=abc, playerId=10086", "Authorization: SCRAM-SHA-256 ***, playerId=10086"),
+        ):
+            self.assertEqual(mask_sensitive(raw), expected, raw)
+            self.assertEqual(mask_sensitive(expected), expected, f"not idempotent: {expected}")
 
 
 if __name__ == "__main__":

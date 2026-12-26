@@ -145,7 +145,8 @@ main() {
                 else
                     _role="$("${rcmd[@]}" ROLE 2>/dev/null | head -n 1 | tr -d '\r' || true)"
                 fi
-                if [[ -n "$_role" && "${_role,,}" != "master" ]]; then
+                [[ -n "$_role" ]] || die "无法获取 Redis Cluster 节点角色: ${_rhost}:${_rport}"
+                if [[ "${_role,,}" != "master" ]]; then
                     log_info "跳过 Redis Cluster 非主节点 ${_rhost}:${_rport} (role=${_role})"
                     continue
                 fi

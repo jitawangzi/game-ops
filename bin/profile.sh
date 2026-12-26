@@ -1036,21 +1036,18 @@ main() {
     done
 
     [[ "$rec_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$rec_name" != *".."* ]] || die "非法 JFR 录制名称（须以字母/数字开头，仅允许字母/数字/._- 且禁止 ..）: ${rec_name}"
-    if [[ ! "$keep" =~ ^[0-9]+$ ]] || (( 10#$keep < 1 )); then
-        die "无效的保留份数 --keep / PROFILE_RETENTION_COUNT: ${keep}（必须是正整数）"
+    if ! parse_uint_bounded "$keep" 1 10000 keep; then
+        die "无效的保留份数 --keep / PROFILE_RETENTION_COUNT: ${keep}（必须是 1..10000 的正整数）"
     fi
-    keep="$((10#$keep))"
-    if [[ ! "$duration" =~ ^[0-9]+$ ]]; then
-        die "无效的采样时长 --duration: ${duration}（必须是非负整数秒）"
+    if ! parse_uint_bounded "$duration" 0 86400 duration; then
+        die "无效的采样时长 --duration: ${duration}（必须是 0..86400 的整数秒）"
     fi
-    duration="$((10#$duration))"
     if [[ "$action" == "capture" && "$duration" -lt 1 ]]; then
         die "无效的采样时长 --duration: ${duration}（capture 模式必须是正整数秒；持续录制请使用 jfr-start --duration 0）"
     fi
-    if [[ ! "$top_n" =~ ^[0-9]+$ ]] || (( 10#$top_n < 1 )); then
-        die "无效的 --top 参数: ${top_n}（必须是正整数）"
+    if ! parse_uint_bounded "$top_n" 1 100000 top_n; then
+        die "无效的 --top 参数: ${top_n}（必须是 1..100000 的正整数）"
     fi
-    top_n="$((10#$top_n))"
 
     local service
     service="$(normalize_service_name "$raw_service")"

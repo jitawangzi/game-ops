@@ -30,7 +30,7 @@ _SECRET_KEY_WRAP_CLOSE = r"(?:\\?\]|%(?:25)?5[dD])?"
 _SECRET_SEP = r"(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:[:=]|%(?:25)?3[aAdD]|\\{1,2}u003[aAdD])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*"
 _SECRET_LIST_OPEN = r"(?:(?:\\?\[|%(?:25)?5[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*)?"
 _SECRET_AUTH_SCHEME = (
-    r"(?:(?:Bearer|Basic|Digest|Token|Api[-_]?Key|JWT|Negotiate|NTLM|OAuth|MAC|Hawk|Bot|SharedAccessSignature|AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4)"
+    r"(?:(?:Bearer|Basic|Digest|Token|Api[-_]?Key|JWT|Negotiate|NTLM|OAuth|MAC|Hawk|Bot|SharedAccessSignature|HOBA|SCRAM-SHA-256|SCRAM-SHA-1|AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4)"
     r"(?:[ \t\f\x0b]+|%(?:25)?(?:20|09)))?"
 )
 # 三端统一使用显式 ASCII 空白类 [ \t\r\n\f\x0b] 消除 Python/Rust/Java 对 \s 的 Unicode 语义差异；
@@ -52,9 +52,9 @@ _SECRET_COOKIE_CONT = (
 )
 _SECRET_STRUCTURED_AUTH_VAL = r'''(?:"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*){0,64}"|\\{3}"[^"\\\r\n]*(?:(?:\\{7}"|\\{5}"|\\\\\\\\|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\{3}"|\\\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\\\"|\\"[^"\\\r\n]*(?:(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n])[^"\\\r\n]*){0,64}\\"|'[^'\\\r\n]*(?:\\[^\r\n][^'\\\r\n]*){0,64}'|%22[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^2 \t\r\n\f\x0b&|])[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*){0,64}%22|%2522[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^5 \t\r\n\f\x0b&|]|%25[^2 \t\r\n\f\x0b&|]|%252[^2 \t\r\n\f\x0b&|])[^& \t\r\n\f\x0b;"'\\\}\)\]%|]*){0,64}%2522|[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%|]+(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^0256cC \t\r\n\f\x0b&|]|%25[^2 \t\r\n\f\x0b&|]|%252[^026cC \t\r\n\f\x0b&|])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%|]*){0,64}|(?:(?:%[^2 \t\r\n\f\x0b&|]|%2[^0256cC \t\r\n\f\x0b&|]|%25[^2 \t\r\n\f\x0b&|]|%252[^026cC \t\r\n\f\x0b&|])[^&, \t\r\n\f\x0b;"'\\\[\}\)\]%|]*){1,64})'''
 _SECRET_STRUCTURED_AUTH_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|[A-Za-z0-9_.-]+(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
-_SECRET_STRUCTURED_AUTH_COMMA_KEY = r"(?:Credential|Signature|HashedRequestPayload|Headers|AccessKeyId|Date|Expires|oauth_[A-Za-z0-9_.-]*|mchid|nonce_str|timestamp|serial_no|sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|realm|nonce|mac|ts|ext|app|dlg|id|hash|bodyhash|qop|nc|cnonce|response|uri|username|opaque|algorithm|userhash|domain|stale|charset|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred|digest|hmac)[A-Za-z0-9_.-]*)"
+_SECRET_STRUCTURED_AUTH_COMMA_KEY = r"(?:Credential|Signature|HashedRequestPayload|Headers|AccessKeyId|Date|Expires|oauth_[A-Za-z0-9_.-]*|mchid|nonce_str|timestamp|serial_no|sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|realm|nonce|mac|ts|ext|app|dlg|id|hash|bodyhash|qop|nc|cnonce|response|uri|username|opaque|algorithm|userhash|domain|stale|charset|sid|data|result|challenge|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred|digest|hmac)[A-Za-z0-9_.-]*)"
 _SECRET_STRUCTURED_AUTH_CONT_PAIR = rf'''(?:SignedHeaders(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*(?:[A-Za-z0-9_;-]*(?:%(?:25)?3[bB][A-Za-z0-9_;-]*){{0,64}})|{_SECRET_STRUCTURED_AUTH_COMMA_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL})'''
-_SECRET_STRUCTURED_AUTH_SEMI_KEY = r"(?:oauth_[A-Za-z0-9_.-]*|mchid|nonce_str|timestamp|serial_no|sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|realm|nonce|mac|signature|ts|ext|app|dlg|id|hash|qop|nc|cnonce|response|uri|username|opaque|algorithm|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred)[A-Za-z0-9_.-]*)"
+_SECRET_STRUCTURED_AUTH_SEMI_KEY = r"(?:oauth_[A-Za-z0-9_.-]*|mchid|nonce_str|timestamp|serial_no|sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|realm|nonce|mac|signature|ts|ext|app|dlg|id|hash|qop|nc|cnonce|response|uri|username|opaque|algorithm|sid|data|result|challenge|[A-Za-z0-9_.-]*(?:tok(?:en)?|secret|key|pass|pwd|sig|auth|cred)[A-Za-z0-9_.-]*)"
 _SECRET_SINGLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&])"
 _SECRET_SINGLE_ENC_PASS_ESC = r"(?:%[^23 \t\r\n\f\x0b&]|%2[^36f \t\r\n\f\x0b&]|%3[^f \t\r\n\f\x0b&])"
 _SECRET_DOUBLE_ENC_USER_ESC = r"(?:%[^234 \t\r\n\f\x0b&]|%2[^356f \t\r\n\f\x0b&]|%3[^af \t\r\n\f\x0b&]|%4[^0 \t\r\n\f\x0b&]|%25[^234 \t\r\n\f\x0b&]|%252[^36f \t\r\n\f\x0b&]|%253[^af \t\r\n\f\x0b&]|%254[^0 \t\r\n\f\x0b&])"
@@ -181,7 +181,7 @@ _SECRET_MULTI_COOKIE_PATTERN = re.compile(
     rf'''(?i)((?:\\?["'])?(?:set[-_]?)?cookies?(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})(?:\{{(?:{_SECRET_COOKIE_OBJ_ATOM}|{_SECRET_COOKIE_OBJ_L2}){{0,512}}{_SECRET_COOKIE_OBJ_END}|(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'){_SECRET_COOKIE_CONT}{{1,64}}|(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*{_SECRET_COOKIE_VAL}|{_SECRET_UNQUOTED_VAL}){_SECRET_COOKIE_CONT}{{0,64}})'''
 )
 _SECRET_STRUCTURED_AUTH_PATTERN = re.compile(
-    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4|Digest|OAuth|MAC|Hawk|SharedAccessSignature)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_CONT_PAIR}|(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:&|%(?:25)?26)(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|token|signature|secret|key|pass|auth)(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}|(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*|(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_SEMI_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}){{0,32}}'''
+    rf'''(?i)((?:\\{{0,3}}["'])?authorization(?:\\{{0,3}}["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:\\{{0,3}}["'])?(?:AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4|Digest|OAuth|MAC|Hawk|SharedAccessSignature|HOBA|SCRAM-SHA-256|SCRAM-SHA-1)(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_CONT_PAIR}|(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:&|%(?:25)?26)(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:sr|sig|se|skn|sp|st|sv|si|sip|spr|rscd|rsce|rscl|rsct|token|signature|secret|key|pass|auth)(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}|(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:;|%(?:25)?3[bB])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*|(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))){_SECRET_STRUCTURED_AUTH_SEMI_KEY}(?:[ \t]|%(?:25)?(?:20|09))*(?:=|%(?:25)?3[dD])(?:[ \t]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_VAL}){{0,32}}'''
 )
 _SECRET_DOUBLE_ENC_DOUBLE_QUOTED_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}{_SECRET_LIST_OPEN}%2522{_SECRET_AUTH_SCHEME}){_SECRET_DENC_DQ_VAL}(%2522)'''
@@ -202,12 +202,21 @@ _SECRET_KV_PATTERN = re.compile(
     rf'''(?i)((?:\\?["']|%(?:25)?2[27]|\\{{1,2}}u002[27])?(?:{_SECRET_KEY_NAMES}){_SECRET_KEY_INDEX}(?:\\?["']|%(?:25)?2[27]|\\{{1,2}}u002[27])?{_SECRET_KEY_WRAP_CLOSE}{_SECRET_SEP}{_SECRET_LIST_OPEN}(?:%(?:25)?2[27])?{_SECRET_AUTH_SCHEME}){_SECRET_UNQUOTED_VAL}'''
 )
 _SECRET_AUTH_SCHEME_REQ = (
-    r"(?:Bearer|Basic|Digest|Token|Api[-_]?Key|JWT|Negotiate|NTLM|OAuth|MAC|Hawk|Bot|SharedAccessSignature|AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4)"
+    r"(?:Bearer|Basic|Digest|Token|Api[-_]?Key|JWT|Negotiate|NTLM|OAuth|MAC|Hawk|Bot|SharedAccessSignature|HOBA|SCRAM-SHA-256|SCRAM-SHA-1|AWS4-HMAC-SHA256(?:-[A-Z0-9-]+)?|WECHATPAY2-[A-Z0-9-]+|TC3-HMAC-SHA256|ACS3-HMAC-SHA256|HMAC(?:-[A-Z0-9-]+)?|SigV4)"
     r"(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))"
 )
 _SECRET_GENERIC_AUTH_TAIL_PCT = r"(?:%(?:25)?(?:[013-9A-Fa-f][0-9A-Fa-f]|2[1-9A-Fa-f]))"
+_SECRET_GENERIC_AUTH_TAIL_TOKEN = (
+    rf"(?:(?:[A-Za-z]{{0,64}}[0-9._~+/-][A-Za-z0-9._~+/-]{{3,}}|[A-Za-z]{{4,}}[0-9._~+/-][A-Za-z0-9._~+/-]*)(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{0,32}}(?:={{1,2}})?|[A-Za-z0-9._~+/-]*(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{1,32}}(?:={{1,2}})?|[A-Za-z]{{8,}}={{1,2}})"
+)
+_SECRET_GENERIC_AUTH_CUSTOM_TOKEN = (
+    rf"(?:(?:[A-Za-z]{{1,64}}[0-9._~+/-][A-Za-z0-9._~+/-]{{2,}}|[0-9._~+/-]{{1,64}}[A-Za-z][A-Za-z0-9._~+/-]{{2,}})(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{0,32}}(?:={{1,2}})?|[A-Za-z0-9._~+/-]*(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{1,32}}(?:={{1,2}})?|[A-Za-z]{{8,}}={{1,2}})"
+)
+_SECRET_GENERIC_AUTH_CHALLENGE = (
+    rf"(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:{_SECRET_AUTH_SCHEME_REQ}(?:{_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_CONT_PAIR}){{0,16}}|{_SECRET_UNQUOTED_VAL})|[A-Za-z][A-Za-z0-9_-]{{1,31}}(?:[ \t\f\x0b]+|%(?:25)?(?:20|09)){_SECRET_GENERIC_AUTH_CUSTOM_TOKEN}))"
+)
 _SECRET_GENERIC_AUTH_TAIL_PATTERN = re.compile(
-    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})(?:{_SECRET_AUTH_SCHEME_REQ})?\*\*\*(?:(?:[ \t\f\x0b]+|%(?:25)?(?:20|09))(?:(?:[A-Za-z]{{0,64}}[0-9._~+/-][A-Za-z0-9._~+/-]{{3,}}|[A-Za-z]{{4,}}[0-9._~+/-][A-Za-z0-9._~+/-]*)(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{0,32}}(?:={{1,2}})?|[A-Za-z0-9._~+/-]*(?:{_SECRET_GENERIC_AUTH_TAIL_PCT}[A-Za-z0-9._~+/-]*){{1,32}}(?:={{1,2}})?|[A-Za-z]{{8,}}={{1,2}})|(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_AUTH_SCHEME_REQ}(?:{_SECRET_STRUCTURED_AUTH_PAIR}(?:(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*(?:,|%(?:25)?2[cC])(?:[ \t\f\x0b]|%(?:25)?(?:20|09))*{_SECRET_STRUCTURED_AUTH_CONT_PAIR}){{0,16}}|{_SECRET_UNQUOTED_VAL})){{1,8}})([ \t\r\n,;%"'\}}\)\]]|$)'''
+    rf'''(?i)((?:\\?["'])?authorization(?:\\?["'])?{_SECRET_SEP}{_SECRET_LIST_OPEN})(?:{_SECRET_AUTH_SCHEME_REQ})?\*\*\*(?:(?:[ \t\f\x0b]+|%(?:25)?(?:20|09)){_SECRET_GENERIC_AUTH_TAIL_TOKEN}{_SECRET_GENERIC_AUTH_CHALLENGE}{{0,8}}|{_SECRET_GENERIC_AUTH_CHALLENGE}{{1,8}})([ \t\r\n,;%"'\}}\)\]]|$)'''
 )
 _SECRET_BRACKET_PATTERN = re.compile(
     rf"(?i)((?:{_SECRET_KEY_NAMES})\[)(?:[^\]\\\r\n]|\\[^\r\n])+"
@@ -392,7 +401,7 @@ def _may_contain_sensitive_data(text: str) -> bool:
     if "eyJ" in text:
         return True
     low = text.casefold()
-    if "-----begin" in low or "bearer" in low or "sess" in low or "\\u003" in low:
+    if "-----begin" in low or "bearer" in low or "sess" in low or "\\u003" in low or "\\u0040" in low:
         return True
     has_kv = (":" in low) or ("=" in low) or ("[" in low)
     has_pct = "%" in low
